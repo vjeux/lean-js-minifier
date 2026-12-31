@@ -1,11 +1,11 @@
-import Facts.Types
+import Facts.Filling
 
 /-!
 # What is known of an unknown
 
-An unknown can be known to be a Number, or a String. That answers most of what the steps of the standard ask of it: whether it is an object, a
-Reference Record, a String. `Shape.isA` gives the answer when it is the same for every value of the shape, and `none` when it depends on which
-one it is (spec 020 FR8, FR9).
+An unknown can be known to be a Number, or a String that is not longer than so many code units. That answers most of what the steps of the standard ask of it: whether
+it is an object, a Reference Record, a String. `Shape.isA` gives the answer when it is the same for every value of the shape, and `none` when it depends on which
+one it is. A new shape needs a case in `Has`, in the questions here, and in their proofs (spec 025 FR3).
 -/
 
 namespace Facts
@@ -15,28 +15,28 @@ open Ecma Ecma.Machine Ecma.Notation
 /-- What a value is known to be. -/
 inductive Shape where
   | number
-  | string
+  | string (most : Nat)
 deriving DecidableEq, Repr
 
 /-- A value has a shape. -/
 inductive Shape.Has {M : Model} : Shape → Value M → Prop where
   | number (x : M.Number) : Shape.Has .number (.num x)
-  | string (s : M.Str) : Shape.Has .string (.str s)
+  | string {most : Nat} (s : M.Str) (h : M.strLength s ≤ most) : Shape.Has (.string most) (.str s)
 
 /-- Whether each value of a shape is of a kind. -/
 def Shape.isKind : Shape → Kind → Option Bool
   | _, .languageValue => some true
   | .number, .integralNumber | .number, .nonNegativeIntegralNumber | .number, .nonNegativeFiniteNumber => none
-  | .string, .propertyKey => some true
-  | .string, .arrayIndex => none
+  | .string _, .propertyKey => some true
+  | .string _, .arrayIndex => none
   | _, _ => some false
 
 mutual
 /-- Whether each value of a shape is of a type. -/
 def Shape.isA (s : Shape) : Ty → Option Bool
   | .any => some true
-  | .number => some (s == .number)
-  | .string => some (s == .string)
+  | .number => some (match s with | .number => true | _ => false)
+  | .string => some (match s with | .string _ => true | _ => false)
   | .undefined | .null | .boolean | .symbol | .bigint | .object => some false
   | .kind k => s.isKind k
   | .lit _ | .interval _ _ _ => none
@@ -53,7 +53,18 @@ def Shape.isAnyOf (s : Shape) : List Ty → Option Bool
     | _, _ => none
 end
 
+/-- Whether a value that is known is another one than each value of the shape. -/
+def Shape.differs {S : Sorts} : Shape → Val S → Bool
+  | .number, .num _ | .string _, .str _ => false
+  | _, _ => true
+
 variable {M : Model} {s : Shape} {v : Value M}
+
+theorem Shape.differs_sound (hv : s.Has v) {w : Value M} (h : s.differs w = true) : isSame v w = false ∧ isSame w v = false := by
+  cases hv <;> cases w <;> first
+    | (cases h; done)
+    | exact ⟨rfl, rfl⟩
+    | (rename_i k; cases k <;> exact ⟨rfl, rfl⟩)
 
 theorem Shape.isKind_sound (hv : s.Has v) (E : Env M) (σ : M.Store) {k : Kind} {b : Bool} (h : s.isKind k = some b) : Machine.isKind E σ v k = b := by
   cases hv <;> cases k <;> first
@@ -61,7 +72,7 @@ theorem Shape.isKind_sound (hv : s.Has v) (E : Env M) (σ : M.Store) {k : Kind} 
     | (cases h; rfl)
 
 mutual
-/-- spec 020 FR9: what a shape answers is so for each value that has it, in every store. -/
+/-- spec 025 FR3: what a shape answers is so for each value that has it, in every store. -/
 theorem Shape.isA_sound (hv : s.Has v) (E : Env M) (σ : M.Store) : ∀ {t : Ty} {b : Bool}, s.isA t = some b → isAIn false E σ t v = b
   | .any, _, h => by cases h; rfl
   | .number, _, h | .string, _, h | .undefined, _, h | .null, _, h | .boolean, _, h | .symbol, _, h | .bigint, _, h | .object, _, h => by

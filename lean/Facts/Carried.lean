@@ -1,5 +1,5 @@
 import Lean.Elab.Command
-import Facts.Pure
+import Facts.Same
 
 /-!
 # The primitives that carry over

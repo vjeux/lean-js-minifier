@@ -1,7 +1,7 @@
 import Facts.Evaluate
 
 /-!
-# Calls and returns, under other addresses
+# Calls and returns
 
 What a call runs and with which arguments, and where a result goes (spec 020 FR2).
 -/
@@ -10,7 +10,7 @@ namespace Facts
 
 open Ecma Ecma.Machine Ecma.Notation
 
-variable {M : Model} {F : Filling M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store} {E : Env M} {L : Locals M}
+variable {M : Model} {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store} {E : Env M} {L : Locals M}
 
 /-! ## Results and new activations -/
 
@@ -56,41 +56,69 @@ theorem bindArgs_alike (h : Fills M F R) (lenient : Bool) : ∀ (ps : List Param
 
 /-! ## Limits -/
 
-theorem depth?_eq (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (cx : List Ref) : Act.depth? τ (cx.map F.addr) = Act.depth? σ cx := by
+theorem depth?_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (cx : List Ref) : Act.depth? τ (cx.map F.addr) = Act.depth? σ cx := by
   cases cx with
   | nil => rfl
   | cons c cs =>
     simp only [List.map_cons, Act.depth?, h.field c _ hR]
     generalize M.field σ c n%"depth" = v
-    cases v <;> first
-      | rfl
-      | (rw [hF.sym] <;> rfl)
+    by_value v hF
 
-theorem tooMuch_eq (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (cx : List Ref) (f : Callee) (vs : List (Value M)) :
+/-- What `tooMuch` looks at in an argument: how many elements it has, when it is a List. -/
+def listLength? (σ : M.Store) : Value M → Option Nat
+  | .list l => some (M.length σ l)
+  | _ => none
+
+theorem listLength?_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (v : Value M) : listLength? τ (F.val v) = listLength? σ v := by
+  cases v with
+  | list l => exact congrArg some (h.length l hR)
+  | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+  | _ => rfl
+
+/-- `tooMuch`, by the lengths alone. -/
+def tooMuchOf (σ : M.Store) (call construct full : Bool) (vs : List (Value M)) : Option Name :=
+  match call, construct, full with
+  | false, false, _ => none
+  | _, _, true => some n%"call depth"
+  | true, false, false => match vs with
+    | [_, _, l] => match listLength? σ l with
+      | some n => match Nat.blt M.limits.arguments n with | true => some n%"arguments" | false => none
+      | none => none
+    | _ => none
+  | false, true, false => match vs with
+    | [_, l, _] => match listLength? σ l with
+      | some n => match Nat.blt M.limits.arguments n with | true => some n%"arguments" | false => none
+      | none => none
+    | _ => none
+  | true, true, false => match vs with
+    | [_, _, l] => match listLength? σ l with
+      | some n => match Nat.blt M.limits.arguments n with | true => some n%"arguments" | false => none
+      | none => none
+    | _ => none
+
+theorem tooMuch_of (σ : M.Store) (cx : List Ref) (m : Name) (vs : List (Value M)) : tooMuch σ cx (.internalMethod m) vs =
+    tooMuchOf σ (Nat.beq m n%"Call") (Nat.beq m n%"Construct") (Nat.ble M.limits.callDepth (Act.contextDepth σ cx)) vs := by
+  simp only [tooMuch]
+  generalize Nat.beq m n%"Call" = a, Nat.beq m n%"Construct" = b, Nat.ble M.limits.callDepth (Act.contextDepth σ cx) = c
+  rcases vs with _ | ⟨u, _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩⟩ <;> cases a <;> cases b <;> cases c <;> first
+    | rfl
+    | (cases v <;> rfl)
+    | (cases w <;> rfl)
+    | (cases v <;> cases w <;> rfl)
+
+theorem tooMuch_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (cx : List Ref) (f : Callee) (vs : List (Value M)) :
     tooMuch τ (cx.map F.addr) f (vs.map F.val) = tooMuch σ cx f vs := by
   cases f <;> try rfl
   rename_i m
   have hd : Act.contextDepth τ (cx.map F.addr) = Act.contextDepth σ cx := by unfold Act.contextDepth; rw [depth?_eq h hF hR, List.length_map]
-  simp only [tooMuch, hd]
+  rw [tooMuch_of, tooMuch_of, hd]
   generalize Nat.beq m n%"Call" = a, Nat.beq m n%"Construct" = b, Nat.ble M.limits.callDepth (Act.contextDepth σ cx) = c
-  -- One of the arguments is the List whose length counts. It is looked at only when it is one.
-  have hs := hF.sym
   rcases vs with _ | ⟨u, _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩⟩ <;> cases a <;> cases b <;> cases c <;> first
     | rfl
-    | (cases v <;> first
-        | rfl
-        | (simp only [List.map_cons, List.map_nil, Filling.val, h.length _ hR]; done)
-        | (simp only [List.map_cons, List.map_nil, hs] <;> rfl))
-    | (cases w <;> first
-        | rfl
-        | (simp only [List.map_cons, List.map_nil, Filling.val, h.length _ hR]; done)
-        | (simp only [List.map_cons, List.map_nil, hs] <;> rfl))
-    | (cases v <;> cases w <;> first
-        | rfl
-        | (simp only [List.map_cons, List.map_nil, hs] <;> rfl))
+    | (simp only [List.map_cons, List.map_nil, tooMuchOf, listLength?_eq h hF hR]; done)
 
 /-- "a newly created" error (§5.2.4.2). -/
-theorem newError_alike (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (c : Name) :
+theorem newError_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (c : Name) :
     Alike F R F.val (Machine.Prim.newError E [.enum c] σ) (Machine.Prim.newError (F.env E) [.enum c] τ) := by
   simp only [Machine.Prim.newError, intrinsic_eq h hF hR]
   cases Prim.intrinsic E (c * 2 ^ 80 + n%".prototype") σ with
@@ -114,10 +142,10 @@ theorem kidArgs_eq (t : Ref) (ks : List ParseNode) : ∀ is : List Nat, (kidArgs
     refine congrArg (· :: _) ?_
     cases nth .absent ks i <;> rfl
 
-/-- The algorithm and its arguments, the addresses changed. -/
+/-- The algorithm and its arguments, the unknowns filled in. -/
 def Filling.target (F : Filling M.toSorts) (t : Target M) : Target M := ⟨t.alg, t.args.map F.val, t.lenient⟩
 
-theorem ruleTarget_eq (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (op : Name) (t : Ref) (args : List (Value M)) (r : Rule) (n : ParseNode) :
+theorem ruleTarget_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (op : Name) (t : Ref) (args : List (Value M)) (r : Rule) (n : ParseNode) :
     ruleTarget τ op (F.addr t) (args.map F.val) r n = F.target (ruleTarget σ op t args r n) := by
   have hk : (⟨r.proc, .node (F.addr t) n :: kidArgs (F.addr t) n.kids r.kids ++ args.map F.val, false⟩ : Target M) =
       F.target ⟨r.proc, .node t n :: kidArgs t n.kids r.kids ++ args, false⟩ := by
@@ -128,7 +156,7 @@ theorem ruleTarget_eq (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (op : Name)
     generalize M.field σ t (evaluationOf n) = v
     cases v with
     | closure a vs => simp only [Filling.val, F.vals_eq, Filling.target]
-    | sym s => rw [hF.sym]; exact hk
+    | sym s => rcases hF.cases s with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> exact hk
     | _ => exact hk
   · exact hk
 
@@ -137,94 +165,66 @@ theorem behaviourArgs_eq (P : Machine.Program) (a : AlgId) (this newTarget : Val
   unfold behaviourArgs
   split <;> rfl
 
-theorem resolve_eq (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (f : Callee) (vs : List (Value M)) :
-    resolve (F.env E) τ f (vs.map F.val) = (resolve E σ f vs).map F.target := by
-  cases f with
-  | alg a => rfl
-  | method m =>
-    rcases vs with _ | ⟨v, vs⟩
-    · rfl
-    · cases v <;> first
-        | rfl
-        | (simp only [List.map_cons, hF.sym] <;> rfl)
-        | (rename_i r
-           simp only [List.map_cons, Filling.val, resolve, h.kind r hR]
-           cases M.kind σ r with
-           | none => rfl
-           | some k =>
-             show (match schemaMethod E.prog m 8 k with | some a => _ | none => _) = _
-             simp only
-             cases schemaMethod E.prog m 8 k <;> rfl)
-  | internalMethod m =>
-    rcases vs with _ | ⟨v, vs⟩
-    · rfl
-    · cases v <;> first
-        | rfl
-        | (simp only [List.map_cons, hF.sym] <;> rfl)
-        | (rename_i r
-           simp only [List.map_cons, Filling.val, resolve, internalMethodOf_eq h hF hR]
-           generalize internalMethodOf E σ r m = w
-           cases w with
-           | closure a cs => simp only [Filling.val, F.vals_eq, Except.map, Filling.target, List.map_append, List.map_cons]
-           | sym s => rw [hF.sym]; rfl
-           | _ => rfl)
-  | value =>
-    rcases vs with _ | ⟨v, vs⟩
-    · rfl
-    · cases v <;> first
-        | rfl
-        | (simp only [List.map_cons, hF.sym] <;> rfl)
-        | (rename_i a cs
-           simp only [List.map_cons, Filling.val, resolve, F.vals_eq]
-           show (match isBehaviour E.prog a with | true => _ | false => _) = _
-           cases isBehaviour E.prog a with
-           | true => rfl
-           | false => simp only [Except.map, Filling.target, List.map_append])
-  | sdo op =>
-    rcases vs with _ | ⟨v, vs⟩
-    · rfl
-    · cases v <;> first
-        | rfl
-        | (simp only [List.map_cons, hF.sym] <;> rfl)
-        | (rename_i t n
-           simp only [List.map_cons, Filling.val, resolve]
-           show (match E.prog.sdos.find? op with | some table => _ | none => _) = _
-           cases E.prog.sdos.find? op with
-           | none => rfl
-           | some table =>
-             simp only
-             cases findRule table n with
-             | none => rfl
-             | some p => exact congrArg Except.ok (ruleTarget_eq h hF hR op t vs p.1 p.2))
-  | builtin =>
-    rcases vs with _ | ⟨v, _ | ⟨this, _ | ⟨l, _ | ⟨nt, _ | ⟨x, xs⟩⟩⟩⟩⟩
-    · rfl
-    · cases v <;> first | rfl | (simp only [List.map_cons, List.map_nil, hF.sym] <;> rfl)
-    · cases v <;> first | rfl | (simp only [List.map_cons, List.map_nil, hF.sym] <;> rfl)
-    · cases v <;> first
-        | rfl
-        | (simp only [List.map_cons, List.map_nil, hF.sym] <;> rfl)
-        | (cases l <;> first | rfl | (simp only [List.map_cons, List.map_nil, hF.sym] <;> rfl))
-    · cases v <;> first
-        | rfl
-        | (simp only [List.map_cons, List.map_nil, hF.sym] <;> rfl)
-        | (rename_i f
-           cases l <;> first
-             | rfl
-             | (simp only [List.map_cons, List.map_nil, hF.sym] <;> rfl)
-             | (rename_i l
-                simp only [List.map_cons, List.map_nil, Filling.val, resolve, h.field f _ hR, h.elems l hR]
-                generalize M.field σ f n%"Behaviour" = w
-                cases w with
-                | alg a => simp only [Filling.val, Except.map, Filling.target, List.map_cons]
-                | closure a cs =>
-                  simp only [Filling.val, F.vals_eq, Except.map, Filling.target, List.map_append]
-                  rw [← behaviourArgs_eq]; rfl
-                | sym s => rw [hF.sym]; rfl
-                | _ => rfl))
-    · cases v <;> first
-        | rfl
-        | (simp only [List.map_cons, hF.sym] <;> rfl)
-        | (cases l <;> first | rfl | (simp only [List.map_cons, hF.sym] <;> rfl))
+/-- What a call runs, if it is known, is what it runs with any values in the place of the unknowns. -/
+theorem resolve_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {f : Callee} {vs : List (Value M)} {t : Target M} (ht : resolve E σ f vs = .ok t) :
+    resolve (F.env E) τ f (vs.map F.val) = .ok (F.target t) := by
+  unfold resolve at ht
+  split at ht
+  · cases ht; rfl
+  · next m r args =>
+    split at ht
+    · next k hk =>
+      split at ht
+      · next a ha =>
+        cases ht
+        show (match M.kind τ (F.addr r) with | some k => _ | none => _) = _
+        rw [h.kind r hR, hk]
+        show (match schemaMethod E.prog m 8 k with | some a => _ | none => _) = _
+        rw [ha]; rfl
+      · cases ht
+    · cases ht
+  · next m r args =>
+    show (match internalMethodOf (F.env E) τ (F.addr r) m with | .alg a => _ | .closure a caps => _ | _ => _) = _
+    rw [internalMethodOf_eq h hF hR]
+    split at ht
+    · next a ha => cases ht; rw [ha]; rfl
+    · next a caps ha =>
+      cases ht; rw [ha]
+      simp only [Filling.val, F.vals_eq, Filling.target, List.map_append, List.map_cons]
+    · cases ht
+  · next a caps args =>
+    split at ht
+    · cases ht
+    · next hb =>
+      cases ht
+      show (match isBehaviour E.prog a with | true => _ | false => _) = _
+      rw [hb]
+      simp only [F.vals_eq, Filling.target, List.map_append]
+  · cases ht; rfl
+  · next op t n args =>
+    split at ht
+    · next table hs =>
+      split at ht
+      · next r n' hr =>
+        cases ht
+        show (match E.prog.sdos.find? op with | some table => _ | none => _) = _
+        rw [hs]
+        simp only [hr]
+        exact congrArg Except.ok (ruleTarget_eq h hF hR op t args r n')
+      · cases ht
+    · cases ht
+  · next f this l newTarget =>
+    show (match M.field τ (F.addr f) n%"Behaviour" with | .alg a => _ | .closure a caps => _ | _ => _) = _
+    rw [h.field f _ hR]
+    split at ht
+    · next a ha =>
+      cases ht; rw [ha]
+      simp only [Filling.val, h.elems l hR, Filling.target, List.map_cons]
+    · next a caps ha =>
+      cases ht; rw [ha]
+      simp only [Filling.val, F.vals_eq, h.elems l hR, Filling.target, List.map_append]
+      rw [← behaviourArgs_eq]; rfl
+    · cases ht
+  · cases ht
 
 end Facts
