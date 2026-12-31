@@ -260,7 +260,7 @@ def Plain (P : Machine.Program) : Prop := ∀ a q, P.def? a = some (.proc q) →
 theorem asked_goes {P : Machine.Program} {q : Proc} (hq : q.shortcut = none) (hh : HR k k' h h') (d : Nat) {x y : Res M (List (Value M))}
     (hx : Alike F R (List.map F.val) x y) :
     Goes F R HR (Machine.asked alg pc L dst fs cx ag h k p P q d x) (Machine.asked alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p P q d y) := by
-  have hn := fun (cx : List Ref) (vs : List (Value M)) (σ : M.Store) => (show q.known P cx vs σ = (none, σ) by unfold Proc.known; rw [hq])
+  have hn := fun (cx : List Ref) (ag : Ref) (vs : List (Value M)) (σ : M.Store) => (show q.known P cx ag vs σ = (none, σ) by unfold Proc.known; rw [hq])
   cases hx with
   | fail hR => exact stop_goes
   | unknown => exact stop_goes
