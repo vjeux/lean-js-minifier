@@ -8,7 +8,11 @@
 
 Every transformation is proved by a relation between the configurations of two runs, the input's and the output's, that the machine keeps (spec 010 FR7). This spec is what those relations are made of, and the theorems about the whole machine that hold for all of them, proved once, by its instructions and primitives, so that a transformation's own proof is about what it changes and not about the rest of the standard.
 
-Two kinds of transformations need two kinds of theorems:
+One theorem needs to know nothing of how one script was made from the other:
+
+- **Runs with unknowns** (FR8, FR9). What comes from outside is a variable: the time, a random number, what somebody typed. A run with such unknowns stands for every run with values in their place, as long as no step looks into one. Two scripts that show the same with the same unknowns behave the same.
+
+Where the runs of the two scripts can't be compared, because they are too long or too many, two kinds of transformations need two kinds of theorems:
 
 - **Renamings** change data that the machine only passes around and compares: the positions and the white space of the text, the names of bindings, the keys of some properties. Both runs take the same steps, one for one. What has to be shown is that no step looks at the renamed data in a way that tells the renaming: the facts of spec 030 say so.
 - **Rewrites** change the tree: a call becomes the body of a function, an expression its value. The runs take different steps between points where they are in step again, and they allocate different Records on the way. What has to be shown is that the different steps end in related configurations, and that what one run allocated and nobody can reach makes no difference.
@@ -34,6 +38,8 @@ Two kinds of transformations need two kinds of theorems:
 - **FR5 — Runs in pieces.** For rewrites, `Minify.Relate` MUST give the theorems that cut a run where a node is evaluated: from a configuration about to call a syntax-directed operation on node `n`, the run returns to the same frame with a Completion Record, or never returns (`theorem Minify.Relate.call_returns_or_not`); what happens there depends only on the frames above, the store and the host (`theorem Minify.Relate.frame_irrelevant`); and replacing that piece by another that returns a related Completion Record from a related store gives related configurations at the return (`theorem Minify.Relate.replace_piece`).
 - **FR6 — Rules for what constructs do.** A rewrite's proof says what the steps of its two subtrees do. Such rules MUST be theorems about `Machine.Step` (lean-web spec 051 FR1: never axioms or hypotheses), stated for any configuration that is about to evaluate a node of that production and whose store satisfies the rule's side conditions, which are facts of spec 030 or properties of the realm's intrinsics. They SHOULD be written so that lean-web can take them for its program logic (lean-web spec 051 FR2), and MUST be about the program that the main theorem is about.
 - **FR7 — Strength.** For each theorem of this spec, a test MUST show what it refuses: a primitive that looks at an address's number, one that reads a cell that is not reachable from its arguments, a renaming that is not injective, a piece that returns another value; each makes the theorem's statement false, or fails its proof.
+- **FR8 — Unknowns.** An unknown MUST be a value of lean-web's machine, a Symbol at an address that no store has, so that the machine's own functions run with it. A `Minify.Filling` says which value of the language each unknown is, and where each cell of the store really is. For every operation of the store, every primitive, every condition and every action of the machine a theorem MUST state: with unknowns it gives what it gives with the values in their place, for every filling. A step that would look into an unknown MUST stop with a fault of its own, of which nothing is said. A primitive without its theorem MUST be refused where it meets an unknown.
+- **FR9 — Comparing runs with unknowns.** `theorem Minify.Unknown.step_filled` MUST lift FR8 to the machine's step, and `theorem Minify.Unknown.same_sound` MUST state: when the runs of two scripts with the same unknowns end and show the same, the scripts behave the same for every list of choices. Where a step needs to know something of an unknown (whether it is *true*, whether it is less than 10), the run MUST split into one run for each answer, and the two scripts MUST be compared under the same answers.
 
 ## Verification plan
 
@@ -46,12 +52,18 @@ Two kinds of transformations need two kinds of theorems:
 | FR5 | TODO `theorem Minify.Relate.call_returns_or_not`, `theorem Minify.Relate.frame_irrelevant`, `theorem Minify.Relate.replace_piece` | proof |
 | FR6 | TODO `theorem Minify.Rules.*`, each used by a transformation of spec 040 | proof |
 | FR7 | TODO `Minify.Test.relations_refuse` | unit |
+| FR8 | `theorem Minify.Exact.fills` (the store); `theorem Minify.Prims.*` (one for each primitive that has it); TODO the other primitives, the conditions and the actions | proof |
+| FR9 | TODO `theorem Minify.Unknown.step_filled`, `theorem Minify.Unknown.same_sound` | proof |
 
 ## Decision log
 
 ### DEC-1 — Proved for the machine, once
 
 Each relation is proved by the machine's instructions and primitives, not by JavaScript's constructs: there are about as many primitives as constructs, but a construct runs hundreds of the standard's steps, through algorithms that lean-web may amend, while a primitive is one Lean function. A proof by primitives holds for every algorithm of the program, those of the host included. Coordinator's decision, Dec 31 2026.
+
+### DEC-3 — Compare runs before relating transformations
+
+The first plan was one simulation proof for each kind of transformation, the text first. Runs with unknowns come before that: one soundness proof covers every transformation at once, the search may try anything, and the machine itself says what each script does. Relations stay for what can't be run to its end. Coordinator's decision, Dec 31 2026.
 
 ### DEC-2 — Marks come from the abstract interpreter
 

@@ -1,33 +1,34 @@
 # lean-js-minifier
 
-A JavaScript minifier written in Lean. The goal is an output smaller than that of every other minifier, with a theorem that it behaves exactly as the input does: every effect, every error, everything that the page can show, by the semantics of ECMA-262 that [lean-web](https://github.com/vjeux/lean-web) runs. Lean's kernel checks the theorem.
+A JavaScript minifier written in Lean. The goal is an output smaller than that of every other minifier, with a theorem that it behaves exactly as the input does, by the semantics of ECMA-262 that [lean-web](https://github.com/vjeux/lean-web) runs. Lean's kernel checks the theorem.
 
-**Status: started on Dec 31 2026. It doesn't minify anything yet.** `minify` returns its input, because a transformation goes in only together with its proof, and none is proved so far.
+**Status: an experiment, started on Dec 31 2026. Don't use it on a web site: it breaks scripts that use the browser (see below).**
 
-## What there is
+## What works
 
-- **The specs**, which say how it is going to work: [architecture](specs/001-architecture/spec.md), [rules](specs/002-project-rules/spec.md), [equivalence](specs/010-observational-equivalence/spec.md), [relations between runs](specs/020-machine-relations/spec.md), [the abstract interpreter](specs/030-abstract-interpreter/spec.md), [transformations](specs/040-transformations/spec.md), [syntax and printing](specs/050-syntax-and-printing/spec.md), [benchmarks](specs/060-benchmarks-and-conformance/spec.md), [milestones](specs/070-milestones-and-lanes/spec.md).
-- **The shape of the main theorem**, `Minify.minify_correct`, for a list of passes that is empty. It says nothing of interest yet. Its definition of equivalence is not the final one either: it still lacks the condition that a browser only parses the text of a script ([spec 010](specs/010-observational-equivalence/spec.md) FR5).
-- **An experiment without a proof:** `lake exe minify-check text <files>` prints the tokens of a script with the fewest separators, parses the result again and compares the two trees. The minifier doesn't use it.
+Scripts that run from start to end and take nothing from outside. `minify` runs the script in lean-web's machine, once with the answers of each of three engines (V8, SpiderMonkey, JavaScriptCore), tries shorter scripts, runs those too, and keeps the shortest one that shows the same. How a shorter script was found doesn't matter, so the search needs no proof.
 
-## The idea
+`theorem Minify.minify_correct` says that the output prints the same and throws the same, in the same order, **on the page of `Minify.Page`**: ECMA-262 with Annex B and a function `print`, in lean-web's model of each engine. It rests on `propext`, `Quot.sound` and `Classical.choice`.
 
-Other minifiers can't know which program they are given, so by default they keep whatever some program might need: every property name, since a key might be computed; `a.b;`, since reading `b` might throw or call a getter. Where they don't, they rest on assumptions, such as that nobody reads the source text of a function. Closure Compiler's advanced mode removes more by assuming more, and breaks the programs that don't keep to it.
+Sizes in bytes of the programs in `tests/samples`:
 
-This one gets the whole program that the page runs and is to prove what that program does. An abstract interpreter runs lean-web's machine, which takes the steps of the standard's own algorithms, on sets of values: through every getter, coercion, prototype and built-in. What it finds holds of every run: *this key is never computed*, *no function's source is ever read*, *this call always calls that function*, *this branch never runs*. Proofs about two runs of the machine side by side turn such facts into transformations:
+- `shop.js`, 1,309: here 53, Terser 723, esbuild 740, UglifyJS 745. Closure Compiler doesn't read its private field.
+- `shop-without-private.js`, 1,284: here 53, Closure Compiler (advanced) 514, UglifyJS 691, Terser 696, esbuild 713.
+- `list.js`, 1,409: **Closure Compiler (advanced) 485**, here 531, UglifyJS 595, Terser 644, esbuild 667.
 
-- short names for variables, functions and globals;
-- short names for **properties**, on the objects whose keys are never computed, listed or seen by the browser;
-- dead code, constant values through the heap, and inlining, across the whole program;
-- built-ins folded where the program has not replaced them.
+The 53 bytes are what the program prints: it has no input, so its answers are known. That can't be done for a program that has one.
 
-What to try is decided by a search that nobody has to trust, since a transformation is used only when the conditions of its theorem have been checked.
+## What is wrong
 
-```
-input ──► parse (lean-web) ──► run the machine on sets of values ──► facts about every run
-                                                                              │
-output ◄── parse again and compare ◄── print the shortest text ◄── transform, each step with its theorem
-```
+- **Scripts for a browser are broken.** The page of the theorem has no `document` and no `window`. A script that uses them fails there, its shortened version fails in the same way, and the check says yes. `document.getElementById("title")` comes out as `document.e("title")`.
+- **What the standard leaves to engines is taken from the model.** The message of an error that the standard throws is empty in the model, and an engine's isn't. How often `sort` calls its comparison differs too. A script that prints such a thing can come out printing the model's answer.
+- A script that reads the clock or random numbers comes out as it is.
+
+## What comes next
+
+Runs with **unknowns** in the place of what comes from outside, so that one run stands for all ([spec 020](specs/020-machine-relations/spec.md) FR8, FR9). It is proved for the machine's store and for 95 of its 200 primitives. The other primitives, the conditions, the actions, the step and the comparison are still to do. A page that never ends needs more than that: a proof that the two scripts stay in step.
+
+The specs say how it is going to work: [architecture](specs/001-architecture/spec.md), [rules](specs/002-project-rules/spec.md), [equivalence](specs/010-observational-equivalence/spec.md), [relations between runs](specs/020-machine-relations/spec.md), [the abstract interpreter](specs/030-abstract-interpreter/spec.md), [transformations](specs/040-transformations/spec.md), [syntax and printing](specs/050-syntax-and-printing/spec.md), [benchmarks](specs/060-benchmarks-and-conformance/spec.md), [milestones](specs/070-milestones-and-lanes/spec.md). Most of what they ask for doesn't exist yet and is marked TODO there.
 
 ## Build it
 
@@ -36,9 +37,7 @@ You need [elan](https://github.com/leanprover/elan), which brings Lean.
 ```
 git clone https://github.com/vjeux/lean-js-minifier && cd lean-js-minifier
 lake build
-lake exe minify-check text some-script.js
+lake exe lean-js-minifier tests/samples/shop.js --report
 ```
-
-The input is meant to be all the JavaScript of a page, as one script.
 
 MIT licensed.

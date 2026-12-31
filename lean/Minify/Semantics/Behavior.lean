@@ -84,16 +84,23 @@ def outcome {M : Model} {H : HostOps M} : RunResult M H → Outcome
   | .needsChoice _ => .needsChoice
   | .outOfSteps .. => .outOfSteps
 
+/-- The configuration that a run ended in, or that its budget brought it to. -/
+def last {M : Model} {H : HostOps M} : RunResult M H → Config M H
+  | .done _ c _ => c
+  | .stop _ c _ => c
+  | .needsChoice c => c
+  | .outOfSteps c _ => c
+
 /-! ## Script runs -/
 
 /-- How a host runs the text of a script (spec 010 FR2): the lowered program with the host's
 algorithms linked in, the host's operations, the configuration from which a script of a text (in
-UTF-16 code units) runs, and what is seen of a run's result. -/
+UTF-16 code units) runs, and what the host shows of a configuration. How the run ended is not in that: `Outcome` says it. -/
 structure ScriptRun (M : Model) where
   P : Program
   H : HostOps M
   start : List Nat → Config M H
-  observe : RunResult M H → Host.Observation
+  observe : Config M H → Host.Observation
 
 namespace ScriptRun
 
@@ -103,7 +110,7 @@ variable {M : Model} (S : ScriptRun M)
 the choices are used up. So what can be seen whenever the environment is about to do something is compared, and
 finite lists of choices say all there is to say about endless ones. -/
 def Ends (c : Config M S.H) (cs : List S.H.Choice) (how : Outcome) (o : Shown) : Prop :=
-  ∃ r, Runs S.P S.H c cs r ∧ outcome r = how ∧ shown (S.observe r) = o
+  ∃ r, Runs S.P S.H c cs r ∧ outcome r = how ∧ shown (S.observe (last r)) = o
 
 /-- The run from `c` with the choices `cs` never ends: every budget runs out. -/
 def Forever (c : Config M S.H) (cs : List S.H.Choice) : Prop :=
@@ -111,7 +118,7 @@ def Forever (c : Config M S.H) (cs : List S.H.Choice) : Prop :=
 
 /-- What the run from `c` with `cs` has logged after `n` steps. -/
 def logAfter (c : Config M S.H) (cs : List S.H.Choice) (n : Nat) : List Entry :=
-  (shown (S.observe (run n S.P S.H c cs))).log
+  (shown (S.observe (last (run n S.P S.H c cs)))).log
 
 /-- Two configurations behave the same (spec 010 FR4): for every list of choices, a run from one ends in
 some way with an observation exactly when a run from the other ends in the same way with the same one; one

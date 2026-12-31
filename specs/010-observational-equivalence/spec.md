@@ -20,7 +20,7 @@ What "the same exact observable behavior as per the ecma spec" means, as a defin
 ## Requirements
 
 - **FR1 — The machine and nothing else.** Every definition here MUST be stated with lean-web's `Ecma.Machine.Step`, `Ecma.Machine.Runs` and `Ecma.Machine.step`. Its theorems MUST hold for lean-web's exact model (lean-web spec 012, `EcmaEngine`), and SHOULD hold for every model `M : Ecma.Model` that satisfies the laws, where the proof needs nothing but the laws (lean-web spec 011 DEC-2). The program is the lowered ES2026 with Annex B (`Ecma.Gen.Es2026.AnnexB.program`), linked with a host, as lean-web's runners make it, with lean-web's Annex B parser as its parser.
-- **FR2 — Script runs.** `structure Minify.ScriptRun (M : Ecma.Model)` MUST have: the program `P` and host `H`; `start : M.Str → Config M H`, the configuration from which the host runs a script of that text; `observe : Config M H → Host.Observation`, which reads only the host's state. The text MUST appear in `start s` only as values `.text s`; the contract (FR5) says what the host's algorithms may do with them. lean-web's test host MUST be an instance (`Minify.ScriptRun.test`): its `start` is the configuration that `Run.Test262.runScript` begins with, after the realm of `TestHost.NewRealm`.
+- **FR2 — Script runs.** `structure Minify.ScriptRun (M : Ecma.Model)` MUST have: the program `P` and host `H`; `start : Source → Config M H`, the configuration from which the host runs a script of that text (a list of UTF-16 code units); `observe : Config M H → Host.Observation`, which reads only the host's state. The text MUST appear in `start s` only as values `.text s`; the contract (FR5) says what the host's algorithms may do with them. lean-web's test host MUST be an instance: `Minify.Page.page p`, for each of lean-web's profiles `p`. Its `start` calls one algorithm, `Page.Main`, which does what `Run.Test262.runScript` does around a script: it makes the realm, runs the script, reports what the script threw, and runs the jobs that are left.
 - **FR3 — Observations without the step count.** The number of steps the machine takes is not observable: a smaller program takes fewer of them. lean-web keeps effects and errors in two lists, each entry with the step it was logged at. `Minify.shown` MUST put them in one list, in the order of these steps, and drop the steps: which came first can be seen from outside, how many steps the machine took can't. It MUST keep everything else. Time that a program can read (clocks, timers, the order of events) comes from the host's choices (lean-web spec 014), which are the same in both runs.
 - **FR4 — Behaviors.** For a configuration `c` and a list of choices `cs`:
   - `ScriptRun.Ends c cs how o`: the run from `c` with `cs` ends in the way `how` (the main algorithm returned, the machine stopped and why, or a choice is needed and none is left) and shows `o`;
@@ -42,11 +42,11 @@ What "the same exact observable behavior as per the ecma spec" means, as a defin
 | Req | Verification | Level |
 |---|---|---|
 | FR1 | TODO `Minify/Semantics/` imports `Ecma.Machine` and no other semantics | integration |
-| FR2 | TODO `def Minify.ScriptRun.test`; `theorem Minify.ScriptRun.test_start_runs` (its run from `start` is the one `Run.Test262.runScript` makes) | proof |
+| FR2 | `def Minify.Page.page`; `theorem Minify.Page.the_page_is_there` (its program has the algorithms that run a script); TODO `lake exe minify-check page` (scripts that show different things are told apart) | proof, conformance |
 | FR3 | `theorem Minify.shown_effects` | proof |
 | FR4 | `theorem Minify.ScriptRun.Ends.unique` | proof |
 | FR5 | TODO `theorem Minify.ScriptRun.test_contract`; `Minify.Test.contract_items_needed` (one host and two programs for each item) | proof, unit |
-| FR6 | `theorem Minify.Equivalent.refl`, `theorem Minify.Equivalent.symm`, `theorem Minify.Equivalent.trans`, of a definition that still lacks the contract of FR5 | proof |
+| FR6 | TODO `Minify.Equivalent`, for every host that keeps the contract; for the one host there is, `theorem Minify.Page.Same.refl`, `theorem Minify.Page.Same.symm`, `theorem Minify.Page.Same.trans` | proof |
 | FR7 | TODO `theorem Minify.Simulation.equivalent`, `theorem Minify.Simulation.backward_of_forward`, `theorem Minify.Simulation.lockstep_equivalent` | proof |
 | FR8 | TODO `Minify.Test.observations_tell_apart` | unit |
 

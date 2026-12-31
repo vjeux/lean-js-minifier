@@ -62,15 +62,12 @@ def isOmittable (t : Token) (next : Option (Array Nat)) : Bool :=
 def tokenText (src : Array Nat) (t : Token) : Array Nat :=
   if t.start == t.stop then #[0x3B] else src.extract t.start t.stop
 
-/-- The tokens of a tree with the shortest separators between them. -/
-def printTokens (src : Source) (tree : ParseNode) : Source := Id.run do
-  let units := src.toArray
-  let ts := tokens tree
-  let texts := ts.map (tokenText units)
+/-- Tokens, each with its text, with the shortest separators between them. -/
+def printTexts (ts : Array (Token × Array Nat)) : Source := Id.run do
   let mut kept : Array (Array Nat) := #[]
   for i in [0:ts.size] do
-    let text := texts[i]!
-    unless text == #[0x3B] && isOmittable ts[i]! texts[i+1]? do
+    let (t, text) := ts[i]!
+    unless text == #[0x3B] && isOmittable t (ts[i+1]?.map (·.2)) do
       kept := kept.push text
   let mut out : Array Nat := #[]
   for i in [0:kept.size] do
@@ -79,5 +76,10 @@ def printTokens (src : Source) (tree : ParseNode) : Source := Id.run do
     if needsSpace text (kept[i+1]?.getD #[]) (kept[i+2]?.getD #[]) then
       out := out.push 0x20
   return out.toList
+
+/-- The tokens of a tree as they are, with the shortest separators between them. -/
+def printTokens (src : Source) (tree : ParseNode) : Source :=
+  let units := src.toArray
+  printTexts ((tokens tree).map fun t => (t, tokenText units t))
 
 end Minify.Syntax

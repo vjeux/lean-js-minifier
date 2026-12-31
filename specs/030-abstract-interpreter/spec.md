@@ -44,6 +44,8 @@ lean-web plans an effect analysis that is proved sound once (lean-web spec 052, 
 - **FR10 — Measured.** `lake exe minify-bench --analysis` MUST report, for each file of the corpus, the time and memory of the search and of the checker, the size of the invariant, and the precision of each fact (the share of property keys that stay known, of calls with one callee, of nodes with a known value). A change to the analysis MUST NOT make a fact less precise on the corpus without saying so.
 - **FR11 — Tested against runs.** For every program of spec 060's corpora that lean-web's runner can run, every configuration of the concrete run MUST be in `γ` of the invariant (`lake exe minify-check absint`); this is a test of the implementation that the theorem makes redundant, and it MUST be run by every landing that changes the analysis, so that a wrong definition of γ shows before a proof is attempted.
 
+- **FR12 — Runs that end.** A script that takes nothing from outside has one run, whatever the choices. Two such scripts behave the same when both runs end and show the same, and `ScriptRun.sameRun` MUST decide that by running them. `theorem Minify.ScriptRun.sameRun_sound` MUST state that what it says yes to behaves the same for every list of choices. It asks nothing about how one script was made from the other, so any rewrite MAY be tried without a theorem of its own. A run that asks for a choice, that stops, or that doesn't end within the budget MUST count as no.
+
 ## Verification plan
 
 | Req | Verification | Level |
@@ -59,6 +61,7 @@ lean-web plans an effect analysis that is proved sound once (lean-web spec 052, 
 | FR9 | TODO `theorem Minify.Absint.host_sound` | proof |
 | FR10 | TODO `lake exe minify-bench --analysis` | integration |
 | FR11 | TODO `lake exe minify-check absint` | conformance |
+| FR12 | `theorem Minify.ScriptRun.sameRun_sound`, `theorem Minify.Page.check_sound` | proof |
 
 ## Decision log
 
