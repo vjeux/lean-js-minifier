@@ -55,14 +55,14 @@ theorem bigOf_alike (hR : R σ τ) (n : Int) : Alike F R F.val (Prim.bigOf n σ 
   unfold Prim.bigOf
   split
   · exact .ok hR
-  · exact .fail hR
+  · exact .fail
 
 theorem withRoom_alike (hR : R σ τ) (E : Env M) (op : BigIntOperator) (x y : Int) {f g : M.Store → Res M (Value M)}
     (hf : Alike F R F.val (f σ) (g τ)) : Alike F R F.val (Prim.withRoom E op x y f σ) (Prim.withRoom (F.env E) op x y g τ) := by
   unfold Prim.withRoom
   rw [isOperator_env]
   split
-  · exact .fail hR
+  · exact .fail
   · exact hf
 
 theorem val_scaledTen (q : Rat) (e : Int) : F.val (Prim.scaledTen q e) = Prim.scaledTen q e := by
@@ -74,7 +74,7 @@ theorem addDecimal_alike (hR : R σ τ) (p q : Rat) (e : Int) : Alike F R F.val 
   split
   · exact .ok hR
   · exact ok_same hR (val_scaledTen ..)
-  · exact .fail hR
+  · exact .fail
 
 theorem bigPow_alike (hR : R σ τ) (a : Int) (n : Nat) : Alike F R F.val (Prim.bigPow a n σ : Res M (Value M)) (Prim.bigPow a n τ) := by
   unfold Prim.bigPow
@@ -83,20 +83,20 @@ theorem bigPow_alike (hR : R σ τ) (a : Int) (n : Nat) : Alike F R F.val (Prim.
   · exact bigOf_alike hR _
   · split
     · exact bigOf_alike hR _
-    · exact .fail hR
+    · exact .fail
 
 theorem largePower_alike (hR : R σ τ) (a : Math) (e : Int) : Alike F R F.val (Prim.largePower a e σ : Res M (Value M)) (Prim.largePower a e τ) := by
   unfold Prim.largePower
   split
   · exact .ok hR
-  · exact .fail hR
+  · exact .fail
 
 theorem nearestToReal_alike (hR : R σ τ) (x : RealTerm) : Alike F R F.val (Prim.nearestToReal x σ : Res M (Value M)) (Prim.nearestToReal x τ) := by
   unfold Prim.nearestToReal
   repeat' split
   all_goals first
     | exact .ok hR
-    | exact .fail hR
+    | exact .fail
 
 /-! ## Source texts and Parse Nodes -/
 
@@ -164,8 +164,8 @@ theorem closestOf_alike (h : Fills M F R) (hR : R σ τ) (nts : List Name) (t : 
   split
   · split
     · exact .ok hR
-    · exact .fail hR
-  · exact .fail hR
+    · exact .fail
+  · exact .fail
 
 theorem nodeOfFrames_eq (P : Machine.Program) : ∀ fs : List (Frame M.toSorts), Prim.nodeOfFrames P (fs.map F.frame) = (Prim.nodeOfFrames P fs).map F.val
   | [] => rfl
@@ -216,13 +216,13 @@ theorem stringConcat : Follows (M := M) Prim.stringConcat := by
   split
   · split
     · exact .ok hR
-    · exact .fail hR
-  · exact .fail hR
+    · exact .fail
+  · exact .fail
 
 theorem toString : Follows (M := M) Prim.toString := by
   intro F R h E σ τ hR args hk
   rcases args with _ | ⟨v, _ | ⟨w, ws⟩⟩
-  · exact .fail hR
+  · exact .fail
   · have one (ρ : M.Store) (u : Value M) (hu : ∀ s, u ≠ .text s) (E : Env M) : Prim.toString E [u] ρ =
         match Prim.tooLong M (Prim.partLength ρ u), Prim.strOfPart ρ u with
         | none, some s => Prim.pure (.str s) ρ
@@ -243,11 +243,11 @@ theorem toString : Follows (M := M) Prim.toString := by
       rw [List.map_cons, List.map_nil, one σ v hv, one τ _ hv', partLength_eq h hR hk.head, strOfPart_eq h hR hk.head]
       split
       · exact .ok hR
-      · exact .fail hR
-      · exact .fail hR
+      · exact .fail
+      · exact .fail
   · cases v <;> first
-      | exact .fail hR
-      | (rw [List.map_cons, F.val_known hk.head]; exact .fail hR)
+      | exact .fail
+      | (rw [List.map_cons, F.val_known hk.head]; exact .fail)
 
 theorem codePoint : Follows (M := M) Prim.codePoint := by
   intro F R h E σ τ hR args hk
@@ -258,14 +258,14 @@ theorem codePoint : Follows (M := M) Prim.codePoint := by
 theorem codePoints : Follows (M := M) Prim.codePoints := by
   intro F R h E σ τ hR args hk
   rcases args with _ | ⟨v, _ | ⟨w, ws⟩⟩
-  · exact .fail hR
+  · exact .fail
   · show Alike F R F.val (match Prim.codePointsVal σ v with | some cps => Prim.newList (cps.map Prim.nat) σ | none => Prim.badArgs σ)
       (match Prim.codePointsVal τ (F.val v) with | some cps => Prim.newList (cps.map Prim.nat) τ | none => Prim.badArgs τ)
     rw [codePointsVal_eq h hR hk.head]
     split
     · exact newList_alike' h hR (by rw [List.map_map]; rfl)
-    · exact .fail hR
-  · exact .fail hR
+    · exact .fail
+  · exact .fail
 
 theorem codePointCountExcluding : Follows (M := M) Prim.codePointCountExcluding := by
   intro F R h E σ τ hR args hk
@@ -277,17 +277,17 @@ theorem codeUnits : Follows (M := M) Prim.codeUnits := by
   intro F R h E σ τ hR args hk
   peel 4
   all_goals first
-    | (reduce_sides; results; exact .fail hR)
+    | (reduce_sides; results; exact .fail)
     | exact newList_alike' h hR (by rw [List.map_map]; rfl)
-    | (rw [List.map_cons, F.val_known hk.head]; exact .fail hR)
+    | (rw [List.map_cons, F.val_known hk.head]; exact .fail)
 
 theorem codeUnitsAsCodePoints : Follows (M := M) Prim.codeUnitsAsCodePoints := by
   intro F R h E σ τ hR args hk
   peel 4
   all_goals first
-    | (reduce_sides; results; exact .fail hR)
+    | (reduce_sides; results; exact .fail)
     | exact newList_alike' h hR (by rw [List.map_map]; rfl)
-    | (rw [List.map_cons, F.val_known hk.head]; exact .fail hR)
+    | (rw [List.map_cons, F.val_known hk.head]; exact .fail)
 
 theorem sourceText : Follows (M := M) Prim.sourceText := by
   intro F R h E σ τ hR args hk
@@ -318,9 +318,9 @@ theorem enclosing : Follows (M := M) Prim.enclosing := by
   peel 6
   all_goals (try simp only [known_cons, Filling.isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hk)
   all_goals first
-    | (reduce_sides; results; exact .fail hR)
+    | (reduce_sides; results; exact .fail)
     | (simp only [List.map_cons, List.map_nil, Filling.val, Prim.enclosing]; exact closestOf_alike h hR _ _ _)
-    | (simp only [List.map_cons, Filling.val, hk]; exact .fail hR)
+    | (simp only [List.map_cons, Filling.val, hk]; exact .fail)
 
 theorem evaluatedNode : Follows (M := M) Prim.evaluatedNode := by
   intro F R h E σ τ hR args hk
@@ -329,36 +329,36 @@ theorem evaluatedNode : Follows (M := M) Prim.evaluatedNode := by
       (match Prim.nodeOfFrames E.prog (E.callers.map F.frame) with | some v => Prim.pure v τ | none => .fail (.stuck n%"nothing evaluated") τ)
     rw [nodeOfFrames_eq]
     cases Prim.nodeOfFrames E.prog E.callers with
-    | none => exact .fail hR
+    | none => exact .fail
     | some v => exact .ok hR
-  · exact .fail hR
+  · exact .fail
 
 theorem digits : Follows (M := M) Prim.digits := by
   intro F R h E σ τ hR args hk
   peel 12
   all_goals (try simp only [known_cons, Filling.isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hk)
   all_goals first
-    | (reduce_sides; results; exact .fail hR)
+    | (reduce_sides; results; exact .fail)
     | exact newList_alike' h hR (by rw [List.map_map]; rfl)
-    | (simp only [List.map_cons, Filling.val, hk]; exact .fail hR)
+    | (simp only [List.map_cons, Filling.val, hk]; exact .fail)
 
 theorem shortestDigits : Follows (M := M) Prim.shortestDigits := by
   intro F R h E σ τ hR args hk
   peel 12
   all_goals (try simp only [known_cons, Filling.isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hk)
   all_goals first
-    | (reduce_sides; results; exact .fail hR)
+    | (reduce_sides; results; exact .fail)
     | exact newList_alike' h hR rfl
-    | (simp only [List.map_cons, Filling.val, hk]; exact .fail hR)
+    | (simp only [List.map_cons, Filling.val, hk]; exact .fail)
 
 theorem toNumber : Follows (M := M) Prim.toNumber := by
   intro F R h E σ τ hR args hk
   peel 3
   all_goals first
-    | (reduce_sides; results; exact .fail hR)
+    | (reduce_sides; results; exact .fail)
     | exact .ok hR
     | exact nearestToReal_alike hR _
-    | (rw [List.map_cons, F.val_known hk.head]; exact .fail hR)
+    | (rw [List.map_cons, F.val_known hk.head]; exact .fail)
 
 end Prims
 

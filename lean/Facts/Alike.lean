@@ -16,23 +16,16 @@ open Ecma Ecma.Machine
 /-- What stops a step that would look into an unknown. No step of lean-web's machine stops so. -/
 def unknownFault : Fault := .unsupported n%"#unknown"
 
-/-- `y` is `x` with its unknowns filled in, and the store after it; or `x` stopped at an unknown. -/
+/-- When `x` gives something, `y` gives that with its unknowns filled in, and the stores after it go together. When `x` fails, nothing is said: whoever runs with
+unknowns gives up there. So a function may refuse whatever it has no proof for (spec 025 FR2). -/
 inductive Alike {M : Model} (F : Filling M.toSorts) (R : M.Store → M.Store → Prop) {α β : Type} (to : α → β) : Res M α → Res M β → Prop where
   | ok {a : α} {σ τ : M.Store} (h : R σ τ) : Alike F R to (.ok a σ) (.ok (to a) τ)
-  | fail {why : Fault} {σ τ : M.Store} (h : R σ τ) : Alike F R to (.fail why σ) (.fail why τ)
-  | unknown {σ : M.Store} {y : Res M β} : Alike F R to (.fail unknownFault σ) y
+  | fail {why : Fault} {σ : M.Store} {y : Res M β} : Alike F R to (.fail why σ) y
 
-/-- The same of what gives no store. -/
-inductive AlikeE {α β : Type} (to : α → β) : Except Fault α → Except Fault β → Prop where
-  | ok {a : α} : AlikeE to (.ok a) (.ok (to a))
-  | error {why : Fault} : AlikeE to (.error why) (.error why)
-  | unknown {y : Except Fault β} : AlikeE to (.error unknownFault) y
-
-/-- What a step primitive gives. -/
+/-- The same of what a step primitive gives. -/
 inductive AlikeA {M : Model} (F : Filling M.toSorts) (R : M.Store → M.Store → Prop) : Acted M → Acted M → Prop where
   | ok {σ τ : M.Store} {cx : List Ref} (h : R σ τ) : AlikeA F R (.ok σ cx) (.ok τ (cx.map F.addr))
-  | fail {why : Fault} {σ τ : M.Store} (h : R σ τ) : AlikeA F R (.fail why σ) (.fail why τ)
-  | unknown {σ : M.Store} {y : Acted M} : AlikeA F R (.fail unknownFault σ) y
+  | fail {why : Fault} {σ : M.Store} {y : Acted M} : AlikeA F R (.fail why σ) y
 
 /-- What an evaluation reads besides the locals and the store, with the unknowns filled in. -/
 def Filling.env {M : Model} (F : Filling M.toSorts) (E : Env M) : Env M :=
@@ -210,7 +203,7 @@ theorem fieldOf_absent {r : Ref} {f : Name} (h : M.field σ r f = .absent) : Pri
 theorem fieldOf_alike (h : Fills M F R) (hR : R σ τ) (r : Ref) (f : Name) : Alike F R F.val (Prim.fieldOf σ r f) (Prim.fieldOf τ (F.addr r) f) := by
   have hf := h.field r f hR
   by_cases ha : M.field σ r f = .absent
-  · rw [fieldOf_absent ha, fieldOf_absent (hf.trans (by rw [ha]; rfl))]; exact .fail hR
+  · rw [fieldOf_absent ha, fieldOf_absent (hf.trans (by rw [ha]; rfl))]; exact .fail
   · rw [fieldOf_there ha, fieldOf_there (by rw [hf]; exact fun e => ha ((F.val_absent_iff _).1 e)), hf]
     exact .ok hR
 
@@ -223,11 +216,11 @@ theorem newString_alike (hR : R σ τ) (us : List Nat) : Alike F R F.val (Prim.n
   unfold Prim.newString
   split
   · exact .ok hR
-  · exact .fail hR
+  · exact .fail
 
 theorem defined_alike (hR : R σ τ) (x : Option Math) : Alike F R F.val (Prim.defined x σ : Res M (Value M)) (Prim.defined x τ) := by
   cases x with
-  | none => exact .fail hR
+  | none => exact .fail
   | some x => exact .ok hR
 
 end
@@ -245,9 +238,9 @@ macro "close" h:ident hR:ident : tactic => `(tactic| first
   | with_reducible exact newString_alike $hR _
   | with_reducible exact defined_alike $hR _
   | (reduce_sides; results; first
-    | exact .fail $hR
+    | exact .fail
     | exact .ok $hR
-    | exact .unknown
+    | exact .fail
     | exact alloc_alike $h $hR _ _ .record fun _ => rfl
     | exact alloc_alike $h $hR _ _ .obj fun _ => rfl))
 
@@ -265,7 +258,7 @@ macro "prim_with" h:ident hR:ident hk:ident "[" ls:Lean.Parser.Tactic.simpLemma,
   peel 12
   all_goals (try simp only [known_cons, Filling.isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at $hk:ident)
   all_goals first
-    | (reduce_sides; results; exact .fail $hR)
+    | (reduce_sides; results; exact .fail)
     | (fill $h $hR [$ls,*, $hk:ident]; first
       | close $h $hR
       | (simp only [← List.map_take, ← List.map_drop, ← List.map_reverse, ← List.map_append, ← List.map_replicate]; close $h $hR)

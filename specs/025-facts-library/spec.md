@@ -1,0 +1,33 @@
+**ID**: `025-facts-library` · **Created**: 2026-12-31 · **Status**: Draft · **Decider**: vjeux · **Owner**: facts · **Builds on**: spec 020; lean-web spec 011
+
+# Facts: what is proved of every run of a program
+
+> The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT** and **MAY** are to be interpreted as described in RFC 2119 and RFC 8174 when, and only when, they appear in capitals.
+
+## Intent
+
+vjeux, Dec 31 2026: "Please write it in a way that we can build a really good library for a lot of use cases down the line." The minifier is the first user of `Facts`. Others could be a compiler that chooses data structures by what is known of the values, or a tool that finds code that never runs. So `Facts` says what holds of runs, and nothing of what somebody does with it.
+
+## Requirements
+
+- **FR1 — Apart.** No module of `lean/Facts` MAY import one of `lean/Minify`.
+- **FR2 — A run with unknowns may refuse.** A function that runs with unknowns MUST be allowed to refuse any step, and then nothing is said. What it does give MUST hold for every value that the unknowns can have.
+- **FR3 — Kinds of facts.** What is known of an unknown is a `Facts.Shape`. A new shape MUST need only its answers to a fixed list of questions, each with a proof.
+- **FR4 — Terms.** What is computed of unknowns SHOULD be an entry in a table of terms (the count, the count plus 1, the text of that), so that two runs that compute the same term show the same for every value. Whoever makes the table is not trusted.
+- **FR5 — Summaries.** What an algorithm of the standard returns for unknown arguments MUST be a theorem about its steps, stated once for each algorithm, for any program that has these steps. What it leaves behind in the store is garbage.
+
+## Verification plan
+
+| Req | Verification | Level |
+|---|---|---|
+| FR1 | TODO a check of the imports | integration |
+| FR2 | `inductive Facts.Alike`, `theorem Facts.plainStep_goes`; TODO with unknowns | proof |
+| FR3 | `theorem Facts.Shape.isA_sound` | proof |
+| FR4 | TODO `Facts.Term` | proof |
+| FR5 | TODO `Facts.Summary` | proof |
+
+## Decision log
+
+### DEC-1 — A library of its own
+
+vjeux, Dec 31 2026, on helpers for the proofs: "No, keep it going. Please write it in a way that we can build a really good library for a lot of use cases down the line."

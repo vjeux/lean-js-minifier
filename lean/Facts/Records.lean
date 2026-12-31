@@ -64,15 +64,15 @@ theorem listConcat : Follows (M := M) Prim.listConcat := by
         (match Prim.allElems τ (vs.map F.val) with | some ws => Prim.extended (F.addr r) ws τ | none => Prim.badArgs τ)
       rw [allElems_eq h hR hk.tail]
       cases Prim.allElems σ vs with
-      | none => exact .fail hR
+      | none => exact .fail
       | some ws => exact extended_alike h hR r ws
-    | sym r => rw [List.map_cons, F.val_known hk.head]; exact .fail hR
-    | _ => exact .fail hR
+    | sym r => rw [List.map_cons, F.val_known hk.head]; exact .fail
+    | _ => exact .fail
 
 theorem copy : Follows (M := M) Prim.copy := by
   intro F R h E σ τ hR args hk
   rcases args with _ | ⟨v, _ | ⟨w, ws⟩⟩
-  · exact .fail hR
+  · exact .fail
   · cases v with
     | list r => exact extended_alike h hR r []
     | record r =>
@@ -83,18 +83,18 @@ theorem copy : Follows (M := M) Prim.copy := by
           | none => Prim.badArgs τ)
       rw [h.kind r hR, h.fields r hR]
       cases M.kind σ r with
-      | none => exact .fail hR
+      | none => exact .fail
       | some k => exact alloc_alike h hR k _ .record fun _ => rfl
-    | sym r => rw [List.map_cons, F.val_known hk.head]; exact .fail hR
-    | _ => exact .fail hR
+    | sym r => rw [List.map_cons, F.val_known hk.head]; exact .fail
+    | _ => exact .fail
   · cases v with
-    | sym r => rw [List.map_cons, F.val_known hk.head]; exact .fail hR
-    | _ => exact .fail hR
+    | sym r => rw [List.map_cons, F.val_known hk.head]; exact .fail
+    | _ => exact .fail
 
 theorem newObject : Follows (M := M) Prim.newObject := by
   intro F R h E σ τ hR args hk
   rcases args with _ | ⟨v, _ | ⟨w, ws⟩⟩
-  · exact .fail hR
+  · exact .fail
   · cases v with
     | list r =>
       show Alike F R F.val
@@ -104,22 +104,22 @@ theorem newObject : Follows (M := M) Prim.newObject := by
           | none => Prim.badArgs τ)
       rw [h.elems r hR, slots_eq]
       cases Prim.slots (M.elems σ r) with
-      | none => exact .fail hR
+      | none => exact .fail
       | some fs => exact alloc_alike h hR _ fs .obj fun _ => rfl
-    | sym r => rw [List.map_cons, F.val_known hk.head]; exact .fail hR
-    | _ => exact .fail hR
+    | sym r => rw [List.map_cons, F.val_known hk.head]; exact .fail
+    | _ => exact .fail
   · cases v with
-    | sym r => rw [List.map_cons, F.val_known hk.head]; exact .fail hR
-    | _ => exact .fail hR
+    | sym r => rw [List.map_cons, F.val_known hk.head]; exact .fail
+    | _ => exact .fail
 
 theorem currentRealm : Follows (M := M) Prim.currentRealm := by
   intro F R h E σ τ hR args hk
   obtain ⟨P, callers, cx, ag⟩ := E
   rcases args with _ | ⟨v, vs⟩
   · cases cx with
-    | nil => exact .fail hR
+    | nil => exact .fail
     | cons c cs => exact fieldOf_alike h hR c _
-  · cases cx <;> exact .fail hR
+  · cases cx <;> exact .fail
 
 theorem add : Follows (M := M) Prim.add := by
   intro F R h E σ τ hR args hk
@@ -130,7 +130,7 @@ theorem add : Follows (M := M) Prim.add := by
   all_goals first
     | exact ha
     | arith_case hR hk
-    | (simp only [Prim.add]; split <;> first | exact addDecimal_alike hR _ _ _ | exact .fail hR)
+    | (simp only [Prim.add]; split <;> first | exact addDecimal_alike hR _ _ _ | exact .fail)
 
 theorem sub : Follows (M := M) Prim.sub := by
   intro F R h E σ τ hR args hk
@@ -141,7 +141,7 @@ theorem sub : Follows (M := M) Prim.sub := by
   all_goals first
     | exact ha
     | arith_case hR hk
-    | (simp only [Prim.sub]; split <;> first | exact .ok hR | exact .fail hR)
+    | (simp only [Prim.sub]; split <;> first | exact .ok hR | exact .fail)
 
 end Prims
 

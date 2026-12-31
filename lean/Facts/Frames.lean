@@ -36,7 +36,7 @@ theorem bindArgs_alike (h : Fills M F R) (lenient : Bool) : ∀ (ps : List Param
   | [], v :: vs, _, _, hR => by
     cases lenient with
     | true => simp only [bindArgs, List.map_cons]; exact Alike.ok (a := []) hR
-    | false => simp only [bindArgs, List.map_cons]; exact .fail hR
+    | false => simp only [bindArgs, List.map_cons]; exact .fail
   | .rest :: ps, vs, σ, τ, hR => by
     have hl := newList_alike h hR (vs.take (vs.length - ps.length))
     simp only [bindArgs, List.length_map, ← List.map_take, ← List.map_drop]
@@ -45,12 +45,11 @@ theorem bindArgs_alike (h : Fills M F R) (lenient : Bool) : ∀ (ps : List Param
     intro hl
     cases hl with
     | ok hR => exact prependTo_alike (bindArgs_alike h lenient ps _ hR)
-    | fail hR => exact .fail hR
-    | unknown => exact .unknown
+    | fail => exact .fail
   | .required :: ps, [], _, _, hR => by
     cases lenient with
     | true => simp only [bindArgs, List.map_nil]; exact prependTo_alike (v := .undefined) (bindArgs_alike h true ps [] hR)
-    | false => simp only [bindArgs, List.map_nil]; exact .fail hR
+    | false => simp only [bindArgs, List.map_nil]; exact .fail
   | .optional :: ps, [], _, _, hR => by simp only [bindArgs, List.map_nil]; exact prependTo_alike (v := .absent) (bindArgs_alike h lenient ps [] hR)
   | .required :: ps, v :: vs, _, _, hR => by simp only [bindArgs, List.map_cons]; exact prependTo_alike (bindArgs_alike h lenient ps vs hR)
   | .optional :: ps, v :: vs, _, _, hR => by simp only [bindArgs, List.map_cons]; exact prependTo_alike (bindArgs_alike h lenient ps vs hR)
@@ -95,7 +94,7 @@ theorem newError_alike (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (c : Name)
     Alike F R F.val (Machine.Prim.newError E [.enum c] σ) (Machine.Prim.newError (F.env E) [.enum c] τ) := by
   simp only [Machine.Prim.newError, intrinsic_eq h hF hR]
   cases Prim.intrinsic E (c * 2 ^ 80 + n%".prototype") σ with
-  | none => exact .fail hR
+  | none => exact .fail
   | some proto =>
     have hr := h.alloc_ref n%"List" [] hR
     have hs := h.alloc n%"List" [] hR

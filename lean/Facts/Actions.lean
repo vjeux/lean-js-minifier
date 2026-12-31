@@ -100,16 +100,16 @@ namespace Acts
 
 /-- Ends a case in which the arguments are not what the sentence speaks of, or the action does nothing. -/
 macro "act_other" hF:ident hR:ident : tactic => `(tactic| first
-  | exact .fail $hR
+  | exact .fail
   | exact .ok $hR
-  | (simp only [List.map_cons, List.map_nil, Filling.Pure.sym $hF]; first | exact .fail $hR | exact .ok $hR))
+  | (simp only [List.map_cons, List.map_nil, Filling.Pure.sym $hF]; first | exact .fail | exact .ok $hR))
 
 theorem one {f : Env M → List (Value M) → M.Store → List Ref → Acted M} (hf : ∀ E vs σ cx, f E vs σ cx = match vs with | [.record _] => .ok σ cx | _ => Act.badArgs σ) :
     ActsAlike f := by
   intro F R h hF E σ τ hR vs cx
   rw [hf, hf]
   rcases vs with _ | ⟨v, _ | ⟨w, ws⟩⟩
-  · exact .fail hR
+  · exact .fail
   · cases v <;> act_other hF hR
   · cases v <;> act_other hF hR
 
@@ -119,14 +119,14 @@ theorem suspend : ActsAlike (M := M) Act.suspend := one fun _ vs _ _ => by rcase
 theorem setOrdinaryMethods : ActsAlike (M := M) Act.setOrdinaryMethods := by
   intro F R h hF E σ τ hR vs cx
   rcases vs with _ | ⟨v, _ | ⟨w, ws⟩⟩
-  · exact .fail hR
+  · exact .fail
   · cases v <;> act_other hF hR
   · cases v <;> act_other hF hR
 
 theorem pushContext : ActsAlike (M := M) Act.pushContext := by
   intro F R h hF E σ τ hR vs cx
   rcases vs with _ | ⟨v, _ | ⟨w, ws⟩⟩
-  · exact .fail hR
+  · exact .fail
   · cases v with
     | record c =>
       simp only [List.map_cons, List.map_nil, Filling.val, Act.pushContext, depth?_eq h hF hR]
@@ -134,66 +134,66 @@ theorem pushContext : ActsAlike (M := M) Act.pushContext := by
       | none => exact AlikeA.ok (cx := c :: cx) hR
       | some n => exact AlikeA.ok (cx := c :: cx) (h.setField c _ (.math (.int (.ofNat (n + 1)))) hR)
     | sym r => act_other hF hR
-    | _ => exact .fail hR
+    | _ => exact .fail
   · cases v <;> act_other hF hR
 
 theorem removeContext : ActsAlike (M := M) Act.removeContext := by
   intro F R h hF E σ τ hR vs cx
   rcases vs with _ | ⟨v, _ | ⟨w, ws⟩⟩
-  · exact .fail hR
+  · exact .fail
   · cases v with
     | record a =>
       cases cx with
-      | nil => exact .fail hR
+      | nil => exact .fail
       | cons c cx =>
         simp only [List.map_cons, List.map_nil, Filling.val, Act.removeContext, F.beq_addr]
         cases Nat.beq a c with
         | true => exact .ok (forgetDepth_alike h hF hR (c :: cx))
-        | false => exact .fail hR
+        | false => exact .fail
     | sym r => cases cx <;> act_other hF hR
-    | _ => cases cx <;> exact .fail hR
+    | _ => cases cx <;> exact .fail
   · cases v <;> cases cx <;> act_other hF hR
 
 theorem restoreContext : ActsAlike (M := M) Act.restoreContext := by
   intro F R h hF E σ τ hR vs cx
   rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩
-  · exact .fail hR
+  · exact .fail
   · cases v <;> act_other hF hR
   · cases v with
     | record a => cases w with
       | record b =>
         rcases cx with _ | ⟨c, _ | ⟨d, cx⟩⟩
-        · exact .fail hR
-        · exact .fail hR
+        · exact .fail
+        · exact .fail
         · simp only [List.map_cons, List.map_nil, Filling.val, Act.restoreContext, F.beq_addr]
           cases Nat.beq a c && Nat.beq b d with
           | true => exact AlikeA.ok (cx := d :: cx) (forgetDepth_alike h hF hR (c :: d :: cx))
-          | false => exact .fail hR
+          | false => exact .fail
       | sym r => act_other hF hR
-      | _ => exact .fail hR
+      | _ => exact .fail
     | sym r => act_other hF hR
-    | _ => exact .fail hR
+    | _ => exact .fail
   · cases v <;> cases w <;> act_other hF hR
 
 theorem setComponent : ActsAlike (M := M) Act.setComponent := by
   intro F R h hF E σ τ hR vs cx
   rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, _ | ⟨y, ys⟩⟩⟩⟩
-  · exact .fail hR
+  · exact .fail
   · cases v <;> act_other hF hR
   · cases v <;> cases w <;> act_other hF hR
   · cases v with
     | record c => cases w with
       | enum f => exact .ok (h.setField c f x hR)
       | sym r => act_other hF hR
-      | _ => exact .fail hR
+      | _ => exact .fail
     | sym r => act_other hF hR
-    | _ => exact .fail hR
+    | _ => exact .fail
   · cases v <;> cases w <;> act_other hF hR
 
 theorem setInternalMethod : ActsAlike (M := M) Act.setInternalMethod := by
   intro F R h hF E σ τ hR vs cx
   rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, _ | ⟨y, ys⟩⟩⟩⟩
-  · exact .fail hR
+  · exact .fail
   · cases v <;> act_other hF hR
   · cases v <;> cases w <;> act_other hF hR
   · cases v with
@@ -201,17 +201,17 @@ theorem setInternalMethod : ActsAlike (M := M) Act.setInternalMethod := by
       | enum m => cases x with
         | alg a => exact .ok (h.setField o m (.alg a) hR)
         | sym r => act_other hF hR
-        | _ => exact .fail hR
+        | _ => exact .fail
       | sym r => act_other hF hR
-      | _ => exact .fail hR
+      | _ => exact .fail
     | sym r => act_other hF hR
-    | _ => exact .fail hR
+    | _ => exact .fail
   · cases v <;> cases w <;> cases x <;> act_other hF hR
 
 theorem createMutable : ActsAlike (M := M) Act.createMutable := by
   intro F R h hF E σ τ hR vs cx
   rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, _ | ⟨y, ys⟩⟩⟩⟩
-  · exact .fail hR
+  · exact .fail
   · cases v <;> act_other hF hR
   · cases v <;> cases w <;> act_other hF hR
   · cases v with
@@ -219,35 +219,35 @@ theorem createMutable : ActsAlike (M := M) Act.createMutable := by
       | str n => cases x with
         | bool b => exact .ok (h.setBinding env n (.uninitialized true false b) hR)
         | sym r => act_other hF hR
-        | _ => exact .fail hR
+        | _ => exact .fail
       | sym r => act_other hF hR
-      | _ => exact .fail hR
+      | _ => exact .fail
     | sym r => act_other hF hR
-    | _ => exact .fail hR
+    | _ => exact .fail
   · cases v <;> cases w <;> cases x <;> act_other hF hR
 
 theorem recordInitialized : ActsAlike (M := M) Act.recordInitialized := by
   intro F R h hF E σ τ hR vs cx
   rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩
-  · exact .fail hR
+  · exact .fail
   · cases v <;> act_other hF hR
   · cases v with
     | record env => cases w with
       | str n =>
         simp only [List.map_cons, List.map_nil, Filling.val, Act.recordInitialized, h.binding env n hR]
         cases M.binding σ env n with
-        | none => exact .fail hR
-        | some b => cases b <;> first | exact .fail hR | exact .ok hR
+        | none => exact .fail
+        | some b => cases b <;> first | exact .fail | exact .ok hR
       | sym r => act_other hF hR
-      | _ => exact .fail hR
+      | _ => exact .fail
     | sym r => act_other hF hR
-    | _ => exact .fail hR
+    | _ => exact .fail
   · cases v <;> cases w <;> act_other hF hR
 
 theorem setBoundValue : ActsAlike (M := M) Act.setBoundValue := by
   intro F R h hF E σ τ hR vs cx
   rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, _ | ⟨y, ys⟩⟩⟩⟩
-  · exact .fail hR
+  · exact .fail
   · cases v <;> act_other hF hR
   · cases v <;> cases w <;> act_other hF hR
   · cases v with
@@ -256,25 +256,25 @@ theorem setBoundValue : ActsAlike (M := M) Act.setBoundValue := by
         simp only [List.map_cons, List.map_nil, Filling.val, Act.setBoundValue, h.binding env n hR, F.language?]
         cases x.language? with
         | none => cases M.binding σ env n with
-          | none => exact .fail hR
-          | some b => cases b <;> exact .fail hR
+          | none => exact .fail
+          | some b => cases b <;> exact .fail
         | some x => cases M.binding σ env n with
-          | none => exact .fail hR
+          | none => exact .fail
           | some b => cases b with
             | direct u m s d => exact .ok (h.setBinding env n (.direct x m s d) hR)
             | uninitialized m s d => exact .ok (h.setBinding env n (.direct x m s d) hR)
-            | indirect a b => exact .fail hR
+            | indirect a b => exact .fail
       | sym r => act_other hF hR
-      | _ => exact .fail hR
+      | _ => exact .fail
     | sym r => act_other hF hR
-    | _ => exact .fail hR
+    | _ => exact .fail
   · cases v <;> cases w <;> act_other hF hR
 
 theorem createDataProperty : ActsAlike (M := M) Act.createDataProperty := by
   intro F R h hF E σ τ hR vs cx
   rcases vs with _ | ⟨k, _ | ⟨v, _ | ⟨w, _ | ⟨y, ys⟩⟩⟩⟩
-  · exact .fail hR
-  · exact .fail hR
+  · exact .fail
+  · exact .fail
   · cases v <;> act_other hF hR
   · cases v with
     | obj o => cases w with
@@ -283,47 +283,47 @@ theorem createDataProperty : ActsAlike (M := M) Act.createDataProperty := by
         rw [show F.lang (.undefined : LanguageValue M.toSorts) = .undefined from rfl] at hv
         simp only [List.map_cons, List.map_nil, Filling.val, Act.createDataProperty, hF.key?, hv, flag_eq h hF hR]
         cases k.key? with
-        | none => cases Act.fieldOr σ d n%"Value" .undefined <;> exact .fail hR
+        | none => cases Act.fieldOr σ d n%"Value" .undefined <;> exact .fail
         | some k => cases Act.fieldOr σ d n%"Value" .undefined with
-          | none => exact .fail hR
+          | none => exact .fail
           | some x => exact .ok (h.setProp o k (.data x _ _ _) hR)
       | sym r => act_other hF hR
-      | _ => exact .fail hR
+      | _ => exact .fail
     | sym r => act_other hF hR
-    | _ => exact .fail hR
+    | _ => exact .fail
   · cases v <;> cases w <;> act_other hF hR
 
 theorem setAttributes : ActsAlike (M := M) Act.setAttributes := by
   intro F R h hF E σ τ hR vs cx
   rcases vs with _ | ⟨k, _ | ⟨v, _ | ⟨w, _ | ⟨y, ys⟩⟩⟩⟩
-  · exact .fail hR
-  · exact .fail hR
+  · exact .fail
+  · exact .fail
   · cases v <;> act_other hF hR
   · cases v with
     | obj o => cases w with
       | record d =>
         simp only [List.map_cons, List.map_nil, Filling.val, Act.setAttributes, hF.key?]
         cases k.key? with
-        | none => exact .fail hR
+        | none => exact .fail
         | some k =>
           simp only [Option.map_some, h.prop o k hR]
           cases M.prop σ o k with
-          | none => exact .fail hR
+          | none => exact .fail
           | some p =>
             simp only [Option.map_some, written_eq h hF hR]
             cases Act.written σ d p with
-            | none => exact .fail hR
+            | none => exact .fail
             | some q => exact .ok (h.setProp o k q hR)
       | sym r => act_other hF hR
-      | _ => exact .fail hR
+      | _ => exact .fail
     | sym r => act_other hF hR
-    | _ => exact .fail hR
+    | _ => exact .fail
   · cases v <;> cases w <;> act_other hF hR
 
 theorem setResumption : ActsAlike (M := M) Act.setResumption := by
   intro F R h hF E σ τ hR vs cx
   rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩
-  · exact .fail hR
+  · exact .fail
   · cases v <;> act_other hF hR
   · cases v with
     | record c => cases w with
@@ -331,9 +331,9 @@ theorem setResumption : ActsAlike (M := M) Act.setResumption := by
         simp only [List.map_cons, List.map_nil, Filling.val, F.vals_eq, Act.setResumption]
         show AlikeA F R _ (match E.prog.def? a with | some (.proc q) => _ | _ => _)
         cases E.prog.def? a with
-        | none => exact .fail hR
+        | none => exact .fail
         | some d => cases d with
-          | host => exact .fail hR
+          | host => exact .fail
           | proc q =>
             have hb := bindArgs_alike h false q.params cs hR
             simp only
@@ -341,16 +341,15 @@ theorem setResumption : ActsAlike (M := M) Act.setResumption := by
             generalize bindArgs false q.params cs σ = x, bindArgs false q.params (cs.map F.val) τ = y
             intro hb
             cases hb with
-            | fail hR => exact .fail hR
-            | unknown => exact .unknown
+            | fail => exact .fail
             | @ok vs σ τ hR =>
               have := h.setSuspended c [.alg q.id 0 (initialLocals vs q.size) 0] hR
               simp only [Act.startOf, initialLocals_eq]
               exact .ok this
       | sym r => act_other hF hR
-      | _ => exact .fail hR
+      | _ => exact .fail
     | sym r => act_other hF hR
-    | _ => exact .fail hR
+    | _ => exact .fail
   · cases v <;> cases w <;> act_other hF hR
 
 end Acts

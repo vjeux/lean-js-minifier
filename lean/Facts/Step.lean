@@ -78,14 +78,12 @@ theorem putIn_goes (hh : HR k k' h h') (d : Nat) {x y : Res M (Value M)} (hx : A
     Goes F R HR (putIn alg pc L dst fs cx ag h k p d x) (putIn alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p d y) := by
   cases hx with
   | ok hR => exact goOnWith_goes alg pc L dst fs cx ag k k' hR hh d _
-  | fail hR => exact stop_goes
-  | unknown => exact stop_goes
+  | fail => exact stop_goes
 
 theorem putInField_goes (hs : Fills M F R) (hh : HR k k' h h') (f : Name) {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
     Goes F R HR (putInField alg pc L dst fs cx ag h k p f x) (putInField alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p f y) := by
   cases hx with
-  | fail hR => exact stop_goes
-  | unknown => exact stop_goes
+  | fail => exact stop_goes
   | @ok vs σ τ hR =>
     rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩
     · exact stop_goes
@@ -103,8 +101,7 @@ theorem putInField_goes (hs : Fills M F R) (hh : HR k k' h h') (f : Name) {x y :
 theorem putInList_goes (hs : Fills M F R) (hF : F.Pure) (hh : HR k k' h h') {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
     Goes F R HR (putInList alg pc L dst fs cx ag h k p x) (putInList alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p y) := by
   cases hx with
-  | fail hR => exact stop_goes
-  | unknown => exact stop_goes
+  | fail => exact stop_goes
   | @ok vs σ τ hR =>
     rcases vs with _ | ⟨l, _ | ⟨i, _ | ⟨v, _ | ⟨x, xs⟩⟩⟩⟩
     · exact stop_goes
@@ -131,8 +128,7 @@ theorem actOn_goes (hs : Fills M F R) (hF : F.Pure) (hh : HR k k' h h') {a : Act
     (hx : Alike F R (List.map F.val) x y) :
     Goes F R HR (actOn alg pc L dst fs cx ag h k p a E x) (actOn alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p a (F.env E) y) := by
   cases hx with
-  | fail hR => exact stop_goes
-  | unknown => exact stop_goes
+  | fail => exact stop_goes
   | @ok vs σ τ hR =>
     have := act_alike ha hs hF (E := E) hR vs cx
     unfold actOn
@@ -142,28 +138,24 @@ theorem actOn_goes (hs : Fills M F R) (hF : F.Pure) (hh : HR k k' h h') {a : Act
     intro this
     cases this with
     | ok hR => exact goOn_goes alg pc L dst fs _ ag k k' hR hh
-    | fail hR => exact stop_goes
-    | unknown => exact stop_goes
+    | fail => exact stop_goes
 
 theorem started_goes (hh : HR k k' h h') (q : Proc) (d : Nat) {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
     Goes F R HR (started alg pc L dst fs cx ag h k p q d x) (started alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p q d y) := by
   cases hx with
-  | fail hR => exact stop_goes
-  | unknown => exact stop_goes
+  | fail => exact stop_goes
   | ok hR => exact next_goes ⟨by simp only [List.map_cons, Filling.frame, initialLocals_eq], rfl, rfl, hR, hh⟩
 
 theorem returned_goes (hh : HR k k' h h') {x y : Res M (Value M)} (hx : Alike F R F.val x y) :
     Goes F R HR (returned alg pc L dst fs cx ag h k p x) (returned alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p y) := by
   cases hx with
-  | fail hR => exact stop_goes
-  | unknown => exact stop_goes
+  | fail => exact stop_goes
   | ok hR => exact returnValue_goes dst fs cx ag k k' hR hh _
 
 theorem unwrapped_goes (hh : HR k k' h h') (d : Nat) {x y : Res M (Value M)} (hx : Alike F R F.val x y) :
     Goes F R HR (unwrapped alg pc L dst fs cx ag h k p d x) (unwrapped alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p d y) := by
   cases hx with
-  | fail hR => exact stop_goes
-  | unknown => exact stop_goes
+  | fail => exact stop_goes
   | @ok v σ τ hR => cases v with
     | completion t v w =>
       simp only [Filling.val, unwrapped]
@@ -175,8 +167,7 @@ theorem unwrapped_goes (hh : HR k k' h h') (d : Nat) {x y : Res M (Value M)} (hx
 theorem normalOnly_goes (hh : HR k k' h h') (d : Nat) {x y : Res M (Value M)} (hx : Alike F R F.val x y) :
     Goes F R HR (normalOnly alg pc L dst fs cx ag h k p d x) (normalOnly alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p d y) := by
   cases hx with
-  | fail hR => exact stop_goes
-  | unknown => exact stop_goes
+  | fail => exact stop_goes
   | @ok v σ τ hR => cases v with
     | completion t v w =>
       simp only [Filling.val, normalOnly]
@@ -188,8 +179,7 @@ theorem normalOnly_goes (hh : HR k k' h h') (d : Nat) {x y : Res M (Value M)} (h
 theorem branchOn_goes (hh : HR k k' h h') (skip : Nat) {x y : Res M Bool} (hx : Alike F R id x y) :
     Goes F R HR (branchOn alg pc L dst fs cx ag h k p skip x) (branchOn alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p skip y) := by
   cases hx with
-  | fail hR => exact stop_goes
-  | unknown => exact stop_goes
+  | fail => exact stop_goes
   | ok hR =>
     rename_i b _ _
     cases b with
@@ -199,8 +189,7 @@ theorem branchOn_goes (hh : HR k k' h h') (skip : Nat) {x y : Res M Bool} (hx : 
 theorem assertThat_goes (hh : HR k k' h h') {x y : Res M Bool} (hx : Alike F R id x y) :
     Goes F R HR (assertThat alg pc L dst fs cx ag h k p x) (assertThat alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p y) := by
   cases hx with
-  | fail hR => exact stop_goes
-  | unknown => exact stop_goes
+  | fail => exact stop_goes
   | ok hR =>
     rename_i b _ _
     cases b with
@@ -225,7 +214,7 @@ theorem seekNext_alike (hs : Fills M F R) (hF : F.Pure) {c : Test} (hc : covered
     unfold seekNext
     rw [F.local?_locals, hF.visit]
     rcases (local? L r).visit with _ | _ | ⟨v, rest⟩
-    · exact .fail hR
+    · exact .fail
     · exact Alike.ok (a := (Sought.nothing, L)) hR
     · simp only [Option.map_some, F.setLocal_locals]
       have ht := test_alike (E := E) (L := setLocal (setLocal L r rest) x v) hs hF c hc hR
@@ -233,8 +222,7 @@ theorem seekNext_alike (hs : Fills M F R) (hF : F.Pure) {c : Test} (hc : covered
       generalize test E (setLocal (setLocal L r rest) x v) c σ = a, test (F.env E) (F.locals (setLocal (setLocal L r rest) x v)) c τ = b
       intro ht
       cases ht with
-      | fail hR => exact .fail hR
-      | unknown => exact .unknown
+      | fail => exact .fail
       | ok hR =>
         rename_i b _ _
         cases b with
@@ -245,8 +233,7 @@ theorem nextFound_goes (hh : HR k k' h h') (skip : Nat) {x y : Res M (Sought × 
     (hx : Alike F R (fun q : Sought × Locals M => (q.1, F.locals q.2)) x y) :
     Goes F R HR (nextFound alg pc L dst fs cx ag h k p skip x) (nextFound alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p skip y) := by
   cases hx with
-  | fail hR => exact stop_goes
-  | unknown => exact stop_goes
+  | fail => exact stop_goes
   | ok hR =>
     rename_i q _ _
     obtain ⟨s, L'⟩ := q
@@ -262,8 +249,7 @@ theorem asked_goes {P : Machine.Program} {q : Proc} (hq : q.shortcut = none) (hh
     Goes F R HR (Machine.asked alg pc L dst fs cx ag h k p P q d x) (Machine.asked alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p P q d y) := by
   have hn := fun (cx : List Ref) (ag : Ref) (vs : List (Value M)) (σ : M.Store) => (show q.known P cx ag vs σ = (none, σ) by unfold Proc.known; rw [hq])
   cases hx with
-  | fail hR => exact stop_goes
-  | unknown => exact stop_goes
+  | fail => exact stop_goes
   | ok hR =>
     simp only [Machine.asked, hn]
     exact started_goes alg pc L dst fs cx ag k k' p hh q d (.ok hR)
@@ -272,14 +258,13 @@ theorem callError_alike (hs : Fills M F R) (hF : F.Pure) (hR : R σ τ) (which :
     Alike F R F.val (callError E which alg σ) (callError (F.env E) which alg τ) := by
   unfold callError
   cases M.limits.error? which alg with
-  | none => exact .fail hR
+  | none => exact .fail
   | some e => exact newError_alike hs hF hR e
 
 theorem refused_goes (hh : HR k k' h h') (which : Name) (d : Nat) {x y : Res M (Value M)} (hx : Alike F R F.val x y) :
     Goes F R HR (refused alg pc L dst fs cx ag h k p which d x) (refused alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p which d y) := by
   cases hx with
-  | fail hR => exact stop_goes
-  | unknown => exact stop_goes
+  | fail => exact stop_goes
   | ok hR => exact goOnWith_goes alg pc L dst fs cx ag k k' hR hh d (thrownAt which _)
 
 /-- Whether a call to the host, if this is one, is one that `ok` allows. -/
@@ -323,8 +308,7 @@ theorem callWith_goes (hs : Fills M F R) (hF : F.Pure) (hP : Plain E.prog) {ok :
     Goes F R HR (callWith alg pc L dst fs cx ag (k + 1) p E H h d f σ₀ x)
       (callWith alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) (k' + 1) p (F.env E) H h' d f τ₀ y) := by
   cases hx with
-  | fail hR => exact stop_goes
-  | unknown => exact stop_goes
+  | fail => exact stop_goes
   | ok hR =>
     rename_i vs σ τ
     simp only [callWith, tooMuch_eq hs hF hR]

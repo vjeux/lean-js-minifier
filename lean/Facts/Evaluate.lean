@@ -56,7 +56,7 @@ theorem ok_sym (hF : F.Pure) (hR : R σ τ) (r : Ref) : Alike F R F.val (.ok (.s
 
 theorem readLocal_alike (hF : F.Pure) (hR : R σ τ) (v : Value M) : Alike F R F.val (readLocal v σ) (readLocal (F.val v) τ) := by
   cases v <;> first
-    | exact .fail hR
+    | exact .fail
     | exact .ok hR
     | (rw [hF.sym]; exact ok_sym hF hR _)
 
@@ -65,27 +65,24 @@ theorem readLiteral_alike (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (l : Li
   rw [literal_eq h hF hR]
   cases Prim.literal E σ l with
   | ok v => exact .ok hR
-  | error e => exact .fail hR
+  | error e => exact .fail
 
 theorem prependTo_alike {v : Value M} {x y : Res M (List (Value M))} (h : Alike F R (List.map F.val) x y) :
     Alike F R (List.map F.val) (prependTo v x) (prependTo (F.val v) y) := by
   cases h with
   | ok hR => exact .ok hR
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
 
 theorem andThen_alike {f g : M.Store → Res M (List (Value M))} {x y : Res M (Value M)} (h : Alike F R F.val x y)
     (hf : ∀ {σ τ}, R σ τ → Alike F R (List.map F.val) (f σ) (g τ)) : Alike F R (List.map F.val) (andThen f x) (andThen g y) := by
   cases h with
   | ok hR => exact prependTo_alike (hf hR)
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
 
 theorem makeList_alike (h : Fills M F R) {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) : Alike F R F.val (makeList x) (makeList y) := by
   cases hx with
   | ok hR => exact newList_alike h hR _
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
 
 theorem completionField_alike (hR : R σ τ) (f t : Name) (v w : Value M) :
     Alike F R F.val (completionField f t v w σ) (completionField f t (F.val v) (F.val w) τ) := by
@@ -93,13 +90,12 @@ theorem completionField_alike (hR : R σ τ) (f t : Name) (v w : Value M) :
   repeat' split
   all_goals first
     | exact .ok hR
-    | exact .fail hR
+    | exact .fail
 
 theorem getField_alike (h : Fills M F R) (hF : F.Pure) (f : Name) {x y : Res M (Value M)} (hx : Alike F R F.val x y) :
     Alike F R F.val (getField E f x) (getField (F.env E) f y) := by
   cases hx with
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
   | @ok v σ τ hR => cases v with
     | record r => exact fieldOf_alike h hR r f
     | obj r =>
@@ -108,12 +104,12 @@ theorem getField_alike (h : Fills M F R) (hF : F.Pure) (f : Name) {x y : Res M (
       rw [internalMethodOf_eq h hF hR]
       generalize internalMethodOf E σ r f = v
       cases v <;> first
-        | exact .fail hR
+        | exact .fail
         | exact .ok hR
         | (rw [hF.sym]; exact ok_sym hF hR _)
     | sym r => rw [hF.sym]; exact fieldOf_alike h hR r f
     | completion t v w => exact completionField_alike hR f t v w
-    | _ => exact .fail hR
+    | _ => exact .fail
 
 theorem zip_fields : ∀ (fs : List Name) (vs : List (Value M)), fs.zip (vs.map F.val) = F.fields (fs.zip vs)
   | [], _ => rfl
@@ -128,28 +124,27 @@ theorem makeCompletion_alike (hF : F.Pure) (hR : R σ τ) (fs : List (Name × Va
   rw [F.find?_fields, F.find?_fields, F.find?_fields]
   generalize Ecma.find? n%"Type" fs = a, Ecma.find? n%"Value" fs = b, Ecma.find? n%"Target" fs = c
   rcases a with _ | a
-  · exact .fail hR
+  · exact .fail
   · cases a with
     | enum t =>
       rcases b with _ | b
-      · exact .fail hR
+      · exact .fail
       · cases b with
         | sym r =>
           rcases c with _ | c
-          · simp only [Option.map_some, Option.map_none, hF.sym]; exact .fail hR
+          · simp only [Option.map_some, Option.map_none, hF.sym]; exact .fail
           · have := Alike.ok (F := F) (to := F.val) (a := (.completion t (.sym r) c : Value M)) hR
             simp only [Filling.val, hF _] at this
             simp only [Option.map_some, hF.sym]; exact this
-        | completion _ _ _ => rcases c with _ | c <;> exact .fail hR
-        | _ => rcases c with _ | c <;> first | exact .fail hR | exact .ok hR
-    | sym r => simp only [Option.map_some, hF.sym]; exact .fail hR
-    | _ => exact .fail hR
+        | completion _ _ _ => rcases c with _ | c <;> exact .fail
+        | _ => rcases c with _ | c <;> first | exact .fail | exact .ok hR
+    | sym r => simp only [Option.map_some, hF.sym]; exact .fail
+    | _ => exact .fail
 
 theorem makeRecord_alike (h : Fills M F R) (hF : F.Pure) (s : Name) (fs : List Name) {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
     Alike F R F.val (makeRecord s fs x) (makeRecord s fs y) := by
   cases hx with
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
   | @ok vs σ τ hR =>
     simp only [makeRecord, zip_fields]
     split
@@ -162,54 +157,50 @@ theorem elements?_eq (hF : F.Pure) (v : Value M) : elements? (F.val v) = (elemen
 theorem elementAt_alike (h : Fills M F R) (hF : F.Pure) (r : Ref) {x y : Res M (Value M)} (hx : Alike F R F.val x y) :
     Alike F R F.val (elementAt r x) (elementAt (F.addr r) y) := by
   cases hx with
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
   | @ok v σ τ hR => cases v with
     | math a => cases a with
       | int n => cases n with
         | ofNat n =>
           simp only [Filling.val, elementAt, h.elem r n hR]
           cases M.elem σ r n with
-          | none => exact .fail hR
+          | none => exact .fail
           | some v => exact .ok hR
-        | negSucc n => exact .fail hR
-      | _ => exact .fail hR
-    | sym r => rw [hF.sym]; exact .fail hR
-    | _ => exact .fail hR
+        | negSucc n => exact .fail
+      | _ => exact .fail
+    | sym r => rw [hF.sym]; exact .fail
+    | _ => exact .fail
 
 theorem elementsOf_alike (h : Fills M F R) (hF : F.Pure) {x y : Res M (Value M)} (hx : Alike F R F.val x y) : Alike F R F.val (elementsOf x) (elementsOf y) := by
   cases hx with
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
   | @ok v σ τ hR => cases v with
     | list r =>
       simp only [Filling.val, elementsOf, h.elems r hR, ← F.vals_eq]
       exact Alike.ok (a := (.rest (M.elems σ r) : Value M)) hR
-    | sym r => rw [hF.sym]; exact .fail hR
+    | sym r => rw [hF.sym]; exact .fail
     | interval a n d => exact .ok hR
-    | _ => exact .fail hR
+    | _ => exact .fail
 
 theorem childNodesOf_alike (hF : F.Pure) {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
     Alike F R F.val (childNodesOf x) (childNodesOf y) := by
   cases hx with
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
   | @ok vs σ τ hR =>
     rcases vs with _ | ⟨v, _ | ⟨w, ws⟩⟩
-    · exact .fail hR
+    · exact .fail
     · cases v with
       | node t n =>
         show Alike F R F.val (.ok (.rest (Prim.presentKids t n.kids)) σ) (.ok (.rest (Prim.presentKids (F.addr t) n.kids)) τ)
         rw [presentKids_eq, ← F.vals_eq]
         exact Alike.ok (a := (.rest (Prim.presentKids t n.kids) : Value M)) hR
-      | sym r => simp only [List.map_cons, List.map_nil, hF.sym]; exact .fail hR
-      | _ => exact .fail hR
-    · cases v <;> first | exact .fail hR | (simp only [List.map_cons, hF.sym]; exact .fail hR)
+      | sym r => simp only [List.map_cons, List.map_nil, hF.sym]; exact .fail
+      | _ => exact .fail
+    · cases v <;> first | exact .fail | (simp only [List.map_cons, hF.sym]; exact .fail)
 
 theorem toCompletion_alike (hF : F.Pure) {x y : Res M (Value M)} (hx : Alike F R F.val x y) : Alike F R F.val (toCompletion x) (toCompletion y) := by
   cases hx with
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
   | @ok v σ τ hR => cases v with
     | sym r =>
       have := Alike.ok (F := F) (to := F.val) (a := (.normal (.sym r) : Value M)) hR
@@ -240,15 +231,14 @@ theorem compared_eq (hF : F.Pure) (how : Sameness) (v w : Value M) : compared ho
 theorem compareTwoValues_alike (hF : F.Pure) (how : Sameness) {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
     Alike F R F.val (compareTwoValues how x) (compareTwoValues how y) := by
   cases hx with
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
   | @ok vs σ τ hR =>
     rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩
-    · exact .fail hR
-    · exact .fail hR
+    · exact .fail
+    · exact .fail
     · simp only [List.map_cons, List.map_nil, compareTwoValues, compared_eq hF]
       exact Alike.ok (a := (.bool (compared how v w) : Value M)) hR
-    · exact .fail hR
+    · exact .fail
 
 /-! ## Expressions -/
 
@@ -271,12 +261,11 @@ theorem eval_alike (h : Fills M F R) (hF : F.Pure) : ∀ (e : Exp) {σ τ : M.St
     generalize eval E L e _ = x, eval (F.env E) (F.locals L) e _ = y
     intro he
     cases he with
-    | fail hR => exact .fail hR
-    | unknown => exact .unknown
+    | fail => exact .fail
     | @ok v σ τ hR =>
       simp only [getElement, elements?_eq hF]
       cases elements? v with
-      | none => exact .fail hR
+      | none => exact .fail
       | some r => exact elementAt_alike h hF r (eval_alike h hF i hc.2 hR)
   | .prim p es, _, _, hc, hR => by
     simp only [coveredExp, Bool.and_eq_true] at hc
@@ -286,8 +275,7 @@ theorem eval_alike (h : Fills M F R) (hF : F.Pure) : ∀ (e : Exp) {σ τ : M.St
     generalize evalArgs E L es _ = x, evalArgs (F.env E) (F.locals L) es _ = y
     intro he
     cases he with
-    | fail hR => exact .fail hR
-    | unknown => exact .unknown
+    | fail => exact .fail
     | ok hR => exact carries_of hc.1 h hF hR _
   | .elements e, _, _, hc, hR => by simp only [eval]; exact elementsOf_alike h hF (eval_alike h hF e hc hR)
   | .childNodes es, _, _, hc, hR => by simp only [eval]; exact childNodesOf_alike hF (evalArgs_alike h hF es hc hR)
@@ -324,27 +312,24 @@ theorem ofExcept_alike (hR : R σ τ) {x y : Except Fault Bool} (h : y = x) : Al
   rw [h]
   cases x with
   | ok b => exact Alike.ok (a := b) hR
-  | error e => exact .fail hR
+  | error e => exact .fail
 
 theorem about_alike {f g : Value M → M.Store → Except Fault Bool} {x y : Res M (Value M)} (h : Alike F R F.val x y)
     (hf : ∀ v {σ τ}, R σ τ → g (F.val v) τ = f v σ) : Alike F R id (about f x) (about g y) := by
   cases h with
   | ok hR => exact ofExcept_alike hR (hf _ hR)
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
 
 theorem aboutAll_alike {f g : List (Value M) → M.Store → Except Fault Bool} {x y : Res M (List (Value M))} (h : Alike F R (List.map F.val) x y)
     (hf : ∀ vs {σ τ}, R σ τ → g (vs.map F.val) τ = f vs σ) : Alike F R id (aboutAll f x) (aboutAll g y) := by
   cases h with
   | ok hR => exact ofExcept_alike hR (hf _ hR)
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
 
 theorem negate_alike {x y : Res M Bool} (h : Alike F R id x y) : Alike F R id (negate x) (negate y) := by
   cases h with
   | ok hR => rename_i b _ _; exact Alike.ok (a := !b) hR
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
 
 theorem ifTrue_alike {f g : M.Store → Res M Bool} {x y : Res M Bool} (h : Alike F R id x y) (hf : ∀ {σ τ}, R σ τ → Alike F R id (f σ) (g τ)) :
     Alike F R id (ifTrue f x) (ifTrue g y) := by
@@ -354,8 +339,7 @@ theorem ifTrue_alike {f g : M.Store → Res M Bool} {x y : Res M Bool} (h : Alik
     cases b with
     | true => exact hf hR
     | false => exact Alike.ok (a := false) hR
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
 
 theorem ifFalse_alike {f g : M.Store → Res M Bool} {x y : Res M Bool} (h : Alike F R id x y) (hf : ∀ {σ τ}, R σ τ → Alike F R id (f σ) (g τ)) :
     Alike F R id (ifFalse f x) (ifFalse g y) := by
@@ -365,8 +349,7 @@ theorem ifFalse_alike {f g : M.Store → Res M Bool} {x y : Res M Bool} (h : Ali
     cases b with
     | true => exact Alike.ok (a := true) hR
     | false => exact hf hR
-  | fail hR => exact .fail hR
-  | unknown => exact .unknown
+  | fail => exact .fail
 
 theorem areSame_eq (hF : F.Pure) (vs : List (Value M)) (σ τ : M.Store) : areSame (vs.map F.val) τ = areSame vs σ := by
   rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩ <;> first

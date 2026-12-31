@@ -149,29 +149,29 @@ namespace Prims
 theorem attributeValue : Carries (M := M) Prim.attributeValue := by
   intro F R h hF E σ τ hR args
   rcases args with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩
-  · exact .fail hR
-  · cases v <;> first | exact .fail hR | (rw [List.map_cons, hF.sym]; exact .fail hR)
+  · exact .fail
+  · cases v <;> first | exact .fail | (rw [List.map_cons, hF.sym]; exact .fail)
   · cases v with
     | prop o k => cases w with
       | enum a =>
         simp only [List.map_cons, List.map_nil, Filling.val, Prim.attributeValue, propertyOf_eq h hF hR]
         cases Prim.propertyOf σ o k with
-        | none => exact .fail hR
+        | none => exact .fail
         | some p =>
           simp only [Option.map_some, attributeOf_eq]
           cases Prim.attributeOf p a with
-          | none => exact .fail hR
+          | none => exact .fail
           | some v => exact .ok hR
-      | sym r => simp only [List.map_cons, List.map_nil, hF.sym]; exact .fail hR
-      | _ => exact .fail hR
-    | sym r => simp only [List.map_cons, List.map_nil, hF.sym]; exact .fail hR
-    | _ => exact .fail hR
+      | sym r => simp only [List.map_cons, List.map_nil, hF.sym]; exact .fail
+      | _ => exact .fail
+    | sym r => simp only [List.map_cons, List.map_nil, hF.sym]; exact .fail
+    | _ => exact .fail
   · cases v with
     | prop o k => cases w with
-      | sym r => simp only [List.map_cons, hF.sym]; exact .fail hR
-      | _ => exact .fail hR
-    | sym r => simp only [List.map_cons, hF.sym]; exact .fail hR
-    | _ => exact .fail hR
+      | sym r => simp only [List.map_cons, hF.sym]; exact .fail
+      | _ => exact .fail
+    | sym r => simp only [List.map_cons, hF.sym]; exact .fail
+    | _ => exact .fail
 
 end Prims
 
