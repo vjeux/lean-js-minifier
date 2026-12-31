@@ -1,0 +1,31 @@
+# A JavaScript minifier in Lean whose output is proved to behave as its input (specs/).
+# lean-web is the only dependency (spec 001 FR1); lake-manifest.json pins its commit.
+name = "lean-js-minifier"
+defaultTargets = ["Minify", "lean-js-minifier"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[require]]
+name = "lean-web"
+git = "https://github.com/vjeux/lean-web"
+rev = "806d4aea253be5d85b409232c27053eb460aca18"
+
+# The minifier and its proofs: every module of lean/Minify.
+[[lean_lib]]
+name = "Minify"
+srcDir = "lean"
+globs = ["Minify.+"]
+
+# The command line: lake exe lean-js-minifier in.js -o out.js
+[[lean_exe]]
+name = "lean-js-minifier"
+srcDir = "lean"
+root = "Main"
+
+# Checks of the project: `lake exe minify-check text <files>` (specs 002, 030, 050, 060).
+[[lean_exe]]
+name = "minify-check"
+srcDir = "lean"
+root = "MinifyCheck"

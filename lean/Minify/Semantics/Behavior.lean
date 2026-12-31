@@ -1,0 +1,167 @@
+import Ecma.Machine.Run
+import Host.Observation
+
+/-!
+# Behaviors of script runs
+
+What a run of the machine shows, without its clock, and when two configurations behave the same
+(spec 010 FR2 to FR4). Nothing here says what a JavaScript program does: that is lean-web's machine.
+-/
+
+namespace Minify
+
+open Ecma Ecma.Machine
+
+/-! ## What is shown -/
+
+/-- An entry of what a run has shown: an effect, or an error that nothing caught, with its cause. -/
+inductive Entry where
+  | effect (e : Host.Effect) (cause : Host.CauseId)
+  | error (kind : Host.ErrorKind) (name message : String) (cause : Host.CauseId)
+deriving DecidableEq
+
+/-- The effect of an entry that is one, with its cause. -/
+def Entry.effect? : Entry → Option (Host.Effect × Host.CauseId)
+  | .effect e c => some (e, c)
+  | .error .. => none
+
+/-- An observation without the steps at which the machine logged what is in it (spec 010 FR3). lean-web keeps
+effects and errors in two lists, each with the number of the step it was logged at. Here they are in one, in the
+order of these steps: which came first can be seen from outside, how many steps the machine took can't. -/
+structure Shown where
+  log : List Entry
+  causes : List Host.Cause
+  final : String
+  exit : Host.Exit
+deriving DecidableEq
+
+/-- What is logged, each with its step, in the order of the steps. -/
+def timeline (o : Host.Observation) : List (Nat × Entry) :=
+  (o.effects.map fun e => (e.step, .effect e.effect e.cause)).merge
+    (o.errors.map fun e => (e.step, .error e.kind e.name e.message e.cause)) fun a b => a.1 ≤ b.1
+
+/-- What an observation shows. -/
+def shown (o : Host.Observation) : Shown :=
+  { log := (timeline o).map (·.2), causes := o.causes, final := o.final, exit := o.exit }
+
+theorem filterMap_merge_left {α β : Type} (f : α → Option β) (le : α → α → Bool) :
+    ∀ xs ys : List α, (∀ y ∈ ys, f y = none) → (xs.merge ys le).filterMap f = xs.filterMap f
+  | [], ys, h => by
+    simp only [List.nil_merge, List.filterMap_nil]
+    exact List.filterMap_eq_nil_iff.2 h
+  | x :: xs, [], _ => by simp
+  | x :: xs, y :: ys, h => by
+    rw [List.cons_merge_cons]
+    split
+    · rw [List.filterMap_cons, List.filterMap_cons, filterMap_merge_left f le xs (y :: ys) h]
+    · rw [List.filterMap_cons, h y List.mem_cons_self]
+      exact filterMap_merge_left f le (x :: xs) ys fun z hz => h z (List.mem_cons_of_mem _ hz)
+
+/-- spec 010 FR3: `shown` keeps every effect, in order and with its cause. -/
+theorem shown_effects (o : Host.Observation) :
+    (shown o).log.filterMap Entry.effect? = o.effects.map fun e => (e.effect, e.cause) := by
+  simp only [shown, timeline, List.filterMap_map]
+  rw [filterMap_merge_left]
+  · rw [List.filterMap_map]
+    exact List.filterMap_eq_map (f := fun e : Host.EffectEntry => (e.effect, e.cause)) ▸ rfl
+  · intro y hy
+    obtain ⟨e, -, rfl⟩ := List.mem_map.1 hy
+    rfl
+
+/-- How a run ended: the main algorithm returned, the machine stopped, or the next step needs a choice that
+nobody made. -/
+inductive Outcome where
+  | done
+  | stop (why : Stop)
+  | needsChoice
+  /-- Not an end: the budget of steps ran out. No run in the sense of `Machine.Runs` has it. -/
+  | outOfSteps
+
+/-- How a run ended, from its result. -/
+def outcome {M : Model} {H : HostOps M} : RunResult M H → Outcome
+  | .done .. => .done
+  | .stop why .. => .stop why
+  | .needsChoice _ => .needsChoice
+  | .outOfSteps .. => .outOfSteps
+
+/-! ## Script runs -/
+
+/-- How a host runs the text of a script (spec 010 FR2): the lowered program with the host's
+algorithms linked in, the host's operations, the configuration from which a script of a text (in
+UTF-16 code units) runs, and what is seen of a run's result. -/
+structure ScriptRun (M : Model) where
+  P : Program
+  H : HostOps M
+  start : List Nat → Config M H
+  observe : RunResult M H → Host.Observation
+
+namespace ScriptRun
+
+variable {M : Model} (S : ScriptRun M)
+
+/-- The run from `c` with the choices `cs` ends in the way `how`, and shows `o` (spec 010 FR4). It also ends when
+the choices are used up. So what can be seen whenever the environment is about to do something is compared, and
+finite lists of choices say all there is to say about endless ones. -/
+def Ends (c : Config M S.H) (cs : List S.H.Choice) (how : Outcome) (o : Shown) : Prop :=
+  ∃ r, Runs S.P S.H c cs r ∧ outcome r = how ∧ shown (S.observe r) = o
+
+/-- The run from `c` with the choices `cs` never ends: every budget runs out. -/
+def Forever (c : Config M S.H) (cs : List S.H.Choice) : Prop :=
+  ∀ n, ∃ c' rest, run n S.P S.H c cs = .outOfSteps c' rest
+
+/-- What the run from `c` with `cs` has logged after `n` steps. -/
+def logAfter (c : Config M S.H) (cs : List S.H.Choice) (n : Nat) : List Entry :=
+  (shown (S.observe (run n S.P S.H c cs))).log
+
+/-- Two configurations behave the same (spec 010 FR4): for every list of choices, a run from one ends in
+some way with an observation exactly when a run from the other ends in the same way with the same one; one
+runs for ever exactly when the other does, and then whatever the one logs, the other logs too, in the same
+order. -/
+structure SameBehavior (c₁ c₂ : Config M S.H) : Prop where
+  ends : ∀ cs how o, S.Ends c₁ cs how o ↔ S.Ends c₂ cs how o
+  forever : ∀ cs, S.Forever c₁ cs ↔ S.Forever c₂ cs
+  log₁ : ∀ cs, S.Forever c₁ cs → ∀ n, ∃ m, S.logAfter c₁ cs n <+: S.logAfter c₂ cs m
+  log₂ : ∀ cs, S.Forever c₂ cs → ∀ n, ∃ m, S.logAfter c₂ cs n <+: S.logAfter c₁ cs m
+
+variable {S}
+
+/-- spec 010 FR4: a configuration and a list of choices have one end at most. -/
+theorem Ends.unique {c : Config M S.H} {cs : List S.H.Choice} {how how' : Outcome} {o o' : Shown}
+    (h : S.Ends c cs how o) (h' : S.Ends c cs how' o') : how = how' ∧ o = o' := by
+  obtain ⟨r, hr, rfl, rfl⟩ := h
+  obtain ⟨r', hr', rfl, rfl⟩ := h'
+  cases Run.deterministic hr hr'
+  exact ⟨rfl, rfl⟩
+
+namespace SameBehavior
+
+theorem refl (c : Config M S.H) : S.SameBehavior c c where
+  ends _ _ _ := Iff.rfl
+  forever _ := Iff.rfl
+  log₁ _ _ n := ⟨n, List.prefix_refl _⟩
+  log₂ _ _ n := ⟨n, List.prefix_refl _⟩
+
+theorem symm {c₁ c₂ : Config M S.H} (h : S.SameBehavior c₁ c₂) : S.SameBehavior c₂ c₁ where
+  ends cs how o := (h.ends cs how o).symm
+  forever cs := (h.forever cs).symm
+  log₁ := h.log₂
+  log₂ := h.log₁
+
+theorem trans {c₁ c₂ c₃ : Config M S.H} (h₁ : S.SameBehavior c₁ c₂) (h₂ : S.SameBehavior c₂ c₃) :
+    S.SameBehavior c₁ c₃ where
+  ends cs how o := (h₁.ends cs how o).trans (h₂.ends cs how o)
+  forever cs := (h₁.forever cs).trans (h₂.forever cs)
+  log₁ cs hf n := by
+    obtain ⟨m, hm⟩ := h₁.log₁ cs hf n
+    obtain ⟨k, hk⟩ := h₂.log₁ cs ((h₁.forever cs).mp hf) m
+    exact ⟨k, hm.trans hk⟩
+  log₂ cs hf n := by
+    obtain ⟨m, hm⟩ := h₂.log₂ cs hf n
+    obtain ⟨k, hk⟩ := h₁.log₂ cs ((h₂.forever cs).mpr hf) m
+    exact ⟨k, hm.trans hk⟩
+
+end SameBehavior
+
+end ScriptRun
+
+end Minify

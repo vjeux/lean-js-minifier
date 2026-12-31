@@ -1,0 +1,16 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"url": "https://github.com/vjeux/lean-web",
+   "type": "git",
+   "subDir": null,
+   "scope": "",
+   "rev": "806d4aea253be5d85b409232c27053eb460aca18",
+   "name": "«lean-web»",
+   "manifestFile": "lake-manifest.json",
+   "inputRev": "806d4aea253be5d85b409232c27053eb460aca18",
+   "inherited": false,
+   "configFile": "lakefile.toml"}],
+ "name": "«lean-js-minifier»",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}
