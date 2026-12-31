@@ -1,4 +1,4 @@
-import Minify.Unknown.Step
+import Facts.Step
 
 /-!
 # One renaming of addresses after another
@@ -7,7 +7,7 @@ If a store is another one with its cells elsewhere, and a third one is that one 
 elsewhere (spec 020 FR2).
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine
 
@@ -117,4 +117,4 @@ theorem Under.comp {M : Model} {H : HostOps M} {F G : Filling M.toSorts} {R R' R
   store := hR h.store h'.store
   host := hH h.host h'.host
 
-end Minify
+end Facts

@@ -11,7 +11,7 @@ What the machine does with the unknowns is what it does with the values that a f
 filling: that is what the modules beside this one prove, for each instruction and each primitive.
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine
 
@@ -227,4 +227,4 @@ end Filling
 
 end
 
-end Minify
+end Facts

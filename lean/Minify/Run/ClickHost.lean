@@ -1,6 +1,6 @@
 import Minify.Run.Click
 import Minify.Run.Logged
-import Minify.Unknown.Follow
+import Facts.Follow
 
 /-!
 # The host of the page with a button, under other addresses
@@ -11,7 +11,7 @@ whether a job is left, reports what a listener threw, and in the end waits for t
 
 namespace Minify.Click
 
-open Ecma Ecma.Machine Host.Test
+open Ecma Ecma.Machine Host.Test Facts
 
 variable {M : Model} {F : Filling M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store}
 

@@ -1,5 +1,5 @@
-import Minify.Unknown.Carried
-import Minify.Unknown.Conditions
+import Facts.Carried
+import Facts.Conditions
 
 /-!
 # Expressions and conditions, under other addresses
@@ -8,7 +8,7 @@ What an expression of lean-web's machine gives, and whether a condition holds, d
 and `coveredTest` say of which ones it is proved: those whose primitives carry over (`carries?`) and whose predicates do (`asked`).
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine Ecma.Notation
 
@@ -492,4 +492,4 @@ theorem testAny_alike (h : Fills M F R) (hF : F.Pure) : ∀ (cs : List Test) {σ
     exact ifFalse_alike (test_alike h hF c hc.1 hR) fun hR => testAny_alike h hF cs hc.2 hR
 end
 
-end Minify
+end Facts

@@ -1,4 +1,4 @@
-import Minify.Unknown.Types
+import Facts.Types
 
 /-!
 # What is known of an unknown
@@ -8,7 +8,7 @@ Reference Record, a String. `Shape.isA` gives the answer when it is the same for
 one it is (spec 020 FR8, FR9).
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine Ecma.Notation
 
@@ -88,4 +88,4 @@ theorem Shape.isAnyOf_sound (hv : s.Has v) (E : Env M) (σ : M.Store) : ∀ {ts 
     · cases h
 end
 
-end Minify
+end Facts

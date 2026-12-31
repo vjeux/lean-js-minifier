@@ -1,4 +1,4 @@
-import Minify.Unknown.Store
+import Facts.Store
 
 /-!
 # A store that only got more
@@ -7,7 +7,7 @@ What an algorithm makes for itself and leaves behind is garbage. `Grows σ τ` s
 more after it (spec 020 FR1).
 -/
 
-namespace Minify.Exact
+namespace Facts.Exact
 
 open Ecma Ecma.Machine EcmaEngine
 
@@ -37,4 +37,4 @@ theorem newList_grows (σ : (withAnswers p answers).Store) (vs : List (Value (wi
     ∃ r τ, Prim.newList vs σ = .ok (.list r) τ ∧ Grows σ τ :=
   ⟨_, _, rfl, (Grows.add σ _).change _ (Nat.le_refl _)⟩
 
-end Minify.Exact
+end Facts.Exact

@@ -1,5 +1,5 @@
-import Minify.Unknown.Records
-import Minify.Unknown.Simple
+import Facts.Records
+import Facts.Simple
 
 /-!
 # Stores that differ in addresses alone
@@ -8,7 +8,7 @@ A `Filling` without unknowns is a renaming of addresses. Under one, a value keep
 every primitive that follows needs nothing of its arguments (spec 020 FR2, FR8).
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine
 
@@ -175,4 +175,4 @@ theorem attributeValue : Carries (M := M) Prim.attributeValue := by
 
 end Prims
 
-end Minify
+end Facts

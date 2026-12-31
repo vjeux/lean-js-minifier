@@ -1,5 +1,5 @@
-import Minify.Run.Together
-import Minify.Unknown.Compose
+import Facts.Comes
+import Facts.Compose
 
 /-!
 # Following a run from one choice to the next
@@ -8,7 +8,7 @@ import Minify.Unknown.Compose
 that one in addresses alone (spec 020 FR2), so one run on a small copy of a page's state says what all pages in that state do.
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine
 
@@ -101,4 +101,4 @@ theorem Waits.only {choices : List H.Choice} (ha : AsksFor H ok choices) {w c : 
   cases Step_of_needs (step_needs hn) hc with
   | hostChoice i he _ ht hd ho hx => exact ha (ok_of_proven hp i he ht hd) ho hx
 
-end Minify
+end Facts

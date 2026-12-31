@@ -1,4 +1,4 @@
-import Minify.Unknown.Arithmetic
+import Facts.Arithmetic
 
 /-!
 # Lists, Records, objects and sums, with unknowns
@@ -6,7 +6,7 @@ import Minify.Unknown.Arithmetic
 Primitives that a click goes through and that `prim` doesn't prove by itself (spec 020 FR8).
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine
 
@@ -145,4 +145,4 @@ theorem sub : Follows (M := M) Prim.sub := by
 
 end Prims
 
-end Minify
+end Facts

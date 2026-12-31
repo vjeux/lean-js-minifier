@@ -1,5 +1,5 @@
 import Lean.Elab.Tactic
-import Minify.Unknown.Store
+import Facts.Store
 
 /-!
 # When two results are alike
@@ -9,7 +9,7 @@ look into an unknown stops with a fault of its own, `unknownFault`, of which not
 unknown is.
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine
 
@@ -277,4 +277,4 @@ macro "prim_with" h:ident hR:ident hk:ident "[" ls:Lean.Parser.Tactic.simpLemma,
 /-- The same, without other lemmas about what it is made of. -/
 macro "prim" "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (intro F R h E σ τ hR args hk; prim_with h hR hk [$ls,*]))
 
-end Minify
+end Facts

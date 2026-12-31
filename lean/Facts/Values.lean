@@ -1,11 +1,11 @@
 import Ecma.Machine.Prim.Run
-import Minify.Unknown.Alike
+import Facts.Alike
 
 /-!
 # Primitives on numbers, texts and Parse Nodes, with unknowns
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine
 
@@ -362,4 +362,4 @@ theorem toNumber : Follows (M := M) Prim.toNumber := by
 
 end Prims
 
-end Minify
+end Facts

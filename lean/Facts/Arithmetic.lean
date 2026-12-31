@@ -1,4 +1,4 @@
-import Minify.Unknown.Values
+import Facts.Values
 
 /-!
 # Primitives of arithmetic, with unknowns
@@ -6,7 +6,7 @@ import Minify.Unknown.Values
 Those that compute with a function of their own beside the cases on their arguments (spec 020 FR8).
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine
 
@@ -104,4 +104,4 @@ theorem toBigInt : Follows (M := M) Prim.toBigInt := by
 
 end Prims
 
-end Minify
+end Facts

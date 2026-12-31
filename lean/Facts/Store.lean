@@ -1,5 +1,5 @@
 import EcmaEngine.Answers
-import Minify.Unknown.Filling
+import Facts.Filling
 
 /-!
 # The store with its unknowns filled in
@@ -9,7 +9,7 @@ where they are filled in, that every operation of the model keeps, and that says
 relation for lean-web's exact store, and `fills` the proof.
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine
 
@@ -296,4 +296,4 @@ theorem fills (p : Profile) (answers : Answers) (F : Filling sorts) : Fills (wit
 
 end Exact
 
-end Minify
+end Facts

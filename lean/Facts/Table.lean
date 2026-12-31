@@ -1,4 +1,4 @@
-import Minify.Unknown.Compose
+import Facts.Compose
 
 /-!
 # Whether two states differ in addresses alone
@@ -7,7 +7,7 @@ A table says for each cell of a small store where that cell is in another store.
 first with its cells elsewhere, and garbage beside them (spec 020 FR1, FR2). Whoever made the table is not trusted.
 -/
 
-namespace Minify.Exact
+namespace Facts.Exact
 
 open Ecma Ecma.Machine EcmaEngine
 
@@ -108,4 +108,4 @@ theorem storeFits_spec {t : Table} {σ τ : Store} (hs : t.to.size = σ.size) (h
       show τ.cell? (τ.size + k) = none from Memory.get?_none _ (Nat.le_add_right _ _)]
     exact .none
 
-end Minify.Exact
+end Facts.Exact

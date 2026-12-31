@@ -1,4 +1,4 @@
-import Minify.Unknown.Types
+import Facts.Types
 
 /-!
 # Conditions, under other addresses
@@ -6,7 +6,7 @@ import Minify.Unknown.Types
 The predicates that a click asks (`Ecma.Notation.Pred`), comparisons, and what else a condition of the machine is made of (spec 020 FR2).
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine Ecma.Notation
 
@@ -262,4 +262,4 @@ theorem predicate_eq (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (p : Pred) (
     | (obtain ⟨P, callers, cx, ag⟩ := E
        cases cx <;> cases vs <;> rfl)
 
-end Minify
+end Facts

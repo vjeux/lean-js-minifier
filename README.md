@@ -24,7 +24,7 @@ The 53 bytes are what the program prints: it has no input, so its answers are kn
 
 `lake exe lean-js-minifier tests/click/toggle.js --page button` minifies a script for a page with one button, whose visitor clicks as often as they like. `theorem Minify.Click.minify_correct` says that the output shows the same as the input for **any number of clicks**, in the model of each of the three engines, on the same three axioms.
 
-It works like a proof by induction. A page that waits for its visitor is in some state. One click is run from each state, with both scripts: they have to show the same, and to come to a state that is on the list. Then that goes on for ever. The page is never quite in a state again, since each click leaves garbage and puts new objects elsewhere in memory. So it is proved, of the steps of the standard themselves, that no program can tell (`theorem Minify.plainStep_goes`).
+It works like a proof by induction. A page that waits for its visitor is in some state. One click is run from each state, with both scripts: they have to show the same, and to come to a state that is on the list. Then that goes on for ever. The page is never quite in a state again, since each click leaves garbage and puts new objects elsewhere in memory. So it is proved, of the steps of the standard themselves, that no program can tell (`theorem Facts.plainStep_goes`).
 
 - `tests/click/toggle.js`, a switch that is on or off, 353 bytes: **Terser and UglifyJS 138**, here 144, Closure Compiler (advanced) 144, esbuild 149. The check says yes to the output of each of them.
 - `tests/click/counter.js`, a button that counts its clicks: comes out as it is. Its count never comes back, so its states can't be listed. That needs a state in which the count is *some number*.

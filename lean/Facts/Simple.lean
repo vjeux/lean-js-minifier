@@ -1,4 +1,4 @@
-import Minify.Unknown.Values
+import Facts.Values
 
 /-!
 # Primitives that pass unknowns on as they are
@@ -6,7 +6,7 @@ import Minify.Unknown.Values
 Each of these reads its arguments and the store at most, or makes one new value, and `prim` proves by cases that it follows (spec 020 FR8).
 -/
 
-namespace Minify.Prims
+namespace Facts.Prims
 
 open Ecma Ecma.Machine
 
@@ -106,4 +106,4 @@ theorem runningContext : Follows (M := M) Prim.runningContext := by prim [Prim.r
 theorem secondContext : Follows (M := M) Prim.secondContext := by prim [Prim.secondContext]
 theorem symbolRegistry : Follows (M := M) Prim.symbolRegistry := by prim [Prim.symbolRegistry]
 
-end Minify.Prims
+end Facts.Prims

@@ -1,4 +1,4 @@
-import Minify.Unknown.Pure
+import Facts.Pure
 
 /-!
 # What a value is, under other addresses
@@ -6,7 +6,7 @@ import Minify.Unknown.Pure
 Whether a value is of a type, a kind or a schema, and what a literal of the standard is, doesn't depend on where the cells are (spec 020 FR2).
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine Ecma.Notation
 
@@ -258,4 +258,4 @@ theorem fieldsAreIn_eq (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (b : Bool)
     rw [fieldsAreIn_cons, fieldsAreIn_cons, h.field r f hR, F.isAbsent_val, isAIn_eq h hF hR b t (M.field σ r f), fieldsAreIn_eq h hF hR b r fs ts]
 end
 
-end Minify
+end Facts

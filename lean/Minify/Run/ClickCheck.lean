@@ -1,6 +1,7 @@
 import EcmaEngine.Returns
 import Minify.Run.ClickHost
-import Minify.Unknown.Table
+import Minify.Run.Together
+import Facts.Table
 
 /-!
 # Any number of clicks
@@ -12,7 +13,7 @@ two scripts show the same after any number of clicks (`verify_sound`). Who made 
 
 namespace Minify
 
-open Ecma Ecma.Machine EcmaEngine
+open Ecma Ecma.Machine EcmaEngine Facts
 
 /-- A program that takes every step of the text has no shortcuts. -/
 theorem plain_plain (P : Machine.Program) : Plain P.plain := by

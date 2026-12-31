@@ -11,7 +11,7 @@ states that differ in addresses and garbage alone have the same copy.
 
 namespace Minify.Search
 
-open Ecma Ecma.Machine EcmaEngine Minify.Click
+open Ecma Ecma.Machine EcmaEngine Minify.Click Facts
 
 /-- The addresses in a cell. -/
 def refsOfCell (c : Cell) : List Ref :=

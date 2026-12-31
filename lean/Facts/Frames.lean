@@ -1,4 +1,4 @@
-import Minify.Unknown.Evaluate
+import Facts.Evaluate
 
 /-!
 # Calls and returns, under other addresses
@@ -6,7 +6,7 @@ import Minify.Unknown.Evaluate
 What a call runs and with which arguments, and where a result goes (spec 020 FR2).
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine Ecma.Notation
 
@@ -228,4 +228,4 @@ theorem resolve_eq (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (f : Callee) (
         | (simp only [List.map_cons, hF.sym] <;> rfl)
         | (cases l <;> first | rfl | (simp only [List.map_cons, hF.sym] <;> rfl))
 
-end Minify
+end Facts

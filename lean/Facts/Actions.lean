@@ -1,4 +1,4 @@
-import Minify.Unknown.Frames
+import Facts.Frames
 
 /-!
 # Actions, under other addresses
@@ -6,7 +6,7 @@ import Minify.Unknown.Frames
 The step primitives that a click goes through (spec 020 FR2). `acts` lists them, and the others are refused.
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine Ecma.Notation
 
@@ -379,4 +379,4 @@ theorem act_alike {a : Action} (ha : acts a = true) : ActsAlike (M := M) (Act.ru
     | exact Acts.setResumption
     | exact Acts.suspend
 
-end Minify
+end Facts

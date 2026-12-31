@@ -1,4 +1,4 @@
-import Minify.Unknown.Actions
+import Facts.Actions
 
 /-!
 # The step, under other addresses
@@ -8,7 +8,7 @@ From two configurations that differ in addresses alone, the machine takes the sa
 among those of `ok`. `goesOn` takes one such step.
 -/
 
-namespace Minify
+namespace Facts
 
 open Ecma Ecma.Machine Ecma.Notation
 
@@ -470,4 +470,4 @@ theorem plainStep_goes {P : Machine.Program} (hP : Plain P) {ok : AlgId → List
 
 end
 
-end Minify
+end Facts
