@@ -1,26 +1,32 @@
-import Minify.Minify
+import Minify.Click
 
 /-!
 # The command line (spec 050 FR8)
 
-`lake exe lean-js-minifier <input.js> [-o <output.js>] [--report]`
+`lake exe lean-js-minifier <input.js> [-o <output.js>] [--page print|button] [--report]`
 -/
 
 open Minify
 
 def usage : String :=
-  "usage: lean-js-minifier <input.js> [-o <output.js>] [--report]\n" ++
-  "Prints a script that shows what the input shows, as short as it finds one. What comes in is a script for a page that\n" ++
-  "only prints: ECMA-262 and `print`, without a document or events. Any other script comes out as it is.\n"
+  "usage: lean-js-minifier <input.js> [-o <output.js>] [--page print|button] [--report]\n" ++
+  "Prints a script that shows what the input shows, as short as it finds one. The page is\n" ++
+  "  print   ECMA-262 and `print`, without a document or events (when nothing is said)\n" ++
+  "  button  ECMA-262, `document.getElementById(\"button\")`, its `addEventListener(\"click\", …)` and `textContent = …`,\n" ++
+  "          and a visitor who clicks as often as they like\n" ++
+  "A script that asks for anything else comes out as it is.\n"
 
 structure Options where
   input : Option String := none
   output : Option String := none
+  minify : Source → Source := Minify.minify
   report : Bool := false
 
 def parseArgs : List String → Options → Except String Options
   | [], o => .ok o
   | "-o" :: path :: rest, o => parseArgs rest { o with output := some path }
+  | "--page" :: "print" :: rest, o => parseArgs rest { o with minify := Minify.minify }
+  | "--page" :: "button" :: rest, o => parseArgs rest { o with minify := Click.minify }
   | "--report" :: rest, o => parseArgs rest { o with report := true }
   | "--help" :: _, _ => .error usage
   | arg :: rest, o =>
@@ -37,7 +43,7 @@ def main (args : List String) : IO UInt32 := do
     let given ← IO.FS.readFile input
     let src := Source.ofString given
     let t0 ← IO.monoMsNow
-    let out ← IO.lazyPure fun _ => minify src
+    let out ← IO.lazyPure fun _ => o.minify src
     let t1 ← IO.monoMsNow
     -- The theorem is about code units: a text that doesn't read back as those isn't written.
     let text := Source.toText out

@@ -320,7 +320,7 @@ theorem enclosing : Follows (M := M) Prim.enclosing := by
   all_goals first
     | (reduce_sides; results; exact .fail hR)
     | (simp only [List.map_cons, List.map_nil, Filling.val, Prim.enclosing]; exact closestOf_alike h hR _ _ _)
-    | (simp only [List.map_cons, List.map_nil, Filling.val, hk]; exact .fail hR)
+    | (simp only [List.map_cons, Filling.val, hk]; exact .fail hR)
 
 theorem evaluatedNode : Follows (M := M) Prim.evaluatedNode := by
   intro F R h E σ τ hR args hk
@@ -340,7 +340,7 @@ theorem digits : Follows (M := M) Prim.digits := by
   all_goals first
     | (reduce_sides; results; exact .fail hR)
     | exact newList_alike' h hR (by rw [List.map_map]; rfl)
-    | (simp only [List.map_cons, List.map_nil, Filling.val, hk]; exact .fail hR)
+    | (simp only [List.map_cons, Filling.val, hk]; exact .fail hR)
 
 theorem shortestDigits : Follows (M := M) Prim.shortestDigits := by
   intro F R h E σ τ hR args hk
@@ -349,7 +349,7 @@ theorem shortestDigits : Follows (M := M) Prim.shortestDigits := by
   all_goals first
     | (reduce_sides; results; exact .fail hR)
     | exact newList_alike' h hR rfl
-    | (simp only [List.map_cons, List.map_nil, Filling.val, hk]; exact .fail hR)
+    | (simp only [List.map_cons, Filling.val, hk]; exact .fail hR)
 
 theorem toNumber : Follows (M := M) Prim.toNumber := by
   intro F R h E σ τ hR args hk

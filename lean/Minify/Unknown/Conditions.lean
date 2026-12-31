@@ -127,8 +127,10 @@ namespace Preds
 variable (h : Fills M F R) (hF : F.Pure) (hR : R σ τ)
 include h hF hR
 
+omit h hR in
 theorem isFinite (vs : List (Value M)) : predicate (F.env E) τ .isFinite (vs.map F.val) = predicate E σ .isFinite vs := by by_args vs hF
 
+omit h hR in
 theorem hasAtMostDigits (vs : List (Value M)) : predicate (F.env E) τ .hasAtMostDigits (vs.map F.val) = predicate E σ .hasAtMostDigits vs := by
   have other (v w : Value M) (ws : List (Value M)) (hv : ∀ x, v ≠ .math x) (hv' : ∀ q e, v ≠ .real (.decimal q e)) (E : Env M) (σ : M.Store) :
       predicate E σ .hasAtMostDigits (v :: w :: ws) = badTest := by
@@ -246,8 +248,8 @@ theorem predicate_eq (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (p : Pred) (
   cases p <;> first
     | (cases hp; done)
     | rfl
-    | exact Preds.isFinite h hF hR vs
-    | exact Preds.hasAtMostDigits h hF hR vs
+    | exact Preds.isFinite hF vs
+    | exact Preds.hasAtMostDigits hF vs
     | exact Preds.hasBinding h hF hR vs
     | exact Preds.hasDuplicates h hF hR vs
     | exact Preds.hasNoFields h hF hR vs

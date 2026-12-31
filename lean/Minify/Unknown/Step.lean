@@ -81,7 +81,7 @@ theorem putIn_goes (hh : HR k k' h h') (d : Nat) {x y : Res M (Value M)} (hx : A
   | fail hR => exact stop_goes
   | unknown => exact stop_goes
 
-theorem putInField_goes (hs : Fills M F R) (hF : F.Pure) (hh : HR k k' h h') (f : Name) {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
+theorem putInField_goes (hs : Fills M F R) (hh : HR k k' h h') (f : Name) {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
     Goes F R HR (putInField alg pc L dst fs cx ag h k p f x) (putInField alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p f y) := by
   cases hx with
   | fail hR => exact stop_goes
@@ -376,7 +376,7 @@ theorem exec_goes (hs : Fills M F R) (hF : F.Pure) (hP : Plain E.prog) {ok : Alg
   | ret e => exact returned_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh (eval_alike hs hF e hi hR)
   | returnIfAbrupt d e => exact unwrapped_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh d (eval_alike hs hF e hi hR)
   | mustBeNormal d e => exact normalOnly_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh d (eval_alike hs hF e hi hR)
-  | setField r f e => exact putInField_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hs hF hh f (evalAll_alike hs hF _ (two_covered hi) hR)
+  | setField r f e => exact putInField_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hs hh f (evalAll_alike hs hF _ (two_covered hi) hR)
   | setElem l i e => exact putInList_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hs hF hh (evalAll_alike hs hF _ hi hR)
   | act a args =>
     simp only [coveredInstr, Bool.and_eq_true] at hi

@@ -175,30 +175,30 @@ theorem prop (h : Filled F σ τ) (r : Ref) (k : Key sorts) : (Store.props τ (F
   have hp : (Store.props τ (F.addr r)).toList = (Store.props σ r).toList.map fun p => (F.key p.1, F.property p.2) :=
     h.ask r (List.map fun p => (F.key p.1, F.property p.2))
       (fun c => (match c with | some c => c.props | none => .empty : Pairs (Key sorts) (Property sorts)).toList)
-      (fun c => (match c with | some c => c.props | none => .empty : Pairs (Key sorts) (Property sorts)).toList) rfl fun c d hc => hc.props
+      (fun c => (match c with | some c => c.props | none => .empty : Pairs (Key sorts) (Property sorts)).toList) rfl fun _ _ hc => hc.props
   rw [Pairs.get?_eq, Pairs.get?_eq, hp]
   exact lookup_map same_key k _
 
 theorem props (h : Filled F σ τ) (r : Ref) : (Store.props τ (F.addr r)).toList = (Store.props σ r).toList.map fun p => (F.key p.1, F.property p.2) :=
   h.ask r (List.map fun p => (F.key p.1, F.property p.2))
     (fun c => (match c with | some c => c.props | none => .empty : Pairs (Key sorts) (Property sorts)).toList)
-    (fun c => (match c with | some c => c.props | none => .empty : Pairs (Key sorts) (Property sorts)).toList) rfl fun c d hc => hc.props
+    (fun c => (match c with | some c => c.props | none => .empty : Pairs (Key sorts) (Property sorts)).toList) rfl fun _ _ hc => hc.props
 
 theorem binding (h : Filled F σ τ) (r : Ref) (n : Text) : (Store.bindings τ (F.addr r)).get? n = ((Store.bindings σ r).get? n).map F.binding := by
   have hb : (Store.bindings τ (F.addr r)).toList = (Store.bindings σ r).toList.map fun p => (p.1, F.binding p.2) :=
     h.ask r (List.map fun p => (p.1, F.binding p.2))
       (fun c => (match c with | some c => c.bindings | none => .empty : Pairs Text (Binding sorts)).toList)
-      (fun c => (match c with | some c => c.bindings | none => .empty : Pairs Text (Binding sorts)).toList) rfl fun c d hc => hc.bindings
+      (fun c => (match c with | some c => c.bindings | none => .empty : Pairs Text (Binding sorts)).toList) rfl fun _ _ hc => hc.bindings
   rw [Pairs.get?_eq, Pairs.get?_eq, hb]
   exact lookup_map (g := id) (fun _ _ => rfl) n _
 
 theorem elems (h : Filled F σ τ) (r : Ref) : (Store.elems τ (F.addr r)).toList = (Store.elems σ r).toList.map F.val :=
   h.ask r (List.map F.val) (fun c => (match c with | some c => c.elems | none => {} : Row (Val sorts)).toList)
-    (fun c => (match c with | some c => c.elems | none => {} : Row (Val sorts)).toList) rfl fun c d hc => hc.elems
+    (fun c => (match c with | some c => c.elems | none => {} : Row (Val sorts)).toList) rfl fun _ _ hc => hc.elems
 
 theorem fields (h : Filled F σ τ) (r : Ref) : Store.fields τ (F.addr r) = F.fields (Store.fields σ r) :=
   h.ask r F.fields (fun c => match c with | some c => c.fields | none => []) (fun c => match c with | some c => c.fields | none => []) rfl
-    fun c d hc => hc.fields
+    fun _ _ hc => hc.fields
 
 theorem field (h : Filled F σ τ) (r : Ref) (f : Name) : Store.field τ (F.addr r) f = F.val (Store.field σ r f) := by
   unfold Store.field
