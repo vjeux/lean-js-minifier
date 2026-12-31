@@ -2,7 +2,7 @@
 
 A JavaScript minifier written in Lean. The goal is an output smaller than that of every other minifier, with a theorem that it behaves exactly as the input does, by the semantics of ECMA-262 that [lean-web](https://github.com/vjeux/lean-web) runs. Lean's kernel checks the theorem.
 
-**Status: an experiment, started on Dec 31 2026. Don't use it on a web site: it breaks scripts that use the browser (see below).**
+**Status: an experiment, started on Dec 31 2026. It leaves scripts that use the browser as they are, so it does nothing for a web site yet.**
 
 ## What works
 
@@ -18,11 +18,14 @@ Sizes in bytes of the programs in `tests/samples`:
 
 The 53 bytes are what the program prints: it has no input, so its answers are known. That can't be done for a program that has one.
 
-## What is wrong
+## What it leaves alone, and what is still wrong
 
-- **Scripts for a browser are broken.** The page of the theorem has no `document` and no `window`. A script that uses them fails there, its shortened version fails in the same way, and the check says yes. `document.getElementById("title")` comes out as `document.e("title")`.
-- **What the standard leaves to engines is taken from the model.** The message of an error that the standard throws is empty in the model, and an engine's isn't. How often `sort` calls its comparison differs too. A script that prints such a thing can come out printing the model's answer.
-- A script that reads the clock or random numbers comes out as it is.
+The page of the theorem isn't a browser. Where a script asks for something that a browser may have and this page doesn't know, the run stops, and the script comes out as it is: a global that isn't there (`document`, `window`, `console`), a list of the globals, the message and the stack of an error that the standard throws, the time zone, the visitor's language, the clock, random numbers. `tests/browser` has scripts for these.
+
+Still taken from lean-web's model of an engine, so a script that shows one of them can come out wrong:
+
+- how often, and in which order, `sort` calls its comparison;
+- properties that engines give built-in objects beyond the standard, such as `Error.captureStackTrace`.
 
 ## What comes next
 

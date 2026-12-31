@@ -9,32 +9,108 @@ The host that the first theorem is about (spec 010 FR2): lean-web's test host, w
 a script. It makes a realm, runs the script in it, reports what the script threw, and runs the jobs that are left. The script has all of
 ECMA-262 with Annex B, and `print`; what it prints and what it throws is what can be seen.
 
-This is no browser: there is no document and there are no events, so nothing comes in from outside but the clock and random numbers, and those are
-choices of the run. A host that has events comes with lean-web's web platform.
+This is no browser. What a browser has and this page hasn't stops the run (spec 010 FR9). The clock and random numbers are choices of the run.
 -/
 
 namespace Minify.Page
 
 open Ecma Ecma.Machine Ecma.Notation
 
+/-! ## What this page doesn't know
+
+A browser has much that this page has not. Where a script asks for it, the run stops, so the check says no: a script and a shorter one that both
+fail for lack of a `document` are not the same (spec 010 FR9). -/
+
+/-- Stop the run: no program defines this operation, and the host has no answer to it. -/
+def dontKnow : Alg := Host.Test.atomic n%"Page.DontKnow" []
+
+def stop (p : StepPath) : Notation.Step := .perform p (.call n%"Page.DontKnow" [])
+
+/-- An internal method that stops when a condition holds, and does what an ordinary object does otherwise. -/
+def guarded (id method : Name) (params : List Name) (when_ : Cond) : Alg :=
+  { Host.Test.operation id (n%"O" :: params) [
+      .if_ 1 when_ [stop 0x0101] [],
+      .return_ 2 (.call method (.var n%"O" :: params.map .var))] with completion := true }
+
+/-- "There is no such property here or in the prototypes." -/
+def missing : Cond := .not (.is (.returnIfAbrupt (.call n%"OrdinaryHasProperty" [.var n%"O", .var n%"P"])) (.lit (.bool true)))
+
+/-- The name of a global that a script declares with `var` or `function` is looked up as an own property first. Those that HTML gives a window are not
+known here. Any other name that the page doesn't have stops the run when it is read. -/
+def windowNames : List Utf16 := [
+  u%"alert", u%"atob", u%"blur", u%"btoa", u%"captureEvents", u%"clearInterval", u%"clearTimeout", u%"clientInformation", u%"close",
+  u%"closed", u%"confirm", u%"createImageBitmap", u%"crossOriginIsolated", u%"customElements", u%"document", u%"external", u%"focus",
+  u%"frameElement", u%"frames", u%"history", u%"isSecureContext", u%"length", u%"location", u%"locationbar", u%"menubar", u%"name",
+  u%"navigation", u%"navigator", u%"onabort", u%"onafterprint", u%"onauxclick", u%"onbeforeinput", u%"onbeforematch", u%"onbeforeprint",
+  u%"onbeforetoggle", u%"onbeforeunload", u%"onblur", u%"oncancel", u%"oncanplay", u%"oncanplaythrough", u%"onchange", u%"onclick",
+  u%"onclose", u%"oncommand", u%"oncontextlost", u%"oncontextmenu", u%"oncontextrestored", u%"oncopy", u%"oncuechange", u%"oncut",
+  u%"ondblclick", u%"ondrag", u%"ondragend", u%"ondragenter", u%"ondragleave", u%"ondragover", u%"ondragstart", u%"ondrop",
+  u%"ondurationchange", u%"onemptied", u%"onended", u%"onerror", u%"onfocus", u%"onformdata", u%"onhashchange", u%"oninput", u%"oninvalid",
+  u%"onkeydown", u%"onkeypress", u%"onkeyup", u%"onlanguagechange", u%"onload", u%"onloadeddata", u%"onloadedmetadata", u%"onloadstart",
+  u%"onmessage", u%"onmessageerror", u%"onmousedown", u%"onmouseenter", u%"onmouseleave", u%"onmousemove", u%"onmouseout", u%"onmouseover",
+  u%"onmouseup", u%"onoffline", u%"ononline", u%"onpagehide", u%"onpagereveal", u%"onpageshow", u%"onpageswap", u%"onpaste", u%"onpause",
+  u%"onplay", u%"onplaying", u%"onpopstate", u%"onprogress", u%"onratechange", u%"onrejectionhandled", u%"onreset", u%"onresize", u%"onscroll",
+  u%"onscrollend", u%"onsecuritypolicyviolation", u%"onseeked", u%"onseeking", u%"onselect", u%"onslotchange", u%"onstalled", u%"onstorage",
+  u%"onsubmit", u%"onsuspend", u%"ontimeupdate", u%"ontoggle", u%"onunhandledrejection", u%"onunload", u%"onvolumechange", u%"onwaiting",
+  u%"onwebkitanimationend", u%"onwebkitanimationiteration", u%"onwebkitanimationstart", u%"onwebkittransitionend", u%"onwheel", u%"open",
+  u%"opener", u%"origin", u%"originAgentCluster", u%"parent", u%"personalbar", u%"postMessage", u%"print", u%"prompt", u%"queueMicrotask",
+  u%"releaseEvents", u%"reportError", u%"scrollbars", u%"self", u%"setInterval", u%"setTimeout", u%"status", u%"statusbar", u%"stop",
+  u%"structuredClone", u%"toolbar", u%"top", u%"window"]
+
+def isOneOf (x : Name) (names : List Utf16) : Cond := .or (names.map fun s => .is (.var x) (.lit (.string s)))
+
+def notOwn : Cond := .is (.call n%"OrdinaryGetOwnProperty" [.var n%"O", .var n%"P"]) (.lit .undefined)
+
+def always : Cond := .is (.lit (.bool true)) (.lit (.bool true))
+
+/-- The internal methods of the global object. -/
+def globalMethods : List (Name × Alg) := [
+  (n%"HasProperty", guarded n%"Page.GlobalHasProperty" n%"OrdinaryHasProperty" [n%"P"] missing),
+  (n%"Get", guarded n%"Page.GlobalGet" n%"OrdinaryGet" [n%"P", n%"Receiver"] missing),
+  (n%"GetOwnProperty", guarded n%"Page.GlobalGetOwnProperty" n%"OrdinaryGetOwnProperty" [n%"P"] (.and [notOwn, isOneOf n%"P" windowNames])),
+  (n%"OwnPropertyKeys", guarded n%"Page.GlobalOwnPropertyKeys" n%"OrdinaryOwnPropertyKeys" [] always),
+  (n%"GetPrototypeOf", guarded n%"Page.GlobalGetPrototypeOf" n%"OrdinaryGetPrototypeOf" [] always)]
+
+/-- Engines give the errors that the standard throws a message, and all errors a stack. Here they have none, so these are looked up in the prototype. -/
+def errorMethods : List (Name × Alg) := [
+  (n%"Get", guarded n%"Page.ErrorGet" n%"OrdinaryGet" [n%"P", n%"Receiver"] (isOneOf n%"P" [u%"message", u%"stack"])),
+  (n%"HasProperty", guarded n%"Page.ErrorHasProperty" n%"OrdinaryHasProperty" [n%"P"] (isOneOf n%"P" [u%"message", u%"stack"]))]
+
+def setMethods (p : StepPath) (o : Expr) (methods : List (Name × Alg)) : List Notation.Step :=
+  methods.mapIdx fun i (m, a) => .act (p * 256 + i + 1) .setInternalMethod [o, .lit (.field m), .lit (.algorithm a.id)]
+
+def errorPrototypes : List Name := [n%"Error.prototype", n%"EvalError.prototype", n%"RangeError.prototype", n%"ReferenceError.prototype",
+  n%"SyntaxError.prototype", n%"TypeError.prototype", n%"URIError.prototype", n%"AggregateError.prototype"]
+
+/-- What depends on where the visitor is: the time zone, and the language. -/
+def ofTheVisitor : List Name := [n%"SystemTimeZoneIdentifier", n%"%Array.prototype.toLocaleString%", n%"%BigInt.prototype.toLocaleString%",
+  n%"%Date.prototype.toLocaleDateString%", n%"%Date.prototype.toLocaleString%", n%"%Date.prototype.toLocaleTimeString%",
+  n%"%Number.prototype.toLocaleString%", n%"%String.prototype.localeCompare%", n%"%String.prototype.toLocaleLowerCase%",
+  n%"%String.prototype.toLocaleUpperCase%", n%"%TypedArray.prototype.toLocaleString%"]
+
 /-- `Page.Main ( _sourceText_ )`: a page loads its script. -/
-def mainAlg : Alg := Host.Test.operation n%"Page.Main" [n%"sourceText"] [
+def mainAlg : Alg := Host.Test.operation n%"Page.Main" [n%"sourceText"] ([
   .let_ 1 n%"context" (.mustBeNormal (.call n%"TestHost.NewRealm" [])),
+  .let_ 0x11 n%"realm" (.field (.var n%"context") n%"Realm"),
+  .let_ 0x12 n%"global" (.field (.var n%"realm") n%"GlobalObject"),
+  .perform 0x13 (.mustBeNormal (.internalMethod (.var n%"global") n%"Delete" [.lit (.string u%"$262")]))] ++
+  setMethods 0x14 (.var n%"global") globalMethods ++
+  (errorPrototypes.mapIdx fun i e => setMethods (0x1500 + i) (.field (.field (.var n%"realm") n%"Intrinsics") e) errorMethods).flatten ++ [
   .let_ 2 n%"result" (.call n%"TestHost.RunScript" [.var n%"context", .var n%"sourceText", .lit .undefined]),
   .if_ 3 (.isA (.var n%"result") (.kind .list)) [
     .perform 0x0301 (.call n%"HostReportError" [.prim .first [.var n%"result"]])] [
     .if_ 0x0302 (.isA (.var n%"result") (.completion .abrupt .any)) [
       .perform 0x030201 (.call n%"HostReportError" [.field (.var n%"result") n%"Value"])] []],
   .perform 4 (.call n%"TestHost.RunTasks" []),
-  .return_ 5 (.lit (.enum n%"unused"))]
+  .return_ 5 (.lit (.enum n%"unused"))])
 
 /-- The test host with that algorithm. -/
 def host : Notation.Program :=
-  { Host.Test.program with algs := .ofEntries (Host.Test.program.algs.toList ++ [(mainAlg.id, mainAlg)]) }
+  { Host.Test.program with algs := .ofEntries (Host.Test.program.algs.toList ++ ((mainAlg :: dontKnow :: (globalMethods ++ errorMethods).map (·.2)).map fun a => (a.id, a))) }
 
 /-- ES2026 with Annex B and the host, ready to run. -/
 def program (p : EcmaEngine.Profile) : Machine.Program :=
-  let es := Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program
+  let es := (Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program).leave ofTheVisitor
   match Run.Test262.withHost es EcmaParse.Es2026.AnnexB.edition.ops host with
   | .ok P => P
   | .error _ => { parser := EcmaParse.Es2026.AnnexB.edition.ops }

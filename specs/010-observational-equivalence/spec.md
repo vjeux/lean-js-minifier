@@ -37,6 +37,8 @@ What "the same exact observable behavior as per the ecma spec" means, as a defin
 - **FR7 — From a simulation to equivalence.** `theorem Minify.Simulation.equivalent` MUST state: if a relation `R` between the configurations of two script runs relates their starts, relates configurations whose observations are equal up to time, and is kept by the machine — every step of the first, from related configurations, is matched by zero or more steps of the second that take the same choices and end in related configurations, with a measure that goes down when it is zero; and every end of the first by an end of the second — then the two texts behave the same for those script runs. Since both machines are deterministic, one direction suffices (`theorem Minify.Simulation.backward_of_forward`), as in CompCert's simulation diagrams. A lock-step version, which most transformations of spec 040 use, MUST be a corollary.
 - **FR8 — What is not equal stays visible.** The definitions MUST NOT quotient away anything that a program can observe: the effects with their order and their causes, the uncaught errors with their names and messages, the final environment. A test MUST show two programs that differ only in each of these and are not equivalent.
 
+- **FR9 — What a page doesn't know, it doesn't answer.** A page of this project is less than a browser. Where a script asks for something that a browser may have and the page has not, the run MUST stop, and a comparison MUST count that as no. It MUST NOT go on with *undefined*, or with the error that ECMA-262 has for a missing name: then two scripts that both fail there would count as the same, and a browser would tell them apart. A page MUST say what it still answers from a model of an engine.
+
 ## Verification plan
 
 | Req | Verification | Level |
@@ -49,6 +51,7 @@ What "the same exact observable behavior as per the ecma spec" means, as a defin
 | FR6 | TODO `Minify.Equivalent`, for every host that keeps the contract; for the one host there is, `theorem Minify.Page.Same.refl`, `theorem Minify.Page.Same.symm`, `theorem Minify.Page.Same.trans` | proof |
 | FR7 | TODO `theorem Minify.Simulation.equivalent`, `theorem Minify.Simulation.backward_of_forward`, `theorem Minify.Simulation.lockstep_equivalent` | proof |
 | FR8 | TODO `Minify.Test.observations_tell_apart` | unit |
+| FR9 | `Minify.Page.globalMethods`, `Minify.Page.errorMethods`, `Minify.Page.ofTheVisitor`; TODO `lake exe minify-check browser` (the scripts of `tests/browser` come out as they are) | conformance |
 
 ## Decision log
 
