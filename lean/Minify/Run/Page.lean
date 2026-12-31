@@ -137,11 +137,11 @@ def page (p : EcmaEngine.Profile) (P : Machine.Program := program p) : ScriptRun
 /-- The engines of browsers. -/
 def browsers : List EcmaEngine.Profile := [.v8, .spidermonkey, .javascriptcore]
 
-/-- Two scripts behave the same on this page, in each of the browsers' engines and for every list of choices. -/
+/-- Two scripts can stand for each other on this page: in each of the browsers' engines and for every list of choices they behave the same, and no run of
+either ends because this model gives up. So a script that asks for what the page doesn't know is the same as no script, not even as itself (spec 010 FR9). -/
 def Same (src out : Source) : Prop :=
-  ∀ p ∈ browsers, (page p).SameBehavior ((page p).start src) ((page p).start out)
+  ∀ p ∈ browsers, (page p).Interchangeable ((page p).start src) ((page p).start out)
 
-theorem Same.refl (src : Source) : Same src src := fun _ _ => .refl _
 theorem Same.symm {a b : Source} (h : Same a b) : Same b a := fun p hp => (h p hp).symm
 theorem Same.trans {a b c : Source} (h : Same a b) (h' : Same b c) : Same a c := fun p hp => (h p hp).trans (h' p hp)
 

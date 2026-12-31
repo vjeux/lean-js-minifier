@@ -84,6 +84,13 @@ def outcome {M : Model} {H : HostOps M} : RunResult M H → Outcome
   | .needsChoice _ => .needsChoice
   | .outOfSteps .. => .outOfSteps
 
+/-- Whether a run that ends in this way says what the script does. Where the machine stops for any other reason, the model gives up: the page doesn't know
+what the script asks for, a step of the standard has no meaning in the model, an assertion of the standard is false, or a limit is reached for which
+the language has no error. Nothing is known about such a run, so it is the same as no other (spec 010 FR9). -/
+def Outcome.known : Outcome → Bool
+  | .done | .needsChoice | .stop .invalidChoice => true
+  | .stop _ | .outOfSteps => false
+
 /-- The configuration that a run ended in, or that its budget brought it to. -/
 def last {M : Model} {H : HostOps M} : RunResult M H → Config M H
   | .done _ c _ => c
@@ -130,6 +137,14 @@ structure SameBehavior (c₁ c₂ : Config M S.H) : Prop where
   log₁ : ∀ cs, S.Forever c₁ cs → ∀ n, ∃ m, S.logAfter c₁ cs n <+: S.logAfter c₂ cs m
   log₂ : ∀ cs, S.Forever c₂ cs → ∀ n, ∃ m, S.logAfter c₂ cs n <+: S.logAfter c₁ cs m
 
+/-- No run from `c` ends because the model gives up, whatever the choices are. -/
+def Known (c : Config M S.H) : Prop := ∀ cs how o, S.Ends c cs how o → how.known = true
+
+/-- Two configurations can stand for each other: they behave the same, and no run from either ends because the model gives up. -/
+structure Interchangeable (c₁ c₂ : Config M S.H) : Prop where
+  same : S.SameBehavior c₁ c₂
+  known : S.Known c₁
+
 variable {S}
 
 /-- spec 010 FR4: a configuration and a list of choices have one end at most. -/
@@ -168,6 +183,17 @@ theorem trans {c₁ c₂ c₃ : Config M S.H} (h₁ : S.SameBehavior c₁ c₂) 
     exact ⟨k, hm.trans hk⟩
 
 end SameBehavior
+
+namespace Interchangeable
+
+theorem known₂ {c₁ c₂ : Config M S.H} (h : S.Interchangeable c₁ c₂) : S.Known c₂ := fun cs how o he => h.known cs how o ((h.same.ends cs how o).mpr he)
+
+theorem symm {c₁ c₂ : Config M S.H} (h : S.Interchangeable c₁ c₂) : S.Interchangeable c₂ c₁ := ⟨h.same.symm, h.known₂⟩
+
+theorem trans {c₁ c₂ c₃ : Config M S.H} (h₁ : S.Interchangeable c₁ c₂) (h₂ : S.Interchangeable c₂ c₃) : S.Interchangeable c₁ c₃ :=
+  ⟨h₁.same.trans h₂.same, h₁.known⟩
+
+end Interchangeable
 
 end ScriptRun
 

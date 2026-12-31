@@ -6,7 +6,7 @@ import Minify.Search.Rename
 # The minifier and its theorem
 
 `minify` tries what the search proposes, the shortest first, and takes the first script that the check says yes to (spec 001 FR2, FR5). The search is
-not trusted, so the theorem doesn't mention it: whatever `minify` returns behaves as its input does.
+not trusted, so the theorem doesn't mention it: whatever `minify` returns is its input, or was proved to behave as it does.
 
 The theorem is about the page of `Minify.Page`, which has a script and `print` and gets nothing from outside. The check needs a run that ends and
 asks for nothing. For any other script `minify` returns its input.
@@ -50,16 +50,14 @@ def minify (src : Source) : Source :=
   | true => firstOf (fun out => Page.agree seen (Page.results budget out)) src (shorter src (seen.headD none))
   | false => src
 
-/-- spec 001 FR2: on that page, in the engine of each browser and for every list of choices, the output shows what the input shows, in the same order,
-and ends in the same way. -/
-theorem minify_correct (src : Source) : Page.Same src (minify src) := by
+/-- spec 001 FR2: the script comes out as it is, or as one that can stand for it on that page: in the engine of each browser and for every list of choices
+the output shows what the input shows, in the same order, and ends in the same way, and no run of either ends because the model gives up. -/
+theorem minify_correct (src : Source) : minify src = src ∨ Page.Same src (minify src) := by
   unfold minify
   simp only
   split
-  · rcases firstOf_spec (is := fun out => Page.agree (Page.results budget src) (Page.results budget out)) (src := src)
-      (shorter src ((Page.results budget src).headD none)) with h | h
-    · rw [h]; exact .refl src
-    · exact Page.check_sound h
-  · exact .refl src
+  · exact (firstOf_spec (is := fun out => Page.agree (Page.results budget src) (Page.results budget out)) (src := src)
+      (shorter src ((Page.results budget src).headD none))).imp id Page.check_sound
+  · exact .inl rfl
 
 end Minify

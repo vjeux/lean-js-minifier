@@ -66,8 +66,8 @@ theorem not_forever {c : Config M S.H} {cs : List S.H.Choice} {r : RunResult M S
   subst hn
   cases he
 
-/-- spec 030 FR12: what the check says yes to behaves the same, for every list of choices. -/
-theorem sameRun_sound {budget : Nat} {c₁ c₂ : Config M S.H} (h : S.sameRun budget c₁ c₂ = true) : S.SameBehavior c₁ c₂ := by
+/-- spec 030 FR12: what the check says yes to behaves the same, for every list of choices, and no run ends because the model gives up. -/
+theorem sameRun_sound {budget : Nat} {c₁ c₂ : Config M S.H} (h : S.sameRun budget c₁ c₂ = true) : S.Interchangeable c₁ c₂ := by
   unfold sameRun at h
   split at h
   · next a b ha hb =>
@@ -83,10 +83,12 @@ theorem sameRun_sound {budget : Nat} {c₁ c₂ : Config M S.H} (h : S.sameRun b
       · rintro ⟨hh, ho⟩
         exact ⟨_, hc cs, hh, ho⟩
     exact {
-      ends := fun cs how o => by rw [ends h₁, ends h₂, e₁, e₂]
-      forever := fun cs => iff_of_false (not_forever (h₁ cs)) (not_forever (h₂ cs))
-      log₁ := fun cs hf => absurd hf (not_forever (h₁ cs))
-      log₂ := fun cs hf => absurd hf (not_forever (h₂ cs)) }
+      same := {
+        ends := fun cs how o => by rw [ends h₁, ends h₂, e₁, e₂]
+        forever := fun cs => iff_of_false (not_forever (h₁ cs)) (not_forever (h₂ cs))
+        log₁ := fun cs hf => absurd hf (not_forever (h₁ cs))
+        log₂ := fun cs hf => absurd hf (not_forever (h₂ cs)) }
+      known := fun cs how o he => by rw [← ((ends h₁ cs how o).1 he).1]; rfl }
   · cases h
 
 end ScriptRun
