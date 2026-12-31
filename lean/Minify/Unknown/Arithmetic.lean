@@ -12,12 +12,12 @@ open Ecma Ecma.Machine
 
 variable {M : Model} {F : Filling M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store}
 
-theorem real?_eq {v : Value M} (hv : isUnknown v = false) : Prim.real? (F.val v) = Prim.real? v := by
+theorem real?_eq {v : Value M} (hv : F.isUnknown v = false) : Prim.real? (F.val v) = Prim.real? v := by
   cases v with
   | sym r => rw [F.val_known hv]; rfl
   | _ => rfl
 
-theorem realArith_alike (hR : R σ τ) (f : RealTerm → RealTerm → RealTerm) {args : List (Value M)} (hk : Known args) :
+theorem realArith_alike (hR : R σ τ) (f : RealTerm → RealTerm → RealTerm) {args : List (Value M)} (hk : Known F args) :
     Alike F R F.val (Prim.realArith f args σ) (Prim.realArith f (args.map F.val) τ) := by
   rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, cs⟩⟩⟩
   · exact .fail hR
@@ -28,7 +28,7 @@ theorem realArith_alike (hR : R σ τ) (f : RealTerm → RealTerm → RealTerm) 
     · exact .fail hR
   · exact .fail hR
 
-theorem fold_eq (f : Math → Math → Math) : ∀ (a : Math) {vs : List (Value M)}, Known vs → Prim.fold f a (vs.map F.val) = Prim.fold f a vs
+theorem fold_eq (f : Math → Math → Math) : ∀ (a : Math) {vs : List (Value M)}, Known F vs → Prim.fold f a (vs.map F.val) = Prim.fold f a vs
   | _, [], _ => rfl
   | a, v :: vs, hk => by
     cases v with

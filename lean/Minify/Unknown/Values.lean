@@ -123,7 +123,7 @@ theorem unitsOfVals_eq : ∀ vs : List (Value M), Prim.unitsOfVals (vs.map F.val
         | rfl
     | _ => rfl
 
-theorem codePointsVal_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : isUnknown v = false) :
+theorem codePointsVal_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) :
     Prim.codePointsVal τ (F.val v) = Prim.codePointsVal σ v := by
   cases v with
   | list r => simp only [Filling.val, Prim.codePointsVal, h.elems r hR, unitsOfVals_eq]
@@ -131,7 +131,7 @@ theorem codePointsVal_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : is
   | sym r => rw [F.val_known hv]; rfl
   | _ => rfl
 
-theorem characterNumbers_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : isUnknown v = false) :
+theorem characterNumbers_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) :
     Prim.characterNumbers τ (F.val v) = Prim.characterNumbers σ v := by
   cases v with
   | str s => rfl
@@ -184,7 +184,7 @@ theorem nodeOfFrames_eq (P : Machine.Program) : ∀ fs : List (Frame M.toSorts),
 
 /-! ## Strings -/
 
-theorem strOfPart_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : isUnknown v = false) : Prim.strOfPart τ (F.val v) = Prim.strOfPart σ v := by
+theorem strOfPart_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) : Prim.strOfPart τ (F.val v) = Prim.strOfPart σ v := by
   cases v with
   | list r => simp only [Filling.val, Prim.strOfPart, h.elems r hR, unitsOfVals_eq]
   | sym r => rw [F.val_known hv]; rfl
@@ -193,17 +193,17 @@ theorem strOfPart_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : isUnkn
     | _ => rfl
   | _ => rfl
 
-theorem partLength_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : isUnknown v = false) : Prim.partLength τ (F.val v) = Prim.partLength σ v := by
+theorem partLength_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) : Prim.partLength τ (F.val v) = Prim.partLength σ v := by
   cases v with
   | list r => exact h.length r hR
   | sym r => rw [F.val_known hv]; rfl
   | _ => rfl
 
-theorem strsOfParts_eq (h : Fills M F R) (hR : R σ τ) : ∀ {vs : List (Value M)}, Known vs → Prim.strsOfParts τ (vs.map F.val) = Prim.strsOfParts σ vs
+theorem strsOfParts_eq (h : Fills M F R) (hR : R σ τ) : ∀ {vs : List (Value M)}, Known F vs → Prim.strsOfParts τ (vs.map F.val) = Prim.strsOfParts σ vs
   | [], _ => rfl
   | v :: vs, hk => by simp only [List.map_cons, Prim.strsOfParts, strOfPart_eq h hR hk.head, strsOfParts_eq h hR hk.tail]
 
-theorem partsLength_eq (h : Fills M F R) (hR : R σ τ) : ∀ {vs : List (Value M)}, Known vs → Prim.partsLength τ (vs.map F.val) = Prim.partsLength σ vs
+theorem partsLength_eq (h : Fills M F R) (hR : R σ τ) : ∀ {vs : List (Value M)}, Known F vs → Prim.partsLength τ (vs.map F.val) = Prim.partsLength σ vs
   | [], _ => rfl
   | v :: vs, hk => by simp only [List.map_cons, Prim.partsLength, partLength_eq h hR hk.head, partsLength_eq h hR hk.tail]
 
@@ -316,7 +316,7 @@ theorem parent : Follows (M := M) Prim.parent := by
 theorem enclosing : Follows (M := M) Prim.enclosing := by
   intro F R h E σ τ hR args hk
   peel 6
-  all_goals (try simp only [known_cons, isUnknown] at hk)
+  all_goals (try simp only [known_cons, Filling.isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hk)
   all_goals first
     | (reduce_sides; results; exact .fail hR)
     | (simp only [List.map_cons, List.map_nil, Filling.val, Prim.enclosing]; exact closestOf_alike h hR _ _ _)
@@ -336,7 +336,7 @@ theorem evaluatedNode : Follows (M := M) Prim.evaluatedNode := by
 theorem digits : Follows (M := M) Prim.digits := by
   intro F R h E σ τ hR args hk
   peel 12
-  all_goals (try simp only [known_cons, isUnknown] at hk)
+  all_goals (try simp only [known_cons, Filling.isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hk)
   all_goals first
     | (reduce_sides; results; exact .fail hR)
     | exact newList_alike' h hR (by rw [List.map_map]; rfl)
@@ -345,7 +345,7 @@ theorem digits : Follows (M := M) Prim.digits := by
 theorem shortestDigits : Follows (M := M) Prim.shortestDigits := by
   intro F R h E σ τ hR args hk
   peel 12
-  all_goals (try simp only [known_cons, isUnknown] at hk)
+  all_goals (try simp only [known_cons, Filling.isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hk)
   all_goals first
     | (reduce_sides; results; exact .fail hR)
     | exact newList_alike' h hR rfl

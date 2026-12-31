@@ -39,26 +39,35 @@ def Filling.env {M : Model} (F : Filling M.toSorts) (E : Env M) : Env M :=
   ⟨E.prog, E.callers.map F.frame, E.context.map F.addr, F.addr E.agent⟩
 
 /-- None of the arguments is an unknown. -/
-def Known {S : Sorts} (vs : List (Val S)) : Prop := ∀ v ∈ vs, isUnknown v = false
+def Known {S : Sorts} (F : Filling S) (vs : List (Val S)) : Prop := ∀ v ∈ vs, F.isUnknown v = false
 
-theorem Known.head {S : Sorts} {v : Val S} {vs : List (Val S)} (h : Known (v :: vs)) : isUnknown v = false := h v List.mem_cons_self
-theorem Known.tail {S : Sorts} {v : Val S} {vs : List (Val S)} (h : Known (v :: vs)) : Known vs := fun w hw => h w (List.mem_cons_of_mem _ hw)
+theorem Known.head {S : Sorts} {F : Filling S} {v : Val S} {vs : List (Val S)} (h : Known F (v :: vs)) : F.isUnknown v = false := h v List.mem_cons_self
+theorem Known.tail {S : Sorts} {F : Filling S} {v : Val S} {vs : List (Val S)} (h : Known F (v :: vs)) : Known F vs :=
+  fun w hw => h w (List.mem_cons_of_mem _ hw)
 
-theorem known_cons {S : Sorts} {v : Val S} {vs : List (Val S)} : Known (v :: vs) ↔ isUnknown v = false ∧ Known vs :=
+theorem known_cons {S : Sorts} {F : Filling S} {v : Val S} {vs : List (Val S)} : Known F (v :: vs) ↔ F.isUnknown v = false ∧ Known F vs :=
   ⟨fun h => ⟨h.head, h.tail⟩, fun h w hw => by
     rcases List.mem_cons.1 hw with rfl | hw
     · exact h.1
     · exact h.2 w hw⟩
 
+theorem Filling.Pure.isUnknown {S : Sorts} {F : Filling S} (hF : F.Pure) (v : Val S) : F.isUnknown v = false := by
+  cases v <;> first
+    | rfl
+    | exact F.isUnknown_sym.2 (hF _)
+
+/-- Where nothing is an unknown, nothing is asked of the arguments. -/
+theorem Filling.Pure.known {S : Sorts} {F : Filling S} (hF : F.Pure) (vs : List (Val S)) : Known F vs := fun v _ => hF.isUnknown v
+
 /-- A value that is known and is of the language keeps its kind. -/
-theorem Filling.val_known {S : Sorts} (F : Filling S) {r : Ref} (h : isUnknown (.sym r : Val S) = false) : F.val (.sym r) = .sym (F.addr r) :=
-  F.val_sym h
+theorem Filling.val_known {S : Sorts} (F : Filling S) {r : Ref} (h : F.isUnknown (.sym r) = false) : F.val (.sym r) = .sym (F.addr r) :=
+  F.val_sym (F.isUnknown_sym.1 h)
 
 /-- What an unknown is, or a Symbol: some value of the language. -/
 theorem Filling.val_sym_lang {S : Sorts} (F : Filling S) (r : Ref) : ∃ w : LanguageValue S, F.val (.sym r) = w.val := by
-  cases h : isUnknownRef r with
-  | true => exact ⟨_, F.val_sym_unknown h⟩
-  | false => exact ⟨⟨.sym (F.addr r), rfl⟩, F.val_sym h⟩
+  cases h : F.unknown r with
+  | some w => exact ⟨w, F.val_sym_unknown h⟩
+  | none => exact ⟨⟨.sym (F.addr r), rfl⟩, F.val_sym h⟩
 
 namespace Tactic
 
@@ -226,7 +235,7 @@ end
 /-- A primitive does with unknowns what it does with the values in their place, when none of its arguments is an unknown. -/
 def Follows {M : Model} (p : Env M → List (Value M) → M.Store → Res M (Value M)) : Prop :=
   ∀ {F : Filling M.toSorts} {R : M.Store → M.Store → Prop} (_ : Fills M F R) {E : Env M} {σ τ : M.Store} (_ : R σ τ) (args : List (Value M)),
-    Known args → Alike F R F.val (p E args σ) (p (F.env E) (args.map F.val) τ)
+    Known F args → Alike F R F.val (p E args σ) (p (F.env E) (args.map F.val) τ)
 
 /-- Ends a goal in which both sides are results, or make a List or a String, or read a field. -/
 macro "close" h:ident hR:ident : tactic => `(tactic| first
@@ -254,7 +263,7 @@ macro "close_read" h:ident hR:ident : tactic => `(tactic| first
 /-- Proves for a primitive that it follows, by cases on its arguments. -/
 macro "prim_with" h:ident hR:ident hk:ident "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (
   peel 12
-  all_goals (try simp only [known_cons, isUnknown] at $hk:ident)
+  all_goals (try simp only [known_cons, Filling.isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at $hk:ident)
   all_goals first
     | (reduce_sides; results; exact .fail $hR)
     | (fill $h $hR [$ls,*, $hk:ident]; first

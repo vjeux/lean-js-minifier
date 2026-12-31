@@ -5,7 +5,7 @@ import Ecma.Machine.Step
 # Unknowns, and filling them in
 
 A run of lean-web's machine in which some values are not known: what the browser gives, or what a choice decides. Such
-a value is an *unknown*: a stand-in among the values of the machine itself, so that lean-web's own functions compute with
+a value is an *unknown*: a Symbol that stands for it among the values of the machine itself, so that lean-web's own functions compute with
 it as long as they only pass it on. A `Filling` says what each unknown is, and where the cells of the store really are.
 What the machine does with the unknowns is what it does with the values that a filling puts in their place, for every
 filling: that is what the modules beside this one prove, for each instruction and each primitive.
@@ -15,38 +15,27 @@ namespace Minify
 
 open Ecma Ecma.Machine
 
-/-- The address from which on a Symbol is an unknown. No store has so many cells. -/
-def firstUnknown : Nat := 2 ^ 60
-
-/-- Whether the Symbol with this address is an unknown. -/
-def isUnknownRef (r : Ref) : Bool := Nat.ble firstUnknown r
-
 section
 variable {S : Sorts}
 
-/-- The unknown with a number. -/
-def unknown (x : Nat) : Val S := .sym (firstUnknown + x)
-
-/-- Whether a value is an unknown. -/
-def isUnknown : Val S → Bool
-  | .sym r => isUnknownRef r
-  | _ => false
-
-theorem isUnknown_unknown (x : Nat) : isUnknown (unknown x : Val S) = true := by
-  show Nat.ble firstUnknown (firstUnknown + x) = true
-  rw [Nat.ble_eq]
-  exact Nat.le_add_right ..
-
-/-- What the unknowns are, and where the cells are. An unknown is a value of the language: that is all that a program can
-get from outside, and what a property or a variable can have. -/
+/-- What the unknowns are, and where the cells are. A Symbol is an unknown when `unknown` says what it is: a value of the language, since that is all
+that a program can get from outside, and what a property or a variable can have. -/
 structure Filling (S : Sorts) where
   addr : Ref → Ref
   addr_inj : ∀ {a b}, addr a = addr b → a = b
-  value : Nat → LanguageValue S
+  unknown : Ref → Option (LanguageValue S)
 
 namespace Filling
 
 variable (F : Filling S)
+
+/-- Whether a value is an unknown. -/
+def isUnknown : Val S → Bool
+  | .sym r => (F.unknown r).isSome
+  | _ => false
+
+/-- No Symbol is an unknown: the cells are at other addresses, and that is all. -/
+def Pure : Prop := ∀ r, F.unknown r = none
 
 mutual
 /-- A value with its unknowns filled in. -/
@@ -55,9 +44,9 @@ def val : Val S → Val S
   | .null => .null
   | .bool b => .bool b
   | .str s => .str s
-  | .sym r => match isUnknownRef r with
-    | true => (F.value (r - firstUnknown)).val
-    | false => .sym (F.addr r)
+  | .sym r => match F.unknown r with
+    | some w => w.val
+    | none => .sym (F.addr r)
   | .num n => .num n
   | .big n => .big n
   | .obj r => .obj (F.addr r)
@@ -86,20 +75,12 @@ theorem vals_eq : ∀ vs : List (Val S), F.vals vs = vs.map F.val
   | [] => rfl
   | v :: vs => by rw [vals, vals_eq vs, List.map_cons]
 
-theorem val_unknown (x : Nat) : F.val (unknown x) = (F.value x).val := by
-  have h : isUnknownRef (firstUnknown + x) = true := isUnknown_unknown (S := S) x
-  show F.val (.sym (firstUnknown + x)) = _
-  rw [val, h]
-  simp only [Nat.add_sub_cancel_left]
+theorem isUnknown_sym {r : Ref} : F.isUnknown (.sym r) = false ↔ F.unknown r = none := by
+  simp only [isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none]
 
-theorem val_sym {r : Ref} (h : isUnknownRef r = false) : F.val (.sym r) = .sym (F.addr r) := by rw [val, h]
+theorem val_sym {r : Ref} (h : F.unknown r = none) : F.val (.sym r) = .sym (F.addr r) := by rw [val, h]
 
-theorem val_sym_unknown {r : Ref} (h : isUnknownRef r = true) : F.val (.sym r) = (F.value (r - firstUnknown)).val := by rw [val, h]
-
-theorem val_of_unknown {v : Val S} (h : isUnknown v = true) : ∃ w : LanguageValue S, F.val v = w.val := by
-  cases v <;> first
-    | (cases h; done)
-    | exact ⟨_, F.val_sym_unknown h⟩
+theorem val_sym_unknown {r : Ref} {w : LanguageValue S} (h : F.unknown r = some w) : F.val (.sym r) = w.val := by rw [val, h]
 
 /-- A value of the language stays one. -/
 theorem isLanguageValue_val (v : Val S) (h : v.isLanguageValue = true) : (F.val v).isLanguageValue = true := by
@@ -157,11 +138,11 @@ theorem val_absent_iff (v : Val S) : F.val v = .absent ↔ v = .absent := by
       | rfl
       | (simp only [val] at h; cases h; done)
       | (rename_i r
-         cases hr : isUnknownRef r with
-         | true =>
-           have := (F.value (r - firstUnknown)).isLanguageValue
+         cases hr : F.unknown r with
+         | some w =>
+           have := w.isLanguageValue
            rw [F.val_sym_unknown hr] at h; rw [h] at this; cases this
-         | false => rw [F.val_sym hr] at h; cases h)
+         | none => rw [F.val_sym hr] at h; cases h)
   · rintro rfl; rfl
 
 theorem isAbsent_val (v : Val S) : (F.val v).isAbsent = v.isAbsent := by
