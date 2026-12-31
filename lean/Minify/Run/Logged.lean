@@ -127,4 +127,22 @@ theorem Logged.log {l : Host.Ledger} {k : Nat} {es : List Entry} (h : Logged l k
     simp only [errorsOf, Host.Ledger.log]
     exact (List.append_nil _).symm
 
+/-- One more error. -/
+theorem Logged.report {l : Host.Ledger} {k : Nat} {es : List Entry} (h : Logged l k es) (kind : Host.ErrorKind) (name message : String) :
+    Logged (l.report (k + 1) kind name message) (k + 1) (es ++ [.error kind name message l.current]) := by
+  obtain ⟨ts, ht, rfl⟩ := h
+  refine ⟨ts ++ [(k + 1, .error kind name message l.current)], ⟨?_, ?_, ?_, ?_⟩, by rw [List.map_append]; rfl⟩
+  · refine List.pairwise_append.2 ⟨ht.sorted, List.pairwise_singleton _ _, fun a ha b hb => ?_⟩
+    rw [List.mem_singleton.1 hb]
+    exact Nat.lt_succ_of_le (ht.before a ha)
+  · intro t hm
+    rcases List.mem_append.1 hm with hm | hm
+    · exact Nat.le_succ_of_le (ht.before t hm)
+    · rw [List.mem_singleton.1 hm]; exact Nat.le_refl _
+  · rw [List.filter_append, ← ht.effects]
+    simp only [effectsOf, Host.Ledger.report]
+    exact (List.append_nil _).symm
+  · rw [List.filter_append, ← ht.errors]
+    simp only [errorsOf, Host.Ledger.report, List.reverse_cons, List.map_append]; rfl
+
 end Minify

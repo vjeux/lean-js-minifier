@@ -113,7 +113,7 @@ def isClick : Host.Choice → Bool
   | _ => false
 
 /-- The page's host: lean-web's test host, and the click. -/
-def hostOps (M : Model) : HostOps M where
+@[reducible] def hostOps (M : Model) : HostOps M where
   State := Host.Test.State M
   Choice := Host.Choice
   op alg args step σ s := match Nat.beq alg n%"Click.AwaitClick" with
@@ -125,8 +125,8 @@ def start (p : EcmaEngine.Profile) (P : Machine.Program) (src : Source) : Config
   | .ok c => c
   | .error _ => ⟨[], [], 0, (Page.M p).empty, {}, 0⟩
 
-/-- The page with a button as a script run. -/
-def page (p : EcmaEngine.Profile) (P : Machine.Program := program p) : ScriptRun (Page.M p) where
+/-- The page with a button as a script run. It takes every step of the text: no algorithm is answered at once (`Program.plain`). -/
+def page (p : EcmaEngine.Profile) (P : Machine.Program := (program p).plain) : ScriptRun (Page.M p) where
   P := P
   H := hostOps (Page.M p)
   start := start p P
