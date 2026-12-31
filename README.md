@@ -29,7 +29,7 @@ Still taken from lean-web's model of an engine, so a script that shows one of th
 
 ## What comes next
 
-Runs with **unknowns** in the place of what comes from outside, so that one run stands for all ([spec 020](specs/020-machine-relations/spec.md) FR8, FR9). It is proved for the machine's store and for 95 of its 200 primitives. The other primitives, the conditions, the actions, the step and the comparison are still to do. A page that never ends needs more than that: a proof that the two scripts stay in step.
+Runs with **unknowns** in the place of what comes from outside, so that one run stands for all ([spec 020](specs/020-machine-relations/spec.md) FR8, FR9). It is proved for the machine's store and for 100 of its 200 primitives. The other primitives, the conditions, the actions, the step and the comparison are still to do. A page that never ends needs more than that: a proof that the two scripts stay in step.
 
 The specs say how it is going to work: [architecture](specs/001-architecture/spec.md), [rules](specs/002-project-rules/spec.md), [equivalence](specs/010-observational-equivalence/spec.md), [relations between runs](specs/020-machine-relations/spec.md), [the abstract interpreter](specs/030-abstract-interpreter/spec.md), [transformations](specs/040-transformations/spec.md), [syntax and printing](specs/050-syntax-and-printing/spec.md), [benchmarks](specs/060-benchmarks-and-conformance/spec.md), [milestones](specs/070-milestones-and-lanes/spec.md). Most of what they ask for doesn't exist yet and is marked TODO there.
 
