@@ -106,33 +106,35 @@ def Setting.two (S : Setting W) (here : S.ground.Place) (K : Knowledge sorts) (a
   let two := copy S.copies here b
   { one, two, content := (({} : Content).addCopy S.copies S.ground (isString K) one).addCopy S.copies S.ground (isString K) two }
 
-/-- The cases of an event, with the states that it leads to and what is known there. `first` is where the first script came to, when it is the second one's turn. `n` is the number
-of the next term, and `depth` how many more questions there can be. -/
-partial def casesOf (S : Setting W) (b : W.State) (x : W.Event) (K : Knowledge sorts) (n depth : Nat) (first : Option (W.State × List (Said sorts))) {agent : Ref}
+/-- The cases of an event in the states `a` and `b` of the two scripts, with the states that it leads to and what is known there. `first` is where the first script came to, when it is
+the second one's turn. `n` is the number of the next term, and `depth` how many more questions there can be. With an answer both scripts begin again, since what they made before it can look
+another way with it: where the answer says that a count is 3, its text is "3". The check goes the same way, with all answers from the beginning. -/
+partial def casesOf (S : Setting W) (a b : W.State) (x : W.Event) (K : Knowledge sorts) (n depth : Nat) (first : Option (W.State × List (Said sorts))) {agent : Ref}
     (c : W.Small K agent) : Except Failure (Cases sorts (Two W × Knowledge sorts)) := do
   match runUntil S.budget c with
   | .fails why => throw (.stopped why)
   | .waits w => match first with
     | none =>
       let some c := begun K b x | throw (.stopped "the second script doesn't wait")
-      casesOf S b x K n depth (some (ofSmall w, W.said w.host)) c
-    | some (a, said) =>
+      casesOf S a b x K n depth (some (ofSmall w, W.said w.host)) c
+    | some (one, said) =>
       if said ≠ W.said w.host then throw (.different "log")
-      return .leaf (S.two S.ground.itself K a (ofSmall w), K)
+      return .leaf (S.two S.ground.itself K one (ofSmall w), K)
   | .lacks c op args =>
     let some shapes := Knowledge.shapesOf (M := Page.M p) K args | throw (.stopped "something is unknown that nothing is known of")
     if op.asks shapes then
       if depth = 0 then throw (.stopped "too many questions")
-      let branch := fun (b' : Bool) =>
-        let K' := Knowledge.assume (M := Page.M p) K op args b'
-        casesOf S b x K' n (depth - 1) first (knowing K' c)
+      let branch := fun (answer : Bool) => do
+        let K' := Knowledge.assume (M := Page.M p) K op args answer
+        let some c := begun K' a x | throw (.stopped "the first script doesn't wait")
+        casesOf S a b x K' n (depth - 1) none c
       return .ask op args (← branch true) (← branch false)
     else match op.shape shapes with
       | none => throw (.stopped s!"nothing is known of {repr op}")
       | some shape =>
         let t : Term sorts := ⟨termBase + n, op, args, shape⟩
         let K' := Knowledge.also (M := Page.M p) K t
-        return .term t (← casesOf S b x K' (n + 1) depth first (knowing K' c))
+        return .term t (← casesOf S a b x K' (n + 1) depth first (knowing K' c))
 
 /-! ## States with unknowns -/
 
@@ -269,7 +271,7 @@ def tryAll (S : Setting W) (d : Draft W) : Except Failure (Tried W) := do
   | _, _ => throw (.stopped "nobody knows what one sees")
   (happening K d.one).mapM fun x => do
     let some c := begun K d.one x | throw (.stopped "the first script doesn't wait")
-    return (x, ← casesOf S d.two x K 0 mostQuestions none c)
+    return (x, ← casesOf S d.one d.two x K 0 mostQuestions none c)
 
 /-- What was tried until now. -/
 abbrev Cache (W : Watch p) := Array (Draft W × Except Failure (Tried W))
