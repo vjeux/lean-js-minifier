@@ -96,7 +96,7 @@ The pages of the theorems aren't browsers. Where a script asks for something tha
 Still taken from lean-web's model of an engine, so a script that shows one of them can come out wrong:
 
 - how often, and in which order, `sort` calls its comparison;
-- single cases in which one engine doesn't do what ES2026 says, such as the order in which it converts a key and looks at a value. `lake exe minify-check engines` runs the 242 programs about such cases that lean-web has collected and that fit this page, and compares with what the real engines print. Of 726 answers 181 are those of the engine, 482 runs stop, and 63 say something else.
+- single cases in which one engine doesn't do what ES2026 says, such as the order in which it converts a key and looks at a value. [tests/engines.md](tests/engines.md) has a line for each that is known. `lake exe minify-check engines` runs the 242 programs about such cases that lean-web has collected and that fit this page, and compares with what the real engines print. Of 726 answers 178 are those of the engine, 494 runs stop, and 54 say something else, which are the ones in that table.
 
 ## What comes next
 

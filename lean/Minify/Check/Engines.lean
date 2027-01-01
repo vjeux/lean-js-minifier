@@ -86,8 +86,26 @@ def answer (budget : Nat) (prelude : String) (c : Case) (p : EcmaEngine.Profile)
       let at_ := ((List.range (max ours.length theirs.length)).find? fun i => ours[i]? != theirs[i]?).getD 0
       .other (theirs[at_]?.getD "nothing more") (ours[at_]?.getD "nothing more")
 
-/-- Runs all programs of a folder, each for every engine that it has an answer of. It fails when the page says something else than an engine. -/
-def check (folder prelude : String) (budget : Nat) (isLong : Bool) : IO UInt32 := do
+/-- The engines by the names that people give them. -/
+def named : List (String × String) := [("V8", "v8"), ("SpiderMonkey", "spidermonkey"), ("JavaScriptCore", "javascriptcore")]
+
+/-- The answers that are known to be wrong: each row of a table says in which engines a program prints something else than the page. -/
+def knownIn (table : String) : Except String (List (String × String)) := do
+  let mut known := []
+  for line in table.splitOn "\n" do
+    if line.startsWith "| `" then
+      let _ :: program :: where_ :: _ := line.splitOn "|" | throw s!"no row: {line}"
+      for engine in where_.trimAscii.toString.splitOn ", " do
+        let some (_, name) := named.find? (·.1 == engine) | throw s!"no engine: {engine}"
+        known := known ++ [((program.trimAscii.toString.replace "`" "") ++ ".js", name)]
+  return known
+
+/-- Runs all programs of a folder, each for every engine that it has an answer of. It fails when the page says something else than an engine and the table of known ones doesn't have
+it, or the other way round. -/
+def check (table folder prelude : String) (budget : Nat) (isLong : Bool) : IO UInt32 := do
+  let known ← match knownIn (← IO.FS.readFile table) with
+    | .ok known => pure known
+    | .error why => throw (.userError s!"{table}: {why}")
   let prelude ← IO.FS.readFile prelude
   let files := ((← System.FilePath.readDir folder).map (·.fileName)).filter (·.endsWith ".js") |>.qsort (· < ·)
   let mut skipped := 0
@@ -102,6 +120,8 @@ def check (folder prelude : String) (budget : Nat) (isLong : Bool) : IO UInt32 :
   let mut same := 0
   let mut stops := 0
   let mut others := 0
+  let mut bad := 0
+  let mut seen : List (String × String) := []
   for (f, name, job) in jobs do
     match ← IO.wait job with
     | .same => same := same + 1
@@ -110,10 +130,19 @@ def check (folder prelude : String) (budget : Nat) (isLong : Bool) : IO UInt32 :
       if isLong then IO.println s!"{f}, {name}: stops: {why}"
     | .other theirs ours =>
       others := others + 1
-      IO.println s!"{f}, {name}: SAYS SOMETHING ELSE\n  the engine: {theirs.take 200}\n  the page:   {ours.take 200}"
+      seen := (f, name) :: seen
+      let isKnown := known.contains (f, name)
+      unless isKnown do bad := bad + 1
+      if isLong || !isKnown then
+        IO.println s!"{f}, {name}: SAYS SOMETHING ELSE{if isKnown then ", as is known" else ""}\n  the engine: {theirs.take 200}\n  the page:   {ours.take 200}"
     (← IO.getStdout).flush
-  IO.println s!"{files.size} programs, {skipped} of them not for this page. Of {jobs.size} answers {same} are those of the engine, {stops} runs stop, and {others} say something else"
-  return if others == 0 then 0 else 1
+  for (f, name) in known do
+    unless seen.contains (f, name) do
+      bad := bad + 1
+      IO.println s!"{f}, {name}: isn't wrong any more, so it has to leave {table}"
+  IO.println <| s!"{files.size} programs, {skipped} of them not for this page. Of {jobs.size} answers {same} are those of the engine, {stops} runs stop, and {others} say something else, " ++
+    s!"{others - seen.countP (!known.contains ·)} of them as {table} has it"
+  return if bad == 0 then 0 else 1
 
 /-- Scripts that ask for something that a browser may have, or that depends on its version: the run has to stop in every engine, so they come out of the minifier as they are. -/
 def checkBrowser (budget : Nat) (files : List String) : IO UInt32 := do

@@ -82,7 +82,8 @@ def globalMethods : List (Name × Alg) := [
   (n%"GetOwnProperty", guarded n%"Page.GlobalGetOwnProperty" n%"OrdinaryGetOwnProperty" [n%"P"] (.and [notOwn, isOneOf n%"P" windowNames])),
   (n%"OwnPropertyKeys", guarded n%"Page.GlobalOwnPropertyKeys" n%"OrdinaryOwnPropertyKeys" [] always),
   (n%"GetPrototypeOf", guarded n%"Page.GlobalGetPrototypeOf" n%"OrdinaryGetPrototypeOf" [] always),
-  (n%"Set", setOfTheGlobal)]
+  (n%"Set", setOfTheGlobal),
+  (n%"SetPrototypeOf", guarded n%"Page.GlobalSetPrototypeOf" n%"OrdinarySetPrototypeOf" [n%"V"] always)]
 
 /-- What depends on where the visitor is: the time zone, and the language. -/
 def ofTheVisitor : List Name := [n%"SystemTimeZoneIdentifier", n%"%Array.prototype.toLocaleString%", n%"%BigInt.prototype.toLocaleString%",
