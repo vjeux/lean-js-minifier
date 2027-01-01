@@ -147,7 +147,10 @@ def best {Given : Type} (page : Quick.Page) (prepare : Source → Given) (passes
       let joined := if page matches .print then byParts want view answers (solvePart prepare passes work answers) else none
       -- The whole may do twice what the given one does, and where that is much, an eighth more: the machine needs half a minute for 100000 calls.
       let fuel := want.used + (if want.used > 50000 then want.used / 8 else want.used) + 1000
+      let before := (← get).best.val.length
       withLiberties (fun lib => { page, lib, want, fuel, work, length := src.length }) view joined (if isPrinted then printers.head? else none)
+      -- The search has begun with the simple form, so the proposals are hardly ever shorter than what it found, and for a large file they take a minute.
+      if src.length > 20000 && (← get).best.val.length < before then return ()
     firstOf (proposals src)
   (act.run { best := default, left := 40 }).2.best
 
