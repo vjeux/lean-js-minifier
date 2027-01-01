@@ -1337,9 +1337,9 @@ def otherMethods : List Native := [
       r.probes.modify fun ps =>
         let ps := if n < ps.size then ps else ps ++ Array.replicate (n + 64 - ps.size) .never
         ps.modify n fun
-          | .never => match v with | .obj _ | .sym _ => .changing | v => .always v
-          | .always w => if sameOf v == sameOf w then .always w else .changing
-          | .changing => .changing
+          | .never => match v with | .obj _ | .sym _ => .many | v => .few #[v]
+          | .few vs => if vs.any fun w => sameOf v == sameOf w then .few vs else if vs.size ≥ 4 || v matches .obj _ | .sym _ then .many else .few (vs.push v)
+          | .many => .many
     return v, none⟩,
   ⟨"document.getElementById", fun _ r this args => do
     let .obj _ := this | r.typeError
