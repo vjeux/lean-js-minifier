@@ -182,7 +182,7 @@ instance {S : Sorts} [DecidableEq (Val S)] : DecidableEq (Said S)
 section
 variable {M : Model}
 
-/-- The String that a value is, when the unknowns are these. -/
+/-- The String that a value is, when the unknowns are these. Of a mark that hides something nothing is known. -/
 def textUnder (u : Ref → Option (LanguageValue M.toSorts)) : Value M → M.Str
   | .str s => s
   | .sym r => match u r with
@@ -190,11 +190,11 @@ def textUnder (u : Ref → Option (LanguageValue M.toSorts)) : Value M → M.Str
     | _ => M.strLit u%""
   | _ => M.strLit u%""
 
-theorem textUnder_val {F : Facts.Filling M.toSorts} {v : Value M} {s : M.Str} (h : F.val v = .str s) : textUnder F.unknown v = s := by
+theorem textUnder_val {F : Facts.Filling M.toSorts} {v : Value M} {s : M.Str} (hv : F.hides v = false) (h : F.val v = .str s) : textUnder F.unknown v = s := by
   cases v <;> first
     | (cases h; done)
     | (cases h; rfl)
-    | (rcases F.real_cases _ with e | ⟨_, e⟩ <;> rw [e] at h <;> cases h; done)
+    | (rcases F.real_cases hv with e | ⟨_, e⟩ <;> rw [e] at h <;> cases h; done)
     | (rename_i r
        cases hr : F.unknown r with
        | none => rw [F.val_sym hr] at h; cases h
