@@ -348,12 +348,17 @@ structure Place where
 /-- Whether the terms are new to a state: their Symbols are none of its unknowns, and no cell of it is there. -/
 def newTo (us : List (Nat × Shape)) (ts : List (Term sorts)) (a : W.State) : Bool := ts.all fun t => us.all (fun u => !Nat.beq u.1 t.ref) && Nat.ble a.store.size t.ref
 
+/-- Two things, found at the same time. -/
+def sideBySide {α β : Type} (f : Unit → α) (g : Unit → β) : α × β :=
+  let second := Task.spawn g
+  (f (), second.get)
+
 /-- Whether an event leads both scripts from `a` and `b` to the next state in one case, and both log the same on the way. -/
 def arrives (ground : Exact.Ground) (budget : Nat) (places : Array W.Place) (a b : W.State) (x : W.Event) (K : Knowledge sorts) (t : Turn) : Bool :=
-  match places[t.next]?, after ground budget K a x, after ground budget K b x with
-  | some y, some w, some v =>
+  match places[t.next]?, sideBySide (fun _ => after ground budget K a x) fun _ => after ground budget K b x with
+  | some y, (some w, some v) =>
     decide (W.said w.host = W.said v.host) && lands ground t.tableOne y.unknowns t.values y.one w && lands ground t.tableTwo y.unknowns t.values y.two v
-  | _, _, _ => false
+  | _, _ => false
 
 theorem arrives_spec {ground : Exact.Ground} {budget : Nat} {places : Array W.Place} {a b : W.State} {x : W.Event} {K : Knowledge sorts} {t : Turn}
     (h : arrives ground budget places a b x K t = true) :
@@ -363,7 +368,9 @@ theorem arrives_spec {ground : Exact.Ground} {budget : Nat} {places : Array W.Pl
   unfold arrives at h
   split at h
   case h_2 => cases h
-  next y w v hy hw hv =>
+  next y w v hy hwv =>
+  have hw : after ground budget K a x = some w := congrArg Prod.fst hwv
+  have hv : after ground budget K b x = some v := congrArg Prod.snd hwv
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   refine ⟨y, w, v, hy, hw, hv, h.1.1, h.1.2, h.2, ?_⟩
   have hl := h.1.2
@@ -373,6 +380,14 @@ theorem arrives_spec {ground : Exact.Ground} {budget : Nat} {places : Array W.Pl
   · simp only [Bool.and_eq_true] at hl; exact hl.1.2
   · cases hl
 
+/-- Whether something is so for all of a list, asked of each at the same time. -/
+def allAtOnce {α : Type} (f : α → Bool) (xs : List α) : Bool := ((xs.map fun x => Task.spawn fun _ => f x).map Task.get).all id
+
+theorem allAtOnce_eq {α : Type} (f : α → Bool) (xs : List α) : allAtOnce f xs = xs.all f := by
+  unfold allAtOnce
+  rw [List.map_map, List.all_map]
+  rfl
+
 /-- Whether both copies of a state are whole, one sees the same in both, and all that can happen leads to a state of the list. -/
 def turns (ground : Exact.Ground) (budget : Nat) (places : Array W.Place) (x : W.Place) : Bool :=
   let K := knownIn p x.unknowns
@@ -380,8 +395,8 @@ def turns (ground : Exact.Ground) (budget : Nat) (places : Array W.Place) (x : W
   above ground x.unknowns && x.one.closed ground K && x.two.closed ground K && (W.said x.one.host).isEmpty && (W.said x.two.host).isEmpty &&
     (match W.sight K x.one.store x.one.host, W.sight K x.two.store x.two.host with | some s, some t => decide (s = t) | _, _ => false) &&
     covers K x.one happening && covers K x.two happening &&
-    x.events.all fun (e, cases) => newTo x.unknowns cases.terms x.one && newTo x.unknowns cases.terms x.two &&
-      cases.check (M := Page.M p) (arrives ground budget places x.one x.two e) K
+    allAtOnce (fun (e, cases) => newTo x.unknowns cases.terms x.one && newTo x.unknowns cases.terms x.two &&
+      cases.check (M := Page.M p) (arrives ground budget places x.one x.two e) K) x.events
 
 /-- The values of the terms come beside what a state has. -/
 theorem goTo_agree {us : List (Nat × Shape)} {cs : Cases sorts Turn} {a : W.State} (hn : newTo us cs.terms a = true) (F : Filling sorts) (K : Knowledge sorts) :
@@ -441,7 +456,7 @@ theorem turns_sound {ground : Exact.Ground} {budget : Nat} {places : Array W.Pla
   rintro c d ⟨w, v, hc, hd, i, x, es, xs, hi, ⟨fit, F₁, hF₁, is₁⟩, ⟨-, F₂, hF₂, is₂⟩⟩
   have hx := h i x hi
   obtain ⟨above_, closed₁, closed₂, silent₁, silent₂⟩ := whole hx
-  simp only [turns, Bool.and_eq_true] at hx
+  simp only [turns, Bool.and_eq_true, allAtOnce_eq] at hx
   obtain ⟨⟨⟨⟨-, seen⟩, covers₁⟩, covers₂⟩, each⟩ := hx
   have knows₁ : Filling.Knows (M := Page.M p) F₁ (knownIn p x.unknowns) := free_knows (M := Page.M p) hF₁ fit is₁.both is₁.says is₁.alone
   have knows₂ : Filling.Knows (M := Page.M p) F₂ (knownIn p x.unknowns) := free_knows (M := Page.M p) hF₂ fit is₂.both is₂.says is₂.alone
@@ -554,7 +569,7 @@ variable (W) in
 def verify {ground : Exact.Ground} (P : ground.Place) (budget : Nat) (w v : W.Conf) (cert : W.Certificate) : Bool :=
   match cert.places[cert.first]? with
   | some x => match starts P cert.tableOne x.unknowns cert.values x.one w, starts P cert.tableTwo x.unknowns cert.values x.two v with
-    | some es, some es' => decide (es = es') && cert.places.all (turns ground budget cert.places)
+    | some es, some es' => decide (es = es') && allAtOnce (turns ground budget cert.places) cert.places.toList
     | _, _ => false
   | none => false
 
@@ -568,9 +583,9 @@ theorem verify_sound {ground : Exact.Ground} {P : ground.Place} {budget : Nat} {
   split at h
   case h_2 => cases h
   next es es' h₁ h₂ =>
-  rw [Bool.and_eq_true, decide_eq_true_eq, Array.all_eq_true_iff_forall_mem] at h
+  rw [Bool.and_eq_true, decide_eq_true_eq, allAtOnce_eq, List.all_eq_true] at h
   obtain ⟨rfl, all⟩ := h
-  exact ((turns_sound fun i y hy => all y (Array.mem_of_getElem? hy)).together (c := c) (d := d)
+  exact ((turns_sound fun i y hy => all y (Array.mem_toList_iff.2 (Array.mem_of_getElem? hy))).together (c := c) (d := d)
     ⟨w, v, hw, hv, _, x, es, cert.values, hx, starts_sound h₁, starts_sound h₂⟩).interchangeable
 
 end Watch

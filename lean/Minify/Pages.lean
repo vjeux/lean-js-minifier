@@ -44,7 +44,8 @@ def load (W : Pages) (src : Source) (p : EcmaEngine.Profile) (hp : p ∈ Page.br
 /-- The same in the engine of each browser, side by side. -/
 def loadAll (W : Pages) (src : Source) : List Loaded := (Page.browsers.attach.map fun p => Task.spawn fun _ => W.load src p.1 p.2).map Task.get
 
-/-- Whether a certificate is found for another script, and fits. The answer is how many states the page has with both, or why there is none. -/
+/-- Whether a certificate is found for another script, and fits. The answer is how many states the page has with both, or why there is none. What belongs to one state alone is done for
+all of them at the same time, by the search and by the check. -/
 def Loaded.compare (l : Loaded) (out : Source) : Except Search.Failure Nat :=
   match l.setting, l.waiting, l.watch.comesTo l.budget (l.watch.page.start out) with
   | some S, some w, some v => match Search.certify S mostStates w v with
