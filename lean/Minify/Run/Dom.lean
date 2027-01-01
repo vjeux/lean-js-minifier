@@ -60,8 +60,8 @@ def otherNames : List Utf16 := [
   u%"ontransitionrun", u%"ontransitionstart",
   -- files, streams, requests and sockets
   u%"Blob", u%"ByteLengthQueuingStrategy", u%"CloseEvent", u%"CompressionStream", u%"CountQueuingStrategy", u%"DecompressionStream", u%"File", u%"FileList", u%"FileReader",
-  u%"FormData", u%"ProgressEvent", u%"ReadableStream", u%"TransformStream", u%"WebSocket", u%"WebTransport", u%"WritableStream", u%"XMLHttpRequest", u%"XMLHttpRequestEventTarget",
-  u%"XMLHttpRequestUpload",
+  u%"FormData", u%"Headers", u%"ProgressEvent", u%"ReadableStream", u%"Request", u%"Response", u%"TransformStream", u%"WebSocket", u%"WebTransport", u%"WritableStream",
+  u%"XMLHttpRequest", u%"XMLHttpRequestEventTarget", u%"XMLHttpRequestUpload", u%"fetch", u%"fetchLater",
   -- time, work, storage and keys
   u%"Cache", u%"CacheStorage", u%"Crypto", u%"CryptoKey", u%"IDBCursor", u%"IDBDatabase", u%"IDBFactory", u%"IDBIndex", u%"IDBKeyRange", u%"IDBObjectStore",
   u%"IDBOpenDBRequest", u%"IDBRequest", u%"IDBTransaction", u%"IDBVersionChangeEvent", u%"IdleDeadline", u%"Performance", u%"PerformanceEntry", u%"PerformanceMark",
@@ -73,12 +73,13 @@ def otherNames : List Utf16 := [
   u%"SpeechSynthesis", u%"SpeechSynthesisUtterance", u%"TrustedHTML", u%"TrustedScript", u%"TrustedScriptURL", u%"TrustedTypePolicy", u%"TrustedTypePolicyFactory",
   u%"URLPattern", u%"ViewTransition", u%"console", u%"getSelection", u%"speechSynthesis", u%"trustedTypes",
   -- sound, pictures and devices
-  u%"AudioBuffer", u%"AudioContext", u%"AudioNode", u%"DeviceMotionEvent", u%"DeviceOrientationEvent", u%"Gamepad", u%"GamepadButton", u%"GamepadEvent", u%"Geolocation",
+  u%"AudioBuffer", u%"AudioContext", u%"AudioNode", u%"DOMMatrix", u%"DOMMatrixReadOnly", u%"DOMPoint", u%"DOMPointReadOnly", u%"DOMQuad", u%"DOMRect", u%"DOMRectList",
+  u%"DOMRectReadOnly", u%"DeviceMotionEvent", u%"DeviceOrientationEvent", u%"GPU", u%"Gamepad", u%"GamepadButton", u%"GamepadEvent", u%"Geolocation",
   u%"GeolocationPosition", u%"MediaRecorder", u%"MediaSource", u%"MediaStream", u%"MediaStreamTrack", u%"OfflineAudioContext", u%"PaymentRequest", u%"RTCPeerConnection",
-  u%"VideoDecoder", u%"VideoEncoder", u%"VideoFrame", u%"WebGL2RenderingContext", u%"WebGLRenderingContext", u%"ondevicemotion", u%"ondeviceorientation",
-  u%"ondeviceorientationabsolute",
-  -- ECMAScript beside ES2026
-  u%"Intl", u%"Temporal",
+  u%"SVGElement", u%"SVGSVGElement", u%"VideoDecoder", u%"VideoEncoder", u%"VideoFrame", u%"WebGL2RenderingContext", u%"WebGLRenderingContext", u%"ondevicemotion",
+  u%"ondeviceorientation", u%"ondeviceorientationabsolute",
+  -- ECMAScript beside ES2026, and WebAssembly
+  u%"Intl", u%"Temporal", u%"WebAssembly",
   -- single browsers
   u%"GestureEvent", u%"InstallTrigger", u%"WebKitCSSMatrix", u%"WebKitMutationObserver", u%"browser", u%"chrome", u%"defaultStatus", u%"defaultstatus",
   u%"documentPictureInPicture", u%"dump", u%"find", u%"fullScreen", u%"getScreenDetails", u%"launchQueue", u%"mozInnerScreenX", u%"mozInnerScreenY", u%"navigate", u%"netscape",
@@ -99,8 +100,8 @@ def setMethod (p : StepPath) (o : Expr) (method : Name) (a : Alg) : Notation.Ste
 def guardObject (p : StepPath) (o : Expr) : List Notation.Step :=
   [setMethod (p * 256 + 1) o n%"GetOwnProperty" getOwnProperty, setMethod (p * 256 + 2) o n%"OwnPropertyKeys" ownPropertyKeys]
 
-/-- `Dom.Guard ( _realm_ )`: what the IDL has made for its interfaces and namespaces stops where a script asks it for more, and so do the prototypes of errors, whose messages and stacks
-are the engines' (`Page.errorMethods`). -/
+/-- `Dom.Guard ( _realm_ )`: what the IDL has made for its interfaces and namespaces stops where a script asks it for more, and so do the prototypes of errors, whose messages and
+stacks are the engines' (`Page.errorMethods`). -/
 def guardAll : Alg := operation n%"Dom.Guard" [n%"realm"] ([
   .let_ 1 n%"global" (.field (v n%"realm") n%"GlobalObject"),
   .forEach 2 n%"objects" (.field (v n%"realm") n%"initial objects") [
@@ -114,10 +115,11 @@ def guardAll : Alg := operation n%"Dom.Guard" [n%"realm"] ([
   .return_ 7 unused])
 
 /-- Steps that answer here although they can't know: what depends on where the page is, and when, and the words of an engine. They are left out, so a run stops there. -/
-def unknowable : List Name := Page.ofTheVisitor ++ [n%"get Document.URL", n%"get Document.documentURI", n%"get Node.baseURI", n%"get Document.characterSet", n%"get Document.charset",
-  n%"get Document.inputEncoding", n%"get Event.timeStamp", n%"get DOMException.message"]
+def unknowable : List Name := Page.ofTheVisitor ++ [n%"get Document.URL", n%"get Document.documentURI", n%"get Node.baseURI", n%"get Document.characterSet",
+  n%"get Document.charset", n%"get Document.inputEncoding", n%"get Event.timeStamp", n%"get DOMException.message"]
 
-/-- The only events that come to this page are clicks. A script that listens to anything else waits for what a browser would tell it. An `AbortSignal` hears of its controller alone. -/
+/-- The only events that come to this page are clicks. A script that listens to anything else waits for what a browser would tell it. An `AbortSignal` hears of its controller
+alone. -/
 def otherEvents : Cond :=
   .not (.or [.is (.field (v n%"listener") n%"type") (str u%"click"), .and [.is (.field (v n%"listener") n%"type") (str u%"abort"), .hasSlot (v n%"eventTarget") n%"AbortSignal"]])
 
@@ -139,8 +141,8 @@ def thrownText : Alg := operation n%"Dom.TextOf" [n%"thrown"] [
   .if_ 2 (.isA (v n%"thrown") .symbol) [.return_ 0x0201 (.call n%"SymbolDescriptiveString" [v n%"thrown"])] [],
   .return_ 3 (.mustBeNormal (.call n%"ToString" [v n%"thrown"]))]
 
-/-- “Report an exception” (HTML §8.1.4.6): it goes to the developer console, where one sees it. Before that the window hears of it in an `error` event, which this page doesn't make, so a
-script that listens to it stops. -/
+/-- “Report an exception” (HTML §8.1.4.6): it goes to the developer console, where one sees it. Before that the window hears of it in an `error` event, which this page doesn't
+make, so a script that listens to it stops. -/
 def reportAnException : Alg := operation n%"ReportAnException" [n%"exception", n%"global"] [
   .if_ 1 (.exists_ n%"l" (.field (v n%"global") n%"event listener list") (.is (.field (v n%"l") n%"type") (str u%"error"))) [Page.stop 0x0101] [],
   .perform 2 (.call n%"LogAnError" [.lit (.enum n%"exception"), v n%"exception", .call n%"Dom.TextOf" [v n%"exception"]]),
@@ -148,7 +150,8 @@ def reportAnException : Alg := operation n%"ReportAnException" [n%"exception", n
 
 /-- The getters of a window for itself: “return this's relevant realm.[[GlobalEnv]]'s [[GlobalThisValue]]” (HTML §7.2.2). -/
 def itself (name : Name) : Alg :=
-  { operation name [n%"thisObject"] [.return_ 1 (.call n%"NormalCompletion" [.field (.field (.field (v n%"thisObject") n%"Realm") n%"GlobalEnv") n%"GlobalThisValue"])] with completion := true }
+  let this := .field (.field (.field (v n%"thisObject") n%"Realm") n%"GlobalEnv") n%"GlobalThisValue"
+  { operation name [n%"thisObject"] [.return_ 1 (.call n%"NormalCompletion" [this])] with completion := true }
 
 /-- The constructor steps of an event that the script makes itself and whose dictionary this page doesn't know. -/
 def makesAnEvent (name : Name) : Alg := operation name [n%"thisObject", n%"type", n%"eventInitDict"] [Page.stop 1]
@@ -240,11 +243,33 @@ idl_fragment clicks :=
   "dictionary MouseEventInit : UIEventInit { };"
   "dictionary PointerEventInit : MouseEventInit { };"
 
-/-- ES2026 with Annex B, the texts of the web, and the page. -/
-def whole (p : EcmaEngine.Profile) : Option Notation.Program :=
-  match Notation.Program.link (Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program :: page :: Run.Interfaces.webs) with
+/-! ### The texts
+
+lean-web has the texts of far more than a page needs. This one has those that make its window, its document and its elements. What the others declare it doesn't know, so a script
+that asks for it stops: `SVGElement`, `WebAssembly`, `GPU`, `fetch`. -/
+
+/-- Whether a text has one of these algorithms. -/
+def hasOneOf (ids : List Name) (P : Notation.Program) : Bool := ids.any P.algs.contains
+
+/-- The programs of Infra, Web IDL, DOM, HTML, URL and Encoding, each found by an algorithm that it has, so that the version is lean-web's. -/
+def texts : List Notation.Program :=
+  Run.Interfaces.webs.filter (hasOneOf [n%"MapOf", n%"CreateAnInterfaceObject", n%"Dispatch", n%"PrepareToRunScript", n%"URLParser", n%"UTF8Encode"])
+
+/-- Whether some definitions have one of these interfaces. -/
+def declaresOneOf (names : List String) (all : List Web.Idl.Definition) : Bool :=
+  all.any fun | .holder part => !part.isPartial && names.any fun name => part.identifier.is (Run.Interfaces.textOfString name) | _ => false
+
+/-- What these texts declare, and the class of a click. -/
+def fragments : Web.Idl.Fragments := clicks ++ (Web.Gen.Latest.declared.filter (declaresOneOf ["DOMException", "Event", "Window", "URL", "TextEncoder"])).flatten
+
+/-- ES2026 with Annex B, as an engine has it, the texts of the web, and the page. -/
+def linked (es : Notation.Program) : Option Notation.Program :=
+  match Notation.Program.link (es :: page :: texts) with
   | .ok P => some (asFarAsKnown P)
   | .error _ => none
+
+/-- The same in the engine of a profile. -/
+def whole (p : EcmaEngine.Profile) : Option Notation.Program := linked (Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program)
 
 /-- The same, ready to run. It takes every step of the texts: no algorithm is answered at once (`Program.plain`). -/
 def program (p : EcmaEngine.Profile) : Machine.Program :=
@@ -255,12 +280,20 @@ def program (p : EcmaEngine.Profile) : Machine.Program :=
 /-- What HTML gives each document besides what its own text says of it. -/
 def slots : NameMap (List Member) := .ofEntries [(n%"Document", [{ name := n%"browsing context", default := some .null }])]
 
-/-- What the steps of Web IDL ask of the host: what is declared, and the names of the program's algorithms. -/
-def source (p : EcmaEngine.Profile) : Web.Bindings.Source :=
-  let nothing : Web.Bindings.Source := { declared := Web.Bindings.declared [] { other := fun _ => none, isDefined := fun _ => false }, slots := .leaf, params := fun _ => none }
-  match whole p with
-  | some P => (Run.Interfaces.sourceOf P.algs clicks slots).toOption.getD nothing
-  | none => nothing
+/-- What the steps of Web IDL ask of the host, in a program with these algorithms: what is declared, which of it has steps, and what an object of each interface has from the
+start. -/
+def sourceOf (algs : NameMap Alg) : Web.Bindings.Source :=
+  let others := NameMap.ofSorted (Web.Bindings.sorted Web.Gen.Latest.otherNames.flatten)
+  let windows : List (Name × Name × List Name) := [(n%"Window", n%"initial Window of the shell", [n%"associated Document"])]
+  { declared := Web.Bindings.declared fragments { other := others.find?, isDefined := algs.contains }
+    slots := Run.Interfaces.together (slots :: Run.Interfaces.slotsOfTheShell :: texts.map (·.members))
+    firstStates := Run.Interfaces.together ((windows :: Web.Gen.Latest.firstStates).map fun one =>
+      .ofSorted ((one.filter fun (_, state, _) => algs.contains state).map fun (interface, state) => (interface, [state])))
+    params := fun id => (algs.find? id).map (·.params)
+    algorithms := algs.toList.filterMap fun (id, _) => if id.bytes.contains 0x20 then some id else none }
+
+/-- The same for the program of an engine. -/
+def source (p : EcmaEngine.Profile) : Web.Bindings.Source := sourceOf (((whole p).map (·.algs)).getD .leaf)
 
 /-! ## The document as a text -/
 
@@ -381,7 +414,8 @@ def clicked : Host.Choice → Option Nat
 /-- Nothing is left to do but to wait for the visitor. -/
 def isQuiet (s : Web.State M) : Bool := s.tasks.isEmpty && s.microtasks.isEmpty && s.parallel.isEmpty && !s.registered && decide (s.turn = .nothing)
 
-/-- `Dom.TheElementThatIsClicked ( )`: the page waits until the visitor clicks an element. It stops where something else could happen meanwhile, a timer or the answer to a request. -/
+/-- `Dom.TheElementThatIsClicked ( )`: the page waits until the visitor clicks an element. It stops where something else could happen meanwhile, a timer or the answer to a
+request. -/
 def theElementThatIsClicked : Host.Op M (Web.State M) := fun _ σ s => match isQuiet s, s.document.bind (written σ) with
   | true, some ps => .choose fun ch => (clicked ch).bind fun n => (elementsOf ps)[n]?.map fun o => (.obj o, σ, s)
   | false, _ => .stop (.unsupported n%"something else that can happen while the page waits for its visitor")
