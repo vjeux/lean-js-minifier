@@ -15,7 +15,7 @@ vjeux, Dec 31 2026: "Please write it in a way that we can build a really good li
 - **FR3 — Kinds of facts.** What is known of an unknown is a `Facts.Shape`. A new shape MUST need only its answers to a fixed list of questions, each with a proof.
 - **FR4 — Terms.** What is computed of unknowns SHOULD be an entry in a table of terms (the count, the count plus 1, the text of that), so that two runs that compute the same term show the same for every value. Whoever makes the table is not trusted. Strings that are put together in another order of steps are the same String, so a concatenation MUST be looked up in a normal form: the parts of its parts, known Strings side by side as one, and no empty String.
 - **FR5 — Summaries.** What an algorithm of the standard returns for unknown arguments MUST be a theorem about its steps, stated once for each algorithm, for any program that has these steps. What it leaves behind in the store is garbage.
-- **FR6 — Cases.** Where the next step depends on an unknown, such as whether the count is more than 10, a run MUST be done once for each answer, and the answer is one thing more that is known there. A tree of `Facts.Cases` says which questions are asked and which terms are computed on the way to each leaf. What a check finds right at every leaf MUST be a theorem for every value of the unknowns. Whoever makes the tree is not trusted.
+- **FR6 — Cases.** Where the next step depends on an unknown, such as whether the count is more than 10, a run MUST be done once for each answer, and the answer is one thing more that is known there. A tree of `Facts.Cases` says which questions are asked and which terms are computed on the way to each leaf. What a check finds right at every leaf MUST be a theorem for every value of the unknowns. Whoever makes the tree is not trusted. Two programs that want to know the same SHOULD ask the same: whether two values are the same is one question for all comparisons that say the same of them, in whichever order the values come. Where a run stops, `Facts.Lacking` says what it would have to know.
 
 ## Verification plan
 
@@ -26,7 +26,7 @@ vjeux, Dec 31 2026: "Please write it in a way that we can build a really good li
 | FR3 | `theorem Facts.Shape.isA_sound` | proof |
 | FR4 | `theorem Facts.Op.shape_sound`, `theorem Facts.Filling.Knows.withTerms`, `theorem Facts.join_sound`; `tests/click/counter/same-template.js`, `same-pieces.js` and `other-space.js` | proof, conformance |
 | FR5 | `theorem Facts.Summary.sum_right`, `theorem Facts.Summary.text_right` (from `theorem Facts.string_of_number`, for every Number), `theorem Facts.Exact.follow_sound` | proof |
-| FR6 | `theorem Facts.Filling.Knows.assume`, `theorem Facts.Cases.goTo_sound`, `theorem Facts.Cases.goTo_same` | proof |
+| FR6 | `theorem Facts.Filling.Knows.assume`, `theorem Facts.Cases.goTo_sound`, `theorem Facts.Cases.goTo_same`; of the questions `theorem Facts.comparedUnknown_sound`, `theorem Facts.isOrdered_sound`, `theorem Facts.Summary.less_right` and `theorem Facts.Summary.truth_right`. TODO a script with a condition in `tests/click` | proof |
 
 ## Decision log
 

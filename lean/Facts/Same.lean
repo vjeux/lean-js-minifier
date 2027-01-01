@@ -211,23 +211,6 @@ theorem Knowledge.same_here {v w : Value M} {b : Bool} (h : K.same v w = some b)
       · cases h
     · cases h
 
-/-- Whether a value is one of some, when that is so whatever the unknowns are. -/
-def Knowledge.among (K : Knowledge M.toSorts) (v : Value M) : List (Value M) → Option Bool
-  | [] => some false
-  | w :: ws => match K.same v w with
-    | some true => some true
-    | some false => K.among v ws
-    | none => none
-
-theorem Knowledge.among_sound (hF : F.Knows K) {v : Value M} : ∀ {ws : List (Value M)} {b : Bool}, K.among v ws = some b → isAmong (F.val v) (ws.map F.val) = b
-  | [], _, h => by cases h; rfl
-  | w :: ws, b, h => by
-    unfold Knowledge.among at h
-    split at h
-    · next hs => cases h; simp only [List.map_cons, isAmong, Knowledge.same_sound hF hs]
-    · next hs => simp only [List.map_cons, isAmong, Knowledge.same_sound hF hs]; exact Knowledge.among_sound hF h
-    · cases h
-
 theorem any_same (hF : F.Knows K) {v : Value M} (hv : K.clear v = true) : ∀ {vs : List (Value M)}, K.clears vs = true →
     (vs.map F.val).any (isSame (F.val v)) = vs.any (isSame v)
   | [], _ => rfl
