@@ -145,7 +145,7 @@ def checkWork (first : String) (others : List String) : IO UInt32 := do
     IO.println s!"{if isRight then "" else "WRONG: "}{path}: {taken.headD 0} steps, then {taken.drop 1}{if isLight then "" else ", too many"}"
   return if bad == 0 then 0 else 1
 
-def main (args : List String) : IO UInt32 := do
+def run (args : List String) : IO UInt32 := do
   match args with
   | "text" :: files =>
     let mut bad := 0
@@ -176,3 +176,10 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln <| "usage: minify-check text <file.js>…\n       minify-check view <file.js>…\n       minify-check quick <file.js>…\n       minify-check trees <how many>\n" ++
       "       minify-check work <script.js> <other.js>…"
     return 2
+
+/-- The program ends as soon as it has its answer. A search can have tasks left that nobody waits for, and Lean's runtime would wait for them when `main` returns, sometimes for ever. -/
+def main (args : List String) : IO UInt32 := do
+  let code ← run args
+  (← IO.getStdout).flush
+  (← IO.getStderr).flush
+  IO.Process.exit code.toUInt8

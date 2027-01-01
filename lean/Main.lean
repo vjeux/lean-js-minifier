@@ -44,7 +44,7 @@ def parseArgs : List String → Options → Except String Options
       | none => parseArgs rest { o with input := some arg }
       | some _ => .error s!"one input only\n{usage}"
 
-def main (args : List String) : IO UInt32 := do
+def run (args : List String) : IO UInt32 := do
   match parseArgs args {} with
   | .error e => IO.eprint e; return 2
   | .ok o =>
@@ -63,3 +63,10 @@ def main (args : List String) : IO UInt32 := do
     if o.report then
       IO.eprintln s!"{src.length} code units in, {out.length} out, {t1 - t0} ms"
     return 0
+
+/-- The program ends as soon as it has its answer. A search can have tasks left that nobody waits for, and Lean's runtime would wait for them when `main` returns, sometimes for ever. -/
+def main (args : List String) : IO UInt32 := do
+  let code ← run args
+  (← IO.getStdout).flush
+  (← IO.getStderr).flush
+  IO.Process.exit code.toUInt8

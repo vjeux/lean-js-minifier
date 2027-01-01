@@ -1,0 +1,20 @@
+{
+  "name": "server-html",
+  "private": true,
+  "type": "module",
+  "description": "React pages as string concatenation on a server: a prototype, its tests, and the pairs of scripts that the checker compares.",
+  "license": "MIT",
+  "scripts": {
+    "test": "NODE_ENV=production node bench.js && NODE_ENV=production node attributes.js && NODE_ENV=production node traps.js && node hydrate.js && node ids.js",
+    "pairs": "NODE_ENV=production node pairs.js"
+  },
+  "dependencies": {
+    "@babel/core": "8.1.9",
+    "@babel/preset-react": "8.1.5",
+    "@tanstack/react-router": "1.172.1",
+    "esbuild": "0.28.2",
+    "jsdom": "31.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

@@ -2,9 +2,9 @@
 
 A JavaScript minifier written in Lean. The goal is an output smaller than that of every other minifier, with a theorem that it behaves exactly as the input does, by the semantics of ECMA-262 that [lean-web](https://github.com/vjeux/lean-web) runs. Lean's kernel checks the theorem. What holds in every run of a program is proved in a library of its own, [lean-web-facts](https://github.com/vjeux/lean-web-facts), which has the pages, the check, the syntax tree and the printer, too.
 
-**For all 48 scripts below the output has fewer bytes than that of Terser, UglifyJS, esbuild and Closure Compiler.** A small app in the way of React goes from 3,995 bytes to 404, where the best of the others makes 1,357, and it's proved that the page shows the same however often its visitor clicks. A file of 158 KB comes out with 28,879 bytes, where the best of the others makes 76,241. Most of that comes from programs without input, of which only the answers are left: 90 of the 120 in this file. Without that it's 66,038 bytes.
+**For all 48 scripts below the output has fewer bytes than that of Terser, UglifyJS, esbuild and Closure Compiler.** A small app in the way of React goes from 3,995 bytes to 402, where the best of the others makes 1,351, and it's proved that the page shows the same however often its visitor clicks. A file of 158 KB comes out with 28,879 bytes, where the best of the others makes 76,241. Most of that comes from programs without input, of which only the answers are left: 90 of the 120 in this file. Without that it's 66,038 bytes.
 
-**Status: an experiment, started on Dec 31 2026. It does nothing for a web site yet: scripts that use the browser come out as they are, but for a small page with a button. And it takes its time: with 32 threads 24 of the 45 small scripts take less than three seconds, the slowest one 36, and the largest file 3.1 minutes.**
+**Status: an experiment, started on Dec 31 2026. It does nothing for a web site yet: scripts that use the browser come out as they are, but for a small page with a button. And it takes its time: with 32 threads 20 of the 45 small scripts take less than three seconds, the slowest one 49, and the largest file 4.6 minutes.**
 
 ## What works
 
@@ -24,10 +24,10 @@ The sizes of the programs in `tests/samples` and `tests/shapes`, in bytes. They 
 | `figures.js`, classes that inherit | 1,320 | 192 | 553 | 657, Closure Compiler |
 | `hanoi.js`, recursion | 733 | 265 | 265 | 322, UglifyJS |
 | `life.js`, a cellular automaton | 1,160 | 225 | 346 | 464, UglifyJS |
-| `list.js`, merge sort on a linked list | 1,408 | 317 | 317 | 485, Closure Compiler |
+| `list.js`, merge sort on a linked list | 1,408 | 314 | 314 | 485, Closure Compiler |
 | `machine.js`, an assembler and its machine | 5,397 | 392 | 2,077 | 3,477, esbuild |
-| `markup.js`, a converter for a small markup language | 4,857 | 482 | 1,440 | 2,553, Terser |
-| `matrix.js`, loops and callbacks | 1,334 | 330 | 330 | 452, Terser |
+| `markup.js`, a converter for a small markup language | 4,857 | 482 | 1,438 | 2,553, Terser |
+| `matrix.js`, loops and callbacks | 1,334 | 335 | 335 | 452, Terser |
 | `paths.js`, Maps and Sets | 1,647 | 214 | 528 | 760, UglifyJS |
 | `primes.js`, a sieve | 786 | 218 | 218 | 255, Closure Compiler |
 | `promises.js`, async functions | 999 | 145 | 362 | 501, UglifyJS |
@@ -35,7 +35,7 @@ The sizes of the programs in `tests/samples` and `tests/shapes`, in bytes. They 
 | `shop-without-private.js`, `shop.js` without these | 1,283 | 51 | 144 | 514, Closure Compiler |
 | `shop.js`, a class with private fields | 1,308 | 51 | 142 | 588, UglifyJS |
 | `streams.js`, generators | 757 | 66 | 277 | 283, Closure Compiler |
-| `todo.js`, a reducer | 1,571 | 451 | 633 | 876, UglifyJS |
+| `todo.js`, a reducer | 1,571 | 451 | 629 | 876, UglifyJS |
 | `tree.js`, constructors and prototypes | 1,465 | 192 | 272 | 694, Closure Compiler |
 | `words.js`, counting and sorting | 964 | 169 | 275 | 392, Terser and Closure Compiler |
 
@@ -47,9 +47,9 @@ The search finds by itself which parts of a file have nothing to do with each ot
 
 | | input | here | without printed answers | best of the others | time | memory |
 |---|---|---|---|---|---|---|
-| `library.js`, a library of 13 programs, of which 3 are used | 25,103 | 1,120 | 1,120 | 11,478, Terser | 19 s | 0.9 GB |
-| `thirty-programs.js`, 30 programs | 41,455 | 7,563 | 13,356 | 19,974, Terser | 47 s | 2.1 GB |
-| `many-programs.js`, 120 programs | 157,530 | 28,879 | 66,038 | 76,241, Terser | 3.1 minutes | 3.5 GB |
+| `library.js`, a library of 13 programs, of which 3 are used | 25,103 | 1,120 | 1,120 | 11,478, Terser | 28 s | 0.9 GB |
+| `thirty-programs.js`, 30 programs | 41,455 | 7,563 | 13,356 | 19,974, Terser | 75 s | 2.3 GB |
+| `many-programs.js`, 120 programs | 157,530 | 28,879 | 66,038 | 76,241, Terser | 4.6 minutes | 3.5 GB |
 
 ### A page that never ends
 
@@ -63,22 +63,22 @@ The scripts in `tests/click` and `tests/click/shapes`, all of them proved for an
 
 | | input | here | best of the others |
 |---|---|---|---|
-| `configurable.js`, asks how its variable was made | 616 | 110 | 348, esbuild |
+| `configurable.js`, asks how its variable was made | 616 | 110 | 338, Closure Compiler |
 | `counter.js`, counts its clicks | 354 | 119 | 140, Terser |
 | `elevator.js`, a class | 764 | 160 | 305, Terser |
 | `globals.js`, a library on the global object | 699 | 145 | 350, Closure Compiler |
-| `hooks.js`, a small library in the way of React, and an app | 4,678 | 439 | 1,764, Terser |
+| `hooks.js`, a small library in the way of React, and an app | 4,678 | 435 | 1,754, Terser |
 | `lamp.js`, a class with listeners | 689 | 128 | 275, Closure Compiler |
 | `limit.js`, counts up to ten | 358 | 133 | 141, Terser |
 | `list.js`, a list that grows | 352 | 129 | 151, Closure Compiler |
 | `lost.js`, errors that nothing catches | 396 | 190 | 203, UglifyJS |
 | `operators.js`, arithmetic and bits | 467 | 192 | 213, Terser |
 | `parameters.js`, default values | 462 | 159 | 177, Terser |
-| `react-caught.js`, a React app: an assignment that throws | 3,048 | 131 | 928, UglifyJS |
-| `react-first.js`, a React app: the first value of a Map | 3,335 | 237 | 1,158, Terser |
-| `react-pushes.js`, a React app: an array that changes | 3,371 | 336 | 1,166, Terser |
-| `react-tea.js`, a React app: a list with a current step | 3,995 | 404 | 1,357, Terser |
-| `react-zero.js`, a React app: 0 and -0 | 2,951 | 158 | 894, UglifyJS |
+| `react-caught.js`, a React app: an assignment that throws | 3,048 | 144 | 928, UglifyJS |
+| `react-first.js`, a React app: the first value of a Map | 3,335 | 242 | 1,155, Terser |
+| `react-pushes.js`, a React app: an array that changes | 3,371 | 307 | 1,163, Terser |
+| `react-tea.js`, a React app: a list with a current step | 3,995 | 402 | 1,351, Terser |
+| `react-zero.js`, a React app: 0 and -0 | 2,951 | 159 | 894, UglifyJS |
 | `rounding.js`, minutes and seconds | 509 | 220 | 230, Terser |
 | `slides.js`, a slide show | 833 | 272 | 390, Closure Compiler |
 | `store.js`, a store with actions | 783 | 118 | 324, UglifyJS |
@@ -87,9 +87,9 @@ The scripts in `tests/click` and `tests/click/shapes`, all of them proved for an
 | `too-long.js`, a text that no engine can make | 393 | 159 | 162, Terser |
 | `traffic.js`, a traffic light | 392 | 129 | 160, Closure Compiler |
 | `two-listeners.js`, two listeners | 489 | 150 | 177, Terser |
-| `words.js`, five words in turn | 289 | 136 | 152, Terser |
+| `words.js`, five words in turn | 289 | 137 | 152, Terser |
 
-A React app here is one file with a small React and components that are written as in any app. After React Compiler `react-tea.js` has 3,738 bytes, and comes out with 451 (the best of the others: 1,929, Terser).
+A React app here is one file with a small React and components that are written as in any app. After React Compiler `react-tea.js` has 3,738 bytes, and comes out with 427 (the best of the others: 1,929, Terser).
 
 The switch comes out as `let t=document.getElementById("button"),e;t.addEventListener("click",e=n=>t.textContent=(e=!e)?"On":"Off"),e()`. The first call of `e` turns the function that is in `e` into `false`, and from then on it is the state of the switch.
 
@@ -105,15 +105,15 @@ It's slow, since each click takes some 7,700 steps of these standards. Its two e
 
 ### After compression
 
-Servers send scripts compressed, and a script that is shorter isn't always smaller then. Here each of the others counts with the one of its outputs that is smallest after compression. With gzip ours is the smallest for 46 of the 48 scripts (not for `operators.js` and `rounding.js`), and with brotli for 42 (not for `limit.js`, the growing list of `list.js`, `operators.js`, `rounding.js`, `too-long.js` and `two-listeners.js`). `react-tea.js` has 313 bytes with gzip, where the best of the others has 756, and the largest file 2,070 and 4,226. The search doesn't look at this yet.
+Servers send scripts compressed, and a script that is shorter isn't always smaller then. Here each of the others counts with the one of its outputs that is smallest after compression. With gzip ours is the smallest for 46 of the 48 scripts (not for `operators.js` and `rounding.js`), and with brotli for 41 (not for `limit.js`, the growing list of `list.js`, `operators.js`, `rounding.js`, `too-long.js`, `two-listeners.js` and the five words of `words.js`). `react-tea.js` has 312 bytes with gzip, where the best of the others has 756, and the largest file 2,070 and 4,226. The search doesn't look at this yet.
 
 ### Short, and not slow
 
-Shorter scripts can do more work: a function in the place of three assignments is called three times for each click. So the output may take at most an eighth more steps of lean-web's machine than the input, until the page ends or waits for its visitor, and after each event. 22 of the 25 pages above take 17% to 93% fewer steps per click than their inputs, `lost.js` 2% to 8% fewer, `three-steps.js` between 18% fewer and 4% more, and `words.js` 7% more.
+Shorter scripts can do more work: a function in the place of three assignments is called three times for each click. So the output may take at most an eighth more steps of lean-web's machine than the input, until the page ends or waits for its visitor, and after each event. 21 of the 25 pages above take 9% to 91% fewer steps per click than their inputs, `operators.js` 4% and `lost.js` 2% to 8% fewer, `three-steps.js` between 18% fewer and 4% more, and `words.js` 8% more.
 
-Steps of the standard aren't time, though. In Node 22 a click takes 4% to 111% of the input's time for 22 of the 25 pages, and more for three: `react-pushes.js` 12 ns instead of 8, `three-steps.js` 12 ns instead of 7, `words.js` 120 ns instead of 82.
+Steps of the standard aren't time, though. In Node 22 a click takes 1% to 102% of the input's time for 24 of the 25 pages, and 119% for the growing list of `list.js` (620 ns instead of 520).
 
-`--any-work` lifts the limit. Then the merge sort in `list.js` has 308 bytes instead of 317, `matrix.js` 319 instead of 330 and `primes.js` 192 instead of 218, and the other small scripts stay as they are.
+`--any-work` lifts the limit. Then the merge sort in `list.js` has 303 bytes instead of 314, `matrix.js` 319 instead of 335 and `primes.js` 192 instead of 218, and the other small scripts stay as they are.
 
 ### How short scripts are found
 
@@ -126,6 +126,10 @@ The page is written by hand and knows `document.getElementById("button")`, `addE
 ### What other tools make can be checked, too
 
 The check doesn't ask who wrote the second script, or how. `lake exe facts-check same --page button before.js after.js` says whether two scripts show the same on the page with a button, however often the visitor clicks. Nothing is taken for granted of the scripts. So it can say whether a compiler has broken a page: [lean-web-facts](https://github.com/vjeux/lean-web-facts#ask-whether-two-scripts-do-the-same), where the command is from, has five small apps with a small React. What React Compiler 1.0.0 makes isn't the same for four of them, one of which breaks the Rules of React itself.
+
+### HTML on a server
+
+The same check compares what two scripts print on a server. [`server/`](server/README.md) has a prototype of a compiler that turns the JSX of a React page into string concatenation, and three pages of a shop for which it's proved that this gives the same HTML as the real `react-dom/server` 19.3.1, each with the data that is in it. The script has 13 KB then, in the place of 310. For *any* data that isn't proved yet.
 
 ## What it leaves alone, and what is still wrong
 
@@ -145,7 +149,7 @@ Still taken from lean-web's model of an engine, so a script that shows one of th
 - **More that is known of unknowns.** Texts that the visitor types, lists and objects of which the size isn't known, and the built-in functions that stop a run when they get an unknown.
 - **More of a page**: elements with the behavior of HTML, elements that a script makes, promises, timers, the network.
 
-The specs say how it is going to work: [architecture](specs/001-architecture/spec.md), [rules](specs/002-project-rules/spec.md), [the abstract interpreter](specs/030-abstract-interpreter/spec.md), [transformations](specs/040-transformations/spec.md), [what they claim, and the command line](specs/050-syntax-and-printing/spec.md), [benchmarks](specs/060-benchmarks-and-conformance/spec.md), [milestones](specs/070-milestones-and-lanes/spec.md). Most of what they ask for doesn't exist yet and is marked TODO there. The library has its own: [what it means that two scripts do the same](https://github.com/vjeux/lean-web-facts/blob/main/specs/010-observational-equivalence/spec.md), [how they are compared](https://github.com/vjeux/lean-web-facts/blob/main/specs/030-comparing-scripts/spec.md), [relations between runs](https://github.com/vjeux/lean-web-facts/blob/main/specs/020-machine-relations/spec.md), [facts](https://github.com/vjeux/lean-web-facts/blob/main/specs/025-facts-library/spec.md), [syntax and printing](https://github.com/vjeux/lean-web-facts/blob/main/specs/050-syntax-and-printing/spec.md).
+The specs say how it is going to work: [architecture](specs/001-architecture/spec.md), [rules](specs/002-project-rules/spec.md), [the abstract interpreter](specs/030-abstract-interpreter/spec.md), [transformations](specs/040-transformations/spec.md), [what they claim, and the command line](specs/050-syntax-and-printing/spec.md), [benchmarks](specs/060-benchmarks-and-conformance/spec.md), [milestones](specs/070-milestones-and-lanes/spec.md), [HTML on a server](specs/080-html-on-a-server/spec.md). Most of what they ask for doesn't exist yet and is marked TODO there. The library has its own: [what it means that two scripts do the same](https://github.com/vjeux/lean-web-facts/blob/main/specs/010-observational-equivalence/spec.md), [how they are compared](https://github.com/vjeux/lean-web-facts/blob/main/specs/030-comparing-scripts/spec.md), [relations between runs](https://github.com/vjeux/lean-web-facts/blob/main/specs/020-machine-relations/spec.md), [facts](https://github.com/vjeux/lean-web-facts/blob/main/specs/025-facts-library/spec.md), [syntax and printing](https://github.com/vjeux/lean-web-facts/blob/main/specs/050-syntax-and-printing/spec.md).
 
 The [issues](https://github.com/vjeux/lean-js-minifier/issues) say what would help next, and [CONTRIBUTING.md](CONTRIBUTING.md) how to go about it.
 
