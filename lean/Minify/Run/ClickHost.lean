@@ -32,10 +32,10 @@ variable {M : Model}
 
 /-! ## What an error says -/
 
-/-- Whether it is known what kind of value each [[Prototype]] is on the way to a property (`dataProperty`). -/
+/-- Whether it is known what kind of value each [[Prototype]] is on the way to a property (`dataProperty`), and of each object on the way if it has the property. -/
 def _root_.Facts.Knowledge.knowsWay (K : Knowledge M.toSorts) (σ : M.Store) (key : M.Str) : (fuel : Nat) → Ref → Bool
   | 0, _ => true
-  | n + 1, o => match M.prop σ o (.str key), M.field σ o n%"Prototype" with
+  | n + 1, o => K.saysOf o key && match M.prop σ o (.str key), M.field σ o n%"Prototype" with
     | some _, _ => true
     | none, .obj p => K.knowsWay σ key n p
     | none, v => K.hasKind v
@@ -104,7 +104,8 @@ theorem dataProperty_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (key :
   | 0, _, _ => rfl
   | n + 1, o, hk => by
     unfold Knowledge.knowsWay at hk
-    have hp : M.prop τ (F.addr o) (.str key) = (M.prop σ o (.str key)).map F.property := h.prop o (.str key) hR
+    obtain ⟨says, hk⟩ := Bool.and_eq_true_iff.1 hk
+    have hp : M.prop τ (F.addr o) (.str key) = (M.prop σ o (.str key)).map F.property := h.prop o (.str key) hR (hF.saysOf says)
     simp only [dataProperty, hp, h.field o _ hR]
     revert hk
     generalize M.field σ o n%"Prototype" = v
