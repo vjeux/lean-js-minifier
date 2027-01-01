@@ -1,5 +1,6 @@
 import Std.Data.HashMap
 import Minify.Run.Page
+import Minify.Search.Quick.Values
 import Facts.Syntax.PrintTokens
 
 /-!
@@ -47,6 +48,11 @@ def lineOf : Entry → Option String
 
 /-- The lines that a run has shown, if `print` can show them. -/
 def linesOf (shown : Option Shown) : Option (List String) := do (← shown).log.mapM lineOf
+
+/-- What a run has shown, as the quick evaluator writes it. -/
+def entriesOf (shown : Option Shown) : Option (List String) := do (← shown).log.mapM fun
+  | .error .exception "" told => some (Quick.ofAnError ++ told)
+  | e => lineOf e
 
 /-- How often a text stands in another one, without overlaps. -/
 partial def countOf (t : Array Nat) (us : Array Nat) : Nat := go 0 0

@@ -1,6 +1,7 @@
 import Minify.Search.Finish
 import Minify.Search.Quick.Code
 import Minify.Search.Variants
+import Minify.Search.Work
 
 /-!
 # The search
@@ -32,13 +33,20 @@ structure Goal where
   page : Quick.Page
   lib : Liberties := {}
   want : Quick.Report
-  /-- How much a proposal may do. -/
+  /-- How many calls and rounds of loops a run may have. -/
   fuel : Nat
   effort : Effort := {}
+  /-- How many steps all runs together may take, where that isn't what a page usually gets. -/
+  steps : Option Nat := none
+  /-- A script that isn't shorter than this is of no use. -/
+  useful : Nat := 1000000000
+  /-- How much work the output may do, and how long the given script is. Reading it takes work, too. -/
+  work : Work := {}
+  length : Nat := 0
 
 /-- How many variants are looked at: fewer of a script that does more. On a page that never ends there are no answers to print, so the program has to be short, and gets
 more. -/
-def Goal.limit (g : Goal) : Nat := (match g.page with | .print => 500000000 | .button .. => 2000000000) / (g.want.used + 1000)
+def Goal.limit (g : Goal) : Nat := (g.steps.getD (match g.page with | .print => 500000000 | .button .. => 2000000000)) / (g.want.used + 1000)
 
 structure Candidate where
   /-- The script with names of their own for all variables. -/
@@ -47,36 +55,74 @@ structure Candidate where
   text : Source
   /-- The last change on the way to it. -/
   how : Option Change := none
-  /-- Variables, by their names in the text, that somebody asks for before they have a value. -/
-  early : List String := []
+  /-- About how much of the given script's work it does, in thousandths. -/
+  work : Nat := 1000
 deriving Inhabited
 
 /-- A simple script with its final names. -/
 def withNames (lib : Liberties) (naming : Naming) (ss : Script) : Script := named (if lib.parameters then blanked ss else ss) naming
 
-/-- The tree that is printed for a script with its final names. Where assignments make its variables, those in `early` are declared all the same. -/
-def finalTree (lib : Liberties) (ss : Script) (early : List String := []) : Script := finished ss (declared := if lib.loose then some early else none)
 
 /-- Whether a run shows what the given script shows, and has no variables without a declaration but those of that script and these. -/
 def Goal.fits (g : Goal) (r : Quick.Report) (own : List String := []) : Bool := r.same g.want && r.loose.all fun x => g.want.loose.contains x || own.contains x
 
+/-- About how much of the given script's work a script of some length does, in thousandths, in the event where that is most. Some steps more don't count. -/
+def Goal.workOf (g : Goal) (r : Quick.Report) (length : Nat) : Nat :=
+  let reading (n : Nat) : Nat := 11000 + 72 * n
+  (g.want.work.zip r.work).zipIdx.foldl (init := 0) fun m ((a, b), i) =>
+    let (a, b) := if i == 0 then (a + reading g.length, b + reading length) else (a, b - 30)
+    max m (b * 1000 / (a + 1))
+
+/-- The most that a script may do, in thousandths of the given one's work. -/
+def Goal.mostWork (g : Goal) : Nat := match g.work.eighths with
+  | none => 1000000000
+  | some n => n * 125
+
+/-- Work that is too much counts as length: four thousandths are a letter. So the search finds its way back to less. -/
+def Goal.sizeWith (g : Goal) (length work : Nat) : Nat := length + (work - g.mostWork) / 4
+
 def Goal.accepts (g : Goal) (ss : Script) : Bool := g.fits (Quick.run g.page g.fuel ss (some g.want.shown))
 
-/-- A script as a candidate, if it is shorter than `most` and shows the same. -/
+/-- A script as a candidate, if it is shorter than `most` and shows the same. Its variables are made in the way that is best. -/
 def Goal.try_ (g : Goal) (naming : Naming) (most : Nat) (ss : Script) : Option Candidate := do
   let ss := simplify g.lib ss
   let whole := withNames g.lib naming ss
-  let own := if g.lib.loose then varNames whole else []
-  let tree := finalTree g.lib whole
-  let text := print tree
-  guard (text.length < most)
-  let r := Quick.run g.page g.fuel tree (some g.want.shown)
-  if g.fits r own then return { script := ss, size := text.length, text }
-  guard (g.lib.loose && !r.early.isEmpty && g.fits { r with early := #[] } own)
-  let early := r.early.toList
-  let text := print (finalTree g.lib whole early)
-  guard (text.length < most)
-  return { script := ss, size := text.length, text, early }
+  let try_ (how : MadeBy) : Option Candidate := do
+    let tree := finished whole (how := how)
+    let text := print tree
+    guard (text.length < most)
+    let r := Quick.run g.page g.fuel tree (some g.want.shown)
+    guard (g.fits r (if how matches .assignments _ then varNames whole else []))
+    let work := g.workOf r text.length
+    let size := g.sizeWith text.length work
+    guard (size < most)
+    return { script := ss, size, text, work }
+  let loose : Option Candidate := if !g.lib.loose then none else
+    (try_ (.assignments [])).or do
+      let r := Quick.run g.page g.fuel (finished whole (how := .assignments [])) (some g.want.shown)
+      guard !r.early.isEmpty
+      try_ (.assignments r.early.toList)
+  let orVar (c : Candidate) : Candidate := match try_ .var with
+    | some d => if d.size < c.size && d.work ≤ max 1000 c.work then d else c
+    | none => c
+  let declared : Option Candidate := match try_ (.let_ .outside) with
+    -- Only in the head of a loop `var` can be shorter.
+    | some c => some (if whole.any (· matches .for_ .. | .forIn .. | .forOf ..) then orVar c else c)
+    | none => match try_ (.let_ .first) with
+      | some c => some (orVar c)
+      | none => try_ .var
+  match loose, declared with
+  | some a, some b => return if a.size ≤ b.size then a else b
+  | a, b => a.or b
+
+/-- Where the search starts: the simple form of a script. When that does too much, its functions keep their loops. -/
+def Goal.start (g : Goal) (naming : Naming) (view : Script) : Option (Goal × Candidate) := do
+  let first ← g.try_ naming 1000000000 view
+  if first.work ≤ g.mostWork then return (g, first)
+  let g' : Goal := { g with lib := { g.lib with loops := false } }
+  match g'.try_ naming 1000000000 view with
+  | some other => if other.size < first.size then return (g', other) else return (g, first)
+  | none => return (g, first)
 
 /-- Names of properties that nobody sees: not those of the standard and of the page where they are needed, and not those that are shown. -/
 def ownNames (g : Goal) (ss : Script) : List String :=
@@ -87,11 +133,11 @@ def ownNames (g : Goal) (ss : Script) : List String :=
   let add (names : List String) (x : String) : List String := if works (x :: names) then x :: names else names
   known.foldl add (if works own then own else own.foldl add [])
 
-/-- The best candidate for each of some scripts, looked for side by side. -/
-def bestOf (g : Goal) (naming : Naming) (most : Nat) (vs : List Variant) : Option Candidate :=
+/-- The best of some variants of a candidate that are shorter than it, looked for side by side. -/
+def bestOf (g : Goal) (naming : Naming) (from_ : Candidate) (vs : List Variant) : Option Candidate :=
   let tasks := vs.map fun (how, made) => Task.spawn fun _ =>
     let ss := made ()
-    if g.accepts ss then (g.try_ naming most ss).map fun c => { c with how := some how } else none
+    if g.accepts ss then (g.try_ naming from_.size ss).map fun c => { c with how := some how } else none
   (tasks.filterMap Task.get).foldl (fun (best : Option Candidate) c => if best.any (·.size ≤ c.size) then best else some c) none
 
 /-- How many clicks a page is looked at, and after how many what it shows comes again: if it does, long enough to see that twice. -/
@@ -195,7 +241,7 @@ where
       else if found then pass best trace seen 0 0 size false (groups[0]! best.script) else (seen, best :: trace)
     else
       let part := (vs.extract i (i + size)).toList
-      match bestOf g naming best.size part with
+      match bestOf g naming best part with
       | some c => pass c (best :: trace) (seen + part.length) k i chunk true (groups[k]! c.script)
       | none => pass best trace (seen + part.length) k (i + size) (min 512 (size * 2)) found vs
 

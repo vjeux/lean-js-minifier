@@ -160,13 +160,24 @@ structure Declared where
   place : Nat
   new : List Stmt
 
+/-- Where a declaration of variables can be. -/
+inductive Where where
+  | anywhere
+  /-- Not in the head of a loop, which has such variables for itself. -/
+  | outside
+  /-- And nothing before it speaks of them. -/
+  | first
+deriving BEq, Hashable, Inhabited
+
 /-- The ways to declare variables in a list of statements. -/
-def declarations (vars : List String) (body : List Stmt) : List Declared := Id.run do
+def declarations (vars : List String) (body : List Stmt) (at_ : Where := .anywhere) : List Declared := Id.run do
   let plain (xs : List String) : List Slot := xs.map fun x => .slot (.target (.name x)) none
+  let known : NameSet := .ofList vars
+  let speaks (s : Stmt) : Bool := (namesIn [s]).toList.any known.contains
   let mut out : List Declared := [⟨[.decl .var (plain vars)], body.length, []⟩]
   for (s, k) in body.zipIdx do
     let front (xs : List String) : List Stmt := if xs.isEmpty then [] else [.decl .var (plain xs)]
-    match s with
+    match if at_ == .anywhere then s else .empty with
     | .for_ none t st b => out := ⟨[], k, [.for_ (some (.decl .var (plain vars))) t st b]⟩ :: out
     | .forIn (.assign p) e b =>
       if p matches .target (.member ..) then pure () else
@@ -177,11 +188,13 @@ def declarations (vars : List String) (body : List Stmt) : List Declared := Id.r
         let names := patternNames p
         if names.all vars.contains then out := ⟨front (vars.filter fun x => !names.contains x), k, [.forOf a (.decl .var p none) e b]⟩ :: out
     | _ => pure ()
-    let some (es, rebuild) := headOf s | continue
+    let some (es, rebuild) := headOf s | if at_ == .first && speaks s then return out else continue
     let n := es.length
     let isWhole := s matches .expr _ | .for_ ..
     for i in [0:n] do
-      unless (es[i]?.bind (declared? vars)).isSome do continue
+      unless (es[i]?.bind (declared? vars)).isSome do
+        if at_ == .first && (es[i]?.map (speaks <| .expr ·)).getD false then return out
+        continue
       if i > 0 && (es[i - 1]?.bind (declared? vars)).isSome && i > 1 then continue
       for j in [i + 1:n + 1] do
         -- The run ends where no assignment follows, or at the last one of all.
@@ -193,13 +206,16 @@ def declarations (vars : List String) (body : List Stmt) : List Declared := Id.r
           let first := headed (es.take i)
           match s with
           | .for_ _ t st b =>
-            if j == n then out := ⟨[], k, first ++ [.for_ (some decl) t st b]⟩ :: out
+            if j == n && at_ == .anywhere then out := ⟨[], k, first ++ [.for_ (some decl) t st b]⟩ :: out
             else out := ⟨[], k, first ++ [decl] ++ rebuild (es.drop j)⟩ :: out
           | _ => out := ⟨[], k, first ++ [decl] ++ rebuild (es.drop j)⟩ :: out
+      -- What comes behind this one has it before itself.
+      if at_ == .first then return out
+    if at_ == .first && speaks s then return out
   return out
 
 /-- The shortest way to declare the variables of a function. -/
-def placed (ss : List Stmt) : List Stmt :=
+def placed (ss : List Stmt) (at_ : Where := .anywhere) : List Stmt :=
   let directives := ss.takeWhile (· matches .directive _)
   let (vars, body) := variablesOf (ss.drop directives.length)
   if vars.isEmpty then ss else
@@ -222,7 +238,7 @@ where
       if d.place ≥ body.length then inside d.front + all - end_ + last
       else if d.place + 1 == body.length then inside d.front + all - end_ + sizeOfStmts d.new
       else inside d.front + all - sizes[d.place]! + inside d.new - end_ + last
-    let best := (declarations vars body).foldl (init := none) fun (best : Option (Nat × Declared)) d =>
+    let best := (declarations vars body at_).foldl (init := none) fun (best : Option (Nat × Declared)) d =>
       let n := sizeWith d
       if best.any (·.1 ≤ n) then best else some (n, d)
     match best with
@@ -260,13 +276,22 @@ partial def placeStmt (s : Stmt) : Stmt :=
   | s => (placeVisit ()).inStmt s
 end
 
-/-- A script with its final names as it is printed. When there is a list `declared`, only these of its variables are declared, and an assignment makes each of the others.
--/
-def finished (ss : Script) (templates : Bool := true) (declared : Option (List String) := none) : Script :=
+/-- How the variables of the script are made. -/
+inductive MadeBy where
+  | var
+  /-- As short as `var`, and faster, since such a variable is no property of the global object. But nobody can ask for one before it's declared. -/
+  | let_ (at_ : Where)
+  /-- By their first assignments, but for these, which are declared. -/
+  | assignments (declared : List String)
+deriving BEq, Hashable, Inhabited
+
+/-- A script with its final names as it is printed. -/
+def finished (ss : Script) (templates : Bool := true) (how : MadeBy := .var) : Script :=
   let ss := (ss.map (formVisit templates).inStmt).map placeStmt
-  match declared with
-  | none => placed ss
-  | some xs =>
+  match how with
+  | .var => placed ss
+  | .let_ at_ => (placed ss at_).map fun | .decl .var ds => .decl .let_ ds | s => s
+  | .assignments xs =>
     -- Strict code can't do that.
     if ss.any (· matches .directive _) then placed ss else
     let (vars, body) := variablesOf ss

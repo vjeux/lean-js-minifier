@@ -55,7 +55,8 @@ def start : Array Obj × Std.HashMap String Value := Id.run do
     let parts := name.splitOn "."
     let last := parts.getLastD ""
     let owner := ".".intercalate parts.dropLast
-    let f : Obj := { proto := some Known.functionProto.at, kind := .native id }
+    let own := if last.startsWith "@@" then s!"[Symbol.{last.drop 2}]" else last
+    let f : Obj := { proto := some Known.functionProto.at, kind := .native id, props := .ofList [(.str "name", { value := .str own, writable := false, enumerable := false })] }
     let v : Value := .obj heap.size
     names := names.insert name heap.size
     heap := heap.push f

@@ -113,6 +113,9 @@ structure Closure where
   isDerived : Bool := false
   /-- The code that makes the fields of an object of the class. -/
   fields : Option Nat := none
+  /-- What its `name` is, where that is known, and its `length`. -/
+  name : Option String := none
+  length : Nat := 0
 deriving Inhabited
 
 /-- What an iterator goes through. -/
@@ -124,14 +127,17 @@ inductive Source where
   | list (vs : Array Value)
 deriving Inhabited
 
+/-- What stands in front of an error in the list of what was shown. -/
+def ofAnError : String := "\x00error "
+
 inductive Kind where
   | plain
   | array (es : Array Value)
   | func (f : Closure)
   | native (id : Nat)
   | bound (f this : Value) (args : Array Value)
-  /-- `known`: the script gave it its message. -/
-  | error (known : Bool)
+  /-- Who made it: the engine, or the script, which gave it a message or none. -/
+  | error (made : Option (Option String))
   | map (m : Entries)
   | set (m : Entries)
   | weak (m : Entries)
@@ -224,6 +230,36 @@ inductive Seen where
   | many
 deriving Inhabited
 
+/-- What some things cost in steps of the machine. On the page that only prints, it takes some of them at once (`Costs.lean`). -/
+structure Prices where
+  /-- Each letter of a name after the first one. -/
+  letter : Nat
+  /-- The value of a variable of a function or a block, a new value for one, and each environment on the way to it. Then the same for the script's own variables that
+  aren't properties of the global object. -/
+  read : Nat
+  assign : Nat
+  environment : Nat
+  readOfScript : Nat
+  assignOfScript : Nat
+  /-- A value for a property, by its name and by what is computed, and one that depends on the old one. -/
+  write : Nat
+  writeAt : Nat
+  change : Nat
+  /-- The `arguments` of a function that isn't strict, and of one that is, what each of them costs in the first kind, and a parameter that gets none. -/
+  arguments : Nat
+  strictArguments : Nat
+  argument : Nat
+  missing : Nat
+  /-- A property of a String, and the length of one. -/
+  ofText : Nat
+  textLength : Nat
+  length : Nat
+  /-- A block with variables of its own. -/
+  blockOf : Nat
+  /-- Of 100, how much the condition and the step of a loop cost there. -/
+  inLoop : Nat
+deriving Inhabited
+
 inductive Status where
   | pending | fulfilled | rejected
 deriving BEq, Inhabited
@@ -263,14 +299,23 @@ structure State (σ : Type) where
   fuel : ST.Ref σ Nat
   /-- How many calls are open. -/
   depth : ST.Ref σ Nat
-  symbols : ST.Ref σ (Array String)
+  symbols : ST.Ref σ (Array (Option String))
+  /-- The Symbols that `Symbol.for` has made, by their keys. -/
+  registry : ST.Ref σ (Array (String × Nat))
   listeners : ST.Ref σ (Array Value)
   jobs : ST.Ref σ (Array (M σ Unit))
   promises : ST.Ref σ (Array (PromiseState σ))
+  /-- Promises that were rejected and have no handler yet, each with what there was to say of its value then, if that is known. -/
+  rejected : ST.Ref σ (Array (Nat × Option String))
   generators : ST.Ref σ (Array (Phase × (Resume → M σ Pause)))
   /-- The variables that no declaration makes, but an assignment, and those of them that somebody asked for before that. Their values are in the first frame. -/
   loose : ST.Ref σ (Array String)
   early : ST.Ref σ (Array String)
+  /-- About how many steps the machine would take (`Costs.lean`): until now, for what is being compiled, and where each event began. -/
+  work : ST.Ref σ Nat
+  cost : ST.Ref σ Nat
+  marks : ST.Ref σ (Array Nat)
+  prices : Prices
   /-- What has to be shown, when that is known. A run that shows something else stops at once. -/
   want : Option (Array String)
   /-- The values of the parts that are looked at, by their numbers. -/
@@ -300,7 +345,7 @@ def object (ps : List (String × Value)) : M σ Value :=
 
 /-- An error that the standard throws. Its message is another one in each engine, so a script that looks at it isn't known. -/
 def fail {α : Type} (kind : Known) : M σ α := do
-  throw (.thrown (← r.alloc { proto := some kind.at, kind := .error false }))
+  throw (.thrown (← r.alloc { proto := some kind.at, kind := .error none }))
 
 def typeError {α : Type} : M σ α := r.fail .typeErrorProto
 
@@ -308,6 +353,9 @@ def burn (n : Nat := 1) : M σ Unit := do
   let left ← r.fuel.get
   if left < n then throw .fuel
   r.fuel.set (left - n)
+
+/-- The machine would take so many steps for this. -/
+def spend (n : Nat) : M σ Unit := r.work.modify (· + n)
 
 /-- Going through so many characters or elements costs something when they are many. A proposal can make a text longer and longer, and read all of it in each round. -/
 def burnFor (n : Nat) : M σ Unit := if n ≥ 256 then r.burn (n / 32) else return ()
@@ -550,12 +598,15 @@ def ownSpecial (i : Nat) (o : Obj) (k : Key) : M σ (Option Property) := do
       let prop : Property := { value := p, enumerable := false, configurable := false }
       r.heap.modify fun h => h.modify i fun o => { o with props := o.props.set k prop }
       return some prop
-    if s == "name" || s == "length" then unknown s!"the {s} of a function"
+    if s == "length" then return some { value := .num f.length.toFloat, writable := false, enumerable := false }
+    if s == "name" then match f.name with
+      | some x => return some { value := .str x, writable := false, enumerable := false }
+      | none => unknown "the name of a function"
     if s == "caller" || s == "arguments" then unknown s
     return none
   | .native _, .str s | .bound .., .str s => if s == "name" || s == "length" then unknown s!"the {s} of a function" else return none
-  | .error false, .str s => if s == "message" || s == "stack" then unknown "the message of an error" else return none
-  | .error true, .str s => if s == "stack" then unknown "the stack of an error" else return none
+  | .error none, .str s => if s == "message" || s == "stack" then unknown "the message of an error" else return none
+  | .error _, .str s => if s == "stack" then unknown "the stack of an error" else return none
   -- Also what it inherits isn't known, as its tag.
   | .host n, .str s => unknown s!"{n}.{s}"
   | .host n, .sym _ => unknown s!"what {n} is"
@@ -608,7 +659,7 @@ partial def lookupToSet (i : Nat) (k : Key) : M σ (Option Property) := do
 
 def valueOfProperty (this : Value) (p : Property) : M σ Value :=
   match p.value with
-  | .none => unknown "a property of the standard"
+  | .none => unknown "something of the standard"
   | v => if p.isAccessor then (if v matches .undef then return .undef else r.call v this #[]) else return v
 
 /-- GetV. -/
@@ -1051,7 +1102,7 @@ def nextOf : Iterator → M σ (Option Value)
 /-- All values of something that can be gone through. -/
 partial def listOf (v : Value) : M σ (Array Value) := do
   match ← r.elements? v with
-  | some es => r.burnFor es.size; return es.map fun | .none => .undef | v => v
+  | some es => r.burnFor es.size; r.spend (300 + 500 * es.size); return es.map fun | .none => .undef | v => v
   | none =>
     if let .str s := v then r.burnFor s.utf8ByteSize; return s.toList.toArray.map fun c => .str (String.singleton c)
     let it ← r.iteratorOf v

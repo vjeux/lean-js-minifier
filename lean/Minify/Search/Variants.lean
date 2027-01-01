@@ -1365,22 +1365,23 @@ partial def outerExpr {α : Type} (f : Expr → List α) (e : Expr) : StateM (Ar
   | e => (outerVisit f).inExpr e
 end
 
-/-- Variables of the script that only its functions give a value, each with one from the start, along with another variable: `n=late=0`. Then somebody can ask for it at
-any time. -/
-def setEarly (scopes : Scopes) (ss : Script) : List Made :=
+/-- Variables of the script that start together with another one: `n=late=0`. Those that only functions give a value can be asked for at any time then, and for the others
+it's shorter. -/
+def startTogether (scopes : Scopes) (ss : Script) : List Made :=
   let outer {α : Type} (f : Expr → List α) : List α := ((ss.mapM (outerStmt f)).run #[]).2.toList
   let set : NameSet := .ofList <| outer fun
     | .assign _ p _ => patternNames p
     | .update _ _ (.name x) => [x]
     | _ => []
   let late := scopes.order.toList.filter fun x => (scopes.variables[x]?.any fun v => v.scope == 0) && !set.contains x
+  -- The constants that variables start with.
   let starts := (outer fun e => match e with
-    | .assign none (.target (.name _)) v => if isConstant v then [e] else []
+    | .assign none (.target (.name x)) v => if isConstant v then [(x, v, e)] else []
     | _ => []).eraseDups
   let set (x : String) (v : Expr) : Expr := .assign none (.target (.name x)) v
-  late.flatMap fun x => (fun _ => .expr (set x zero) :: ss) :: starts.map fun e _ => mapped (fun f => match f with
-    | .assign none t v => if f == e then .assign none t (set x v) else f
-    | f => f) ss
+  (late.map fun x _ => .expr (set x zero) :: ss) ++ (late ++ starts.map (·.1)).eraseDups.flatMap fun x =>
+    (starts.filter (·.1 != x)).map fun (y, v, e) _ => mapped (fun f =>
+      if f == e then set y (set x v) else if starts.any fun (z, _, e) => z == x && e == f then zero else f) ss
 
 mutual
 /-- Every function of a script changed, those inside of others first. -/
@@ -1545,7 +1546,7 @@ def wideVariants (c : Ctx) (scopes : Scopes) (ss : Script) : Array Variant :=
   byRule "rotation" (rotations c ss) ++ byRule "outline" (outlined ss) ++ byRule "outline with" (outlinedWith scopes ss) ++ byRule "step" (stepped ss) ++
     byRule "reroute" (rerouted c ss) ++ byRule "constructor" ((constructorsAsFunctions ss).map (·.2)) ++
     byRule "method" ((methodsAsFunctions ss).map (·.2)) ++ byRule "getter" ((gettersAsFunctions ss).map (·.2)) ++ byRule "class" (classesAsFunctions ss) ++
-    byRule "hidden" (withoutHidden ss) ++ byRule "array" (arraysAsVariables c scopes ss) ++ byRule "list" (listsAsVariables scopes ss) ++ byRule "outside" (variablesOutside ss) ++ byRule "start" (setAtStart scopes ss) ++ byRule "early" (if c.lib.loose then setEarly scopes ss else []) ++
+    byRule "hidden" (withoutHidden ss) ++ byRule "array" (arraysAsVariables c scopes ss) ++ byRule "list" (listsAsVariables scopes ss) ++ byRule "outside" (variablesOutside ss) ++ byRule "start" (setAtStart scopes ss) ++ byRule "together" (if c.lib.loose then startTogether scopes ss else []) ++
     byRule "property" (propertiesAsVariables ss) ++ byRule "entry" (entriesAsVariables c ss) ++ byRule "parameter" (parameterless c ss) ++ byRule "spread" (spread c ss) ++ byRule "dissolve" (dissolved c scopes ss) ++
     byRule "unwrap" (unwrapped ss) ++ byRule "errors" (errorsAsMessages ss) ++ byRule "share" (shared c ss) ++ byRule "merge" (mergedVariables ss scopes) ++ byRule "recall" (recalled c ss)
 
