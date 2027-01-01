@@ -249,6 +249,22 @@ partial def occursExpr (x : String) (e : Expr) : StateM Nat Unit := do
 partial def occursStmt (x : String) (s : Stmt) : StateM Nat Unit := discard ((occursVisit x).inStmt s)
 end
 
+mutual
+partial def namesVisit (_ : Unit) : Visit (StateM NameSet) where
+  expr e := do namesExpr e; return e
+  stmt s := do namesStmt s; return s
+  stmts ss := do ss.forM namesStmt; return ss
+  target e := do namesExpr e; return e
+partial def namesExpr (e : Expr) : StateM NameSet Unit := do
+  match e with
+  | .name x => modify (·.insert x)
+  | e => discard ((namesVisit ()).inExpr e)
+partial def namesStmt (s : Stmt) : StateM NameSet Unit := discard ((namesVisit ()).inStmt s)
+end
+
+/-- All names in some statements. Who asks for many of them asks this once. -/
+def namesIn (ss : List Stmt) : NameSet := ((ss.forM namesStmt).run {}).2
+
 /-- How often a name stands in an expression, its functions included. -/
 def occurs (x : String) (e : Expr) : Nat := ((occursExpr x e).run 0).2
 def occursIn (x : String) (ss : List Stmt) : Nat := ((ss.forM (occursStmt x)).run 0).2
@@ -406,10 +422,19 @@ partial def expr (m : Move) (e : Expr) : Put Expr := do
 
 end
 
-/-- Expressions that are evaluated one after the other, with the move made in one of them. -/
-def into (m : Move) (es : List Expr) : Option (List Expr) :=
-  let (es, p) := (es.mapM (expr m)).run .waiting
-  if p == .done then some es else none
+/-- Expressions that are evaluated one after the other, with the move made in one of them, and the number of that one. -/
+def intoAt (m : Move) (es : List Expr) : Option (List Expr × Nat) := go 0 [] es
+where
+  go (i : Nat) (before : List Expr) : List Expr → Option (List Expr × Nat)
+    | [] => none
+    | e :: es =>
+      let (e, p) := (expr m e).run .waiting
+      match p with
+      | .done => some (before.reverse ++ e :: es, i)
+      | .stuck => none
+      | .waiting => go (i + 1) (e :: before) es
+
+def into (m : Move) (es : List Expr) : Option (List Expr) := (m.intoAt es).map (·.1)
 
 end Move
 

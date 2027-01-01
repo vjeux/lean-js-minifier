@@ -206,11 +206,28 @@ def shapeOfBoth : Shape → Shape → Shape
   | .whole _ _, .number => .number
   | s, _ => s
 
+/-- Some of the states that are alike but for their Numbers and Strings: those with these values, where there is one, and what is unknown in them. -/
+structure Class where
+  known : Array (Option (Val sorts)) := #[]
+  unknown : Unknown := {}
+
+def Class.has (c : Class) (s : Content) : Bool := c.known.size == s.scalars.size && (c.known.zip s.scalars).all fun (k, v) => k.all fun k => decide (k = v)
+
+/-- Whether every state of a class is in another one. -/
+def Class.isIn (c d : Class) : Bool := c.known.size == d.known.size && (c.known.zip d.known).all fun (k, l) => l.isNone || decide (k = l)
+
 /-- What has to be unknown beside, when a state comes that is none of the list: what has an unknown in it, and what had more than `limit` values until now. Two places have the same
-unknown when their values were always the same. `none` when nothing has to be. -/
-def Unknown.wider (u : Unknown) (limit : Nat) (list : List Content) (K : Knowledge sorts) (s : Content) : Option Unknown := do
+unknown when their values were always the same. `none` when nothing has to be.
+
+What is known of an unknown comes from the states of its class. With `isApart` these have the same values as the new one in all places that have only a few. So a count that began when a flag
+was set is at least 1 where the flag is set, and isn't thought to be 0 there. -/
+def Unknown.wider (u : Unknown) (isApart : Bool) (limit : Nat) (list : List Content) (K : Knowledge sorts) (s : Content) : Option Class := do
   let list := list.filter (alike s)
   let isUnknown : Val sorts → Bool := fun | .sym _ => true | _ => false
+  let isOpen (i : Nat) (v : Val sorts) : Bool := u.places.contains i || isUnknown v ||
+    (list.any (fun c => decide (c.scalars[i]! ≠ v)) && (v :: list.map fun c => c.scalars[i]!).eraseDups.length > limit)
+  let few : List (Nat × Val sorts) := if isApart then (s.scalars.toList.zipIdx.map fun (v, i) => (i, v)).filter fun (i, v) => !isOpen i v else []
+  let list := list.filter fun c => few.all fun (i, v) => decide (c.scalars[i]! = v)
   let mut keys : Array (Option Nat × List (Val sorts)) := #[]
   let mut places : Std.HashMap Nat Nat := {}
   for i in [0:s.scalars.size] do
@@ -234,15 +251,16 @@ def Unknown.wider (u : Unknown) (limit : Nat) (list : List Content) (K : Knowled
       | some n => u.shapes[n]?
       | none => shapes.head?
     return shapes.foldl shapeOfBoth shape
-  if places.size = u.places.size && decide (shapes = u.shapes) then none else some { places, shapes }
+  if places.size = u.places.size && decide (shapes = u.shapes) then none
+  else some { known := s.scalars.mapIdx fun i v => if isApart && !places.contains i then some v else none, unknown := { places, shapes } }
 
 /-! ## The list of states -/
 
 /-- Why a list isn't complete yet. -/
 inductive Gap where
   | failed (why : Failure)
-  /-- More has to be unknown in the states that are alike but for their Numbers and Strings. -/
-  | wider (rest : UInt64) (u : Unknown)
+  /-- More has to be unknown in some of the states that are alike but for their Numbers and Strings. -/
+  | wider (rest : UInt64) (c : Class)
 
 def mapCases {m : Type → Type} [Monad m] {α β : Type} (f : α → m β) : Cases sorts α → m (Cases sorts β)
   | .leaf a => return .leaf (← f a)
@@ -250,15 +268,22 @@ def mapCases {m : Type → Type} [Monad m] {α β : Type} (f : α → m β) : Ca
   | .ask op args yes no => return .ask op args (← mapCases f yes) (← mapCases f no)
 
 /-- What is unknown, for each kind of states that are alike. -/
-abbrev Opened := Std.HashMap UInt64 Unknown
+abbrev Opened := Std.HashMap UInt64 (List Class)
+
+def Opened.unknownIn (opened : Opened) (s : Content) : Unknown := (((opened.getD s.rest []).find? (·.has s)).map (·.unknown)).getD {}
+
+/-- How the search for a certificate goes: whether classes of states are kept apart, and how many values are few. -/
+structure Way where
+  isApart : Bool
+  limit : Nat
 
 /-- Where the page is when it comes to a state: one of the list, or a new one at its end. -/
-def settle (ground : Exact.Ground) (opened : Opened) (limit : Nat) : Two W × Knowledge sorts → StateT (Array (Draft W)) (Except Gap) Watch.Turn := fun (t, K) => do
+def settle (ground : Exact.Ground) (opened : Opened) (way : Way) : Two W × Knowledge sorts → StateT (Array (Draft W)) (Except Gap) Watch.Turn := fun (t, K) => do
   let list ← get
   for d in list, i in [0:list.size] do
     if let some values := d.values K t.content then return { next := i, tableOne := t.one.table, tableTwo := t.two.table, values }
-  let u := opened.getD t.content.rest {}
-  if let some u := u.wider (p := p) limit (list.toList.map (·.content)) K t.content then throw (.wider t.content.rest u)
+  let u := opened.unknownIn t.content
+  if let some c := u.wider (p := p) way.isApart way.limit (list.toList.map (·.content)) K t.content then throw (.wider t.content.rest c)
   let d := draft ground u t
   let some values := d.values K t.content | throw (.failed (.stopped "a state that isn't itself"))
   set (list.push d)
@@ -287,8 +312,8 @@ def lifted {ε σ α : Type} : Except ε α → ExceptT ε (StateM σ) α
   | .error e => throw e
 
 /-- All states that the page comes to from the first one, if there are `most` at most, and the cases of their events. What was tried before is kept. -/
-def close (S : Setting W) (limit most : Nat) (opened : Opened) (t : Two W) : ExceptT Gap (StateM (Cache W)) W.Certificate := do
-  let first := draft S.ground (opened.getD t.content.rest {}) t
+def close (S : Setting W) (way : Way) (most : Nat) (opened : Opened) (t : Two W) : ExceptT Gap (StateM (Cache W)) W.Certificate := do
+  let first := draft S.ground (opened.unknownIn t.content) t
   let some values := first.values Knowledge.nothing t.content | throw (.failed (.stopped "a first state that isn't itself"))
   let mut list := #[first]
   let mut places : Array W.Place := #[]
@@ -302,7 +327,7 @@ def close (S : Setting W) (limit most : Nat) (opened : Opened) (t : Two W) : Exc
         pure tried
     let mut events := []
     for (x, cases) in ← lifted (tried.mapError .failed) do
-      let (cases, list') ← lifted ((mapCases (settle S.ground opened limit) cases).run list)
+      let (cases, list') ← lifted ((mapCases (settle S.ground opened way) cases).run list)
       list := list'
       events := events ++ [(x, cases)]
     places := places.push { unknowns := d.unknowns, one := d.one, two := d.two, events }
@@ -310,19 +335,19 @@ def close (S : Setting W) (limit most : Nat) (opened : Opened) (t : Two W) : Exc
   return { places, first := 0, tableOne := t.one.table, tableTwo := t.two.table, values }
 
 /-- The same, with as much unknown as it takes. -/
-def closeWith (S : Setting W) (limit most : Nat) (t : Two W) : (rounds : Nat) → Opened → ExceptT Failure (StateM (Cache W)) W.Certificate
+def closeWith (S : Setting W) (way : Way) (most : Nat) (t : Two W) : (rounds : Nat) → Opened → ExceptT Failure (StateM (Cache W)) W.Certificate
   | 0, _ => throw (.stopped "there is always more that has to be unknown")
   | n + 1, opened => do
-    match ← (close S limit most opened t).run with
+    match ← (close S way most opened t).run with
     | .ok cert => return cert
     | .error (.failed why) => throw why
-    | .error (.wider rest u) => closeWith S limit most t n (opened.insert rest u)
+    | .error (.wider rest c) => closeWith S way most t n (opened.insert rest (c :: (opened.getD rest []).filter fun d => !d.isIn c))
 
 /-- A certificate for two scripts from where the page waits for the first time. If a Number with few values is taken for any Number, something can look possible that isn't. So the
-search tries again with more of them. -/
+search tries again with classes of states that are kept apart, and with more values. -/
 def certify (S : Setting W) (most : Nat) (c d : W.Conf) : Except Failure W.Certificate :=
   let t := S.two S.inPage Knowledge.nothing (ofConf S.copies c) (ofConf S.copies d)
-  let try_ := fun limit => closeWith S limit most t 32 {}
-  ((tryCatch (try_ 2) fun _ => tryCatch (try_ 8) fun _ => try_ most).run.run #[]).1
+  let try_ := fun isApart limit => closeWith S ⟨isApart, limit⟩ most t 32 {}
+  ((tryCatch (try_ false 2) fun _ => tryCatch (try_ true 2) fun _ => tryCatch (try_ false 8) fun _ => tryCatch (try_ true 8) fun _ => try_ false most).run.run #[]).1
 
 end Minify.Search

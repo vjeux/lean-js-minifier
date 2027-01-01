@@ -122,6 +122,8 @@ def World.rt (w : World σ) : Rt σ := w.with_ w.call w.construct
 structure Scope where
   slots : Std.HashMap String Nat := {}
   consts : NameSet := {}
+  /-- Names that have no value until they are declared: those of `let`, `const` and `class`. -/
+  lexicals : NameSet := {}
   /-- It is a function with *this*, whose frame starts with *this*, the function, `new.target` and `arguments`. -/
   isFunction : Bool := false
   size : Nat := 0
@@ -149,10 +151,13 @@ where
 /-- How far out the function is whose *this* counts here. -/
 def functionAt (p : Place σ) : Option Nat := p.scopes.findIdx? (·.isFunction)
 
-def enter (p : Place σ) (names : List String) (consts : List String := []) (isFunction : Bool := false) : Place σ :=
+/-- Whether a name has no value until it is declared. -/
+def isLexical (p : Place σ) (x : String) : Bool := ((p.scopes.find? fun s => s.slots.contains x).map fun s => s.lexicals.contains x).getD false
+
+def enter (p : Place σ) (names : List String) (consts : List String := []) (isFunction : Bool := false) (lexicals : List String := []) : Place σ :=
   let first := if isFunction then 4 else 0
   let (slots, n) := names.foldl (fun (m, n) x => if m.contains x then (m, n) else (m.insert x n, n + 1)) (({} : Std.HashMap String Nat), first)
-  { p with scopes := { slots, consts := .ofList consts, isFunction, size := n } :: p.scopes }
+  { p with scopes := { slots, consts := .ofList consts, lexicals := .ofList lexicals, isFunction, size := n } :: p.scopes }
 
 /-- The value of a name that no scope has. -/
 def readGlobal (p : Place σ) (x : String) : M σ Value := do
@@ -190,6 +195,10 @@ def push (frame : Array Value) : M σ Nat := w.frames.modifyGet fun fs => (fs.si
 def addCode (c : FuncCode σ) : M σ Nat := w.codes.modifyGet fun cs => (cs.size, cs.push c)
 
 end World
+
+/-- No script declares a name twice, when one of these is `let`, `const` or `class`. -/
+def mustBeDeclaredOnce (others lexicals : List String) : M σ Unit := do
+  if lexicals.any others.contains || lexicals.eraseDups.length != lexicals.length then unknown "a name that is declared twice"
 
 def constsOf (ss : List Stmt) : List String := ss.flatMap fun
   | .decl .const ds => slotNames ds
@@ -443,11 +452,14 @@ partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
   | .assign none (.target (.name x)) v =>
     let v ← expr p v
     match p.find? x with
-    | some (d, i, isConst) => return fun env => do
-      let v ← v env
-      if isConst then r.typeError
-      w.write env d i v
-      return v
+    | some (d, i, isConst) =>
+      let isLexical := p.isLexical x
+      return fun env => do
+        let v ← v env
+        if isLexical then if let .none := ← w.read env d i then r.fail .referenceErrorProto
+        if isConst then r.typeError
+        w.write env d i v
+        return v
     | none => return fun env => do
       let v ← v env
       p.writeGlobal x v
@@ -797,7 +809,7 @@ partial def unary (p : Place σ) (op : UnaryOp) (e : Expr) : M σ (Code σ) := d
       let o ← o env
       let k ← k env
       let .obj i := o | return .bool true
-      let some q ← r.getOwn i k | return .bool true
+      let some q ← r.askOwn i k | return .bool true
       unless q.configurable do if strict then r.typeError else return .bool false
       r.heap.modify fun h => h.modify i fun o =>
         match o.kind, k with
@@ -890,8 +902,9 @@ partial def function (p : Place σ) (f : Func) (isDerived : Bool) : M σ (FuncCo
   let isLinked := usesArguments && !strict && f.rest.isNone && f.params.all fun | .slot (.target (.name _)) none => true | _ => false
   let usage := if isLinked then Usage.ofScript f.body else {}
   let changing := if isLinked then (slotNames f.params).zipIdx.filterMap fun (x, i) => if usage.writesOf x + usage.updatesOf x > 0 then some i else none else []
+  mustBeDeclaredOnce (bound ++ varNames f.body) lexical
   let names := bound ++ varNames f.body ++ lexical ++ (if usesArguments then ["arguments"] else [])
-  let q := { p.enter names (constsOf f.body) !f.arrow with strict, isDerived }
+  let q := { p.enter names (constsOf f.body) (!f.arrow) lexical with strict, isDerived }
   let scope := q.scopes.headD {}
   let n := scope.size
   let slot (x : String) : Nat := scope.slots.getD x 0
@@ -1041,7 +1054,8 @@ partial def stepsIn (p : Place σ) (ss : List Stmt) : M σ (Steps σ Done) := do
 /-- A block that can stop. -/
 partial def stepsBlock (p : Place σ) (ss : List Stmt) : M σ (Steps σ Done) := do
   let names := lexicalNames ss
-  let q := if names.isEmpty then p else p.enter names (constsOf ss)
+  mustBeDeclaredOnce [] names
+  let q := if names.isEmpty then p else p.enter names (constsOf ss) false names
   let n := (q.scopes.headD {}).size
   let hoisted ← functions q ss
   let b ← stepsIn q ss
@@ -1115,7 +1129,7 @@ partial def stepsOf (p : Place σ) (s : Stmt) (labels : List String) : M σ (Ste
     let names := match start with
       | some (.decl .let_ ds) | some (.decl .const ds) => slotNames ds
       | _ => []
-    let q := if names.isEmpty then p else p.enter names (match start with | some (.decl .const _) => names | _ => [])
+    let q := if names.isEmpty then p else p.enter names (match start with | some (.decl .const _) => names | _ => []) false names
     let n := (q.scopes.headD {}).size
     let start ← start.mapM (stepsOf q · [])
     let test ← test.mapM (steps q)
@@ -1194,7 +1208,7 @@ partial def stepsOf (p : Place σ) (s : Stmt) (labels : List String) : M σ (Ste
     let e ← steps p e
     let all := cases.flatMap (·.body)
     let names := lexicalNames all
-    let q := if names.isEmpty then p else p.enter names (constsOf all)
+    let q := if names.isEmpty then p else p.enter names (constsOf all) false names
     let n := (q.scopes.headD {}).size
     let hoisted ← functions q all
     let tests ← cases.mapM fun c => c.test.mapM (expr q)
@@ -1408,7 +1422,8 @@ partial def block (p : Place σ) (ss : List Stmt) : M σ (Act σ) := do
     return fun env => do
       for h in hoisted do h env
       b env
-  let q := p.enter names (constsOf ss)
+  mustBeDeclaredOnce [] names
+  let q := p.enter names (constsOf ss) false names
   let frame := Array.replicate (q.scopes.headD {}).size Value.none
   let hoisted ← functions q ss
   let b ← statements q ss
@@ -1467,7 +1482,7 @@ partial def stmt (p : Place σ) (s : Stmt) (labels : List String) : M σ (Act σ
       return fun env => do
         if let some s := start then discard (s env)
         loop env
-    let q := p.enter names (match start with | some (.decl .const _) => names | _ => [])
+    let q := p.enter names (match start with | some (.decl .const _) => names | _ => []) false names
     let n := (q.scopes.headD {}).size
     let start ← start.mapM (stmt q · [])
     -- A function that is made in the loop keeps the variables of its round.
@@ -1589,7 +1604,7 @@ partial def stmt (p : Place σ) (s : Stmt) (labels : List String) : M σ (Act σ
     let e ← expr p e
     let all := cases.flatMap (·.body)
     let names := lexicalNames all
-    let q := if names.isEmpty then p else p.enter names (constsOf all)
+    let q := if names.isEmpty then p else p.enter names (constsOf all) false names
     let n := (q.scopes.headD {}).size
     let hoisted ← functions q all
     let tests ← cases.mapM fun c => c.test.mapM (expr q)
@@ -1824,7 +1839,8 @@ def script (globals : Std.HashMap String Value) (ss : Script) : M σ Unit := do
     | some (.obj o) => if asksForGlobal ss then some o else none
     | _ => none
   let names := if global.isSome then lexicalNames ss else varNames ss ++ lexicalNames ss
-  let p := { ({ world := w, globals } : Place σ).enter names (constsOf ss) with strict := isStrict, global }
+  mustBeDeclaredOnce (varNames ss) (lexicalNames ss)
+  let p := { ({ world := w, globals } : Place σ).enter names (constsOf ss) false (lexicalNames ss) with strict := isStrict, global }
   if let some o := global then
     for x in ["print", "document"] do
       if let some v := globals[x]? then discard (w.rt.define o (.str x) { value := v })

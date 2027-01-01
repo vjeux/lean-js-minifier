@@ -287,9 +287,9 @@ def withEntries (k : Kind) (m : Entries) : Kind := match k with | .map _ => .map
 /-- Changes the entries of a Map or a Set in place. -/
 def changeEntries (i : Nat) (f : Entries → Entries) : M σ Unit := r.heap.modify fun h => h.modify i fun o =>
   match o with
-  | ⟨p, .map m, ps, l⟩ => ⟨p, .map (f m), ps, l⟩
-  | ⟨p, .set m, ps, l⟩ => ⟨p, .set (f m), ps, l⟩
-  | ⟨p, .weak m, ps, l⟩ => ⟨p, .weak (f m), ps, l⟩
+  | ⟨p, .map m, ps, l, g⟩ => ⟨p, .map (f m), ps, l, g⟩
+  | ⟨p, .set m, ps, l, g⟩ => ⟨p, .set (f m), ps, l, g⟩
+  | ⟨p, .weak m, ps, l, g⟩ => ⟨p, .weak (f m), ps, l, g⟩
   | o => o
 
 def put (m : Entries) (k v : Value) : Entries :=
@@ -616,6 +616,7 @@ partial def inNames (v : Value) : M σ (Array String) := do
     while next.isSome do
       let j := next.getD 0
       let o ← r.obj j
+      mustBeListed o
       for k in ← r.ownKeys j do
         if let .str s := k then
           let isListed := match o.props.get? k with | some p => p.enumerable | none => true
@@ -697,7 +698,7 @@ def arrayMethods : List Native := [
           let o := h[i]
           let h := h.set i default
           match o with
-          | ⟨p, .array es, ps, 0⟩ => let es := args.foldl Array.push es; (some es.size, h.set! i ⟨p, .array es, ps, 0⟩)
+          | ⟨p, .array es, ps, 0, g⟩ => let es := args.foldl Array.push es; (some es.size, h.set! i ⟨p, .array es, ps, 0, g⟩)
           | o => (none, h.set! i o)
         else (none, h)
       match n with
@@ -1123,6 +1124,8 @@ def objectMethods : List Native := [
   ⟨"Object.getOwnPropertyNames", fun _ r _ args => do
     let .obj i ← r.toObject (arg args 0) | r.typeError
     if ← r.isCallable (.obj i) then unknown "the properties of a function"
+    let o ← r.obj i
+    if o.guard != .none || o.kind matches .error _ then unknown "all properties of a built-in object"
     let names := (← r.ownKeys i).filterMap fun | .str s => some (Value.str s) | _ => none
     r.array (if ← r.isArray (.obj i) then names.push (.str "length") else names), none⟩,
   ⟨"Object.freeze", fun _ r _ args => do
@@ -1142,7 +1145,7 @@ def objectMethods : List Native := [
     | a, b => strictEq a b), none⟩,
   ⟨"Object.hasOwn", fun _ r _ args => do
     let .obj i ← r.toObject (arg args 0) | r.typeError
-    return .bool (← r.getOwn i (← r.toKey (arg args 1))).isSome, none⟩,
+    return .bool (← r.askOwn i (← r.toKey (arg args 1))).isSome, none⟩,
   ⟨"Object.groupBy", fun _ r _ args => do
     let o ← r.alloc { proto := none }
     let .obj i := o | return o
@@ -1156,11 +1159,11 @@ def objectMethods : List Native := [
   ⟨"Object.prototype.hasOwnProperty", fun _ r this args => do
     let k ← r.toKey (arg args 0)
     let .obj i ← r.toObject this | r.typeError
-    return .bool (← r.getOwn i k).isSome, none⟩,
+    return .bool (← r.askOwn i k).isSome, none⟩,
   ⟨"Object.prototype.propertyIsEnumerable", fun _ r this args => do
     let k ← r.toKey (arg args 0)
     let .obj i ← r.toObject this | r.typeError
-    return .bool ((← r.getOwn i k).any (·.enumerable)), none⟩,
+    return .bool ((← r.askOwn i k).any (·.enumerable)), none⟩,
   ⟨"Object.prototype.isPrototypeOf", fun _ r this args => do
     let (.obj p, .obj i) := (this, arg args 0) | return .bool false
     return .bool (← up r p (← r.obj i).proto), none⟩,

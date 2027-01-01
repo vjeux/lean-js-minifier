@@ -48,6 +48,9 @@ structure Ctx where
 
 /-! ## Small things -/
 
+def zero : Expr := .num 0
+def one : Expr := .num 1
+
 /-- The expressions that one is a sequence of. -/
 partial def partsOf : Expr → List Expr
   | .seq (a :: b :: es) => (a :: b :: es).flatMap partsOf
@@ -563,12 +566,16 @@ partial def rule (c : Ctx) (e : Expr) : Option Expr :=
   | .member o opt (.computed (.str s)) =>
     let x := Source.toText s
     if isIdentifier x then some (.member o opt (.name x)) else none
-  | .member o false k => pulled o (fun o => .member o false k)
+  | .member o false k => taken o k <|> pulled o (fun o => .member o false k)
   | .call (.member (.name "String") ..) .. => none
   | .call f false as =>
     -- What comes before the function in a sequence, but not where that takes its *this* away.
     (match f with
-      | .member o false k => pulled o (fun o => .call (.member o false k) false as)
+      | .member o false k =>
+        -- A function of a list that is made here doesn't get the list as *this* any more, so it must not ask.
+        (match taken o k with
+          | some (.func g) => if g.arrow || !usesOwn g then some (.call (.func g) false as) else none
+          | _ => none) <|> pulled o (fun o => .call (.member o false k) false as)
       | .seq es => match splitLast es with
         | (init, .name x) => if x == "eval" then none else some (seqOf (init ++ [.call (.name x) false as]))
         | (init, .func g) => some (seqOf (init ++ [.call (.func g) false as]))
@@ -599,6 +606,18 @@ partial def rule (c : Ctx) (e : Expr) : Option Expr :=
     if flat == ps then none else some (.object flat)
   | _ => none
 where
+  /-- One element of a list, or one property of an object, that is made here and has nothing else that counts. -/
+  taken (o : Expr) (k : Key) : Option Expr := match o, k with
+    | .array is, .computed (.num n) => do
+      let es ← is.mapM fun | .expr e => some e | _ => none
+      let i := n.toUInt64.toNat
+      guard (i.toFloat == n && es.zipIdx.all fun (e, j) => i == j || (effectOf e).isPure)
+      es[i]?
+    | .object ps, .name x => do
+      let vs ← ps.mapM fun | .value (.name y) e => some (y, e) | _ => none
+      guard (vs.all (fun (y, e) => y == x || (effectOf e).isPure) && vs.countP (·.1 == x) == 1 && !vs.any (·.1 == "__proto__"))
+      (vs.find? (·.1 == x)).map (·.2)
+    | _, _ => none
   areNumbers (x y : Expr) : Bool := kindOf c.kinds x == .num && kindOf c.kinds y == .num
   sameKind (x y : Expr) : Bool :=
     let k := kindOf c.kinds x
@@ -843,8 +862,11 @@ partial def collapsed (c : Ctx) (wrapped : Bool) : List Expr → List Expr
 where
   /-- Only when that is shorter. -/
   move (e : Expr) (es : List Expr) (x : String) (by_ : Expr) : List Expr :=
-    match (Move.of c.usage x by_).into es with
-    | some es' => if size es' < size (e :: es) then es' else e :: es
+    match (Move.of c.usage x by_).intoAt es with
+    | some (es', i) =>
+      -- What comes behind is the same, and only counts as something more in the list.
+      let more := if i + 1 < es'.length then [zero] else []
+      if size (es'.take (i + 1) ++ more) < size (e :: es.take (i + 1) ++ more) then es' else e :: es
     | none => e :: es
   size (es : List Expr) : Nat := measured c (if wrapped then .array [.expr (seqOf es)] else seqOf es)
 
@@ -963,13 +985,14 @@ partial def func (c : Ctx) (f : Func) (silent : Bool) (most : Option Nat) : S Fu
     | [.return_ (some e)] => if f.arrow then [.return_ (some (single e))] else body
     | body => body
   let bound := slotNames params ++ (rest.map patternNames).getD []
-  let vars := (vars ++ added).eraseDups.filter fun x => !bound.contains x && occursIn x body + occurs x (.func { f with params, rest, body := [] }) > 0
+  let present := namesIn body
+  let vars := (vars ++ added).eraseDups.filter fun x => !bound.contains x && (present.contains x || occurs x (.func { f with params, rest, body := [] }) > 0)
   -- Variables can be parameters that nobody gives a value. Where a function looks at its arguments, these would change with the variable.
   let asParams := rest.isNone && !vars.isEmpty && !(f.body.any (· matches .directive _)) && most != some 1000 && !(!f.arrow && looksAtArguments f) &&
     (c.lib.parameters || most.any (· ≤ params.length))
   -- Parameters at the end that nobody needs, and variables that are parameters already.
   let isUsed (p : Slot) : Bool := match p with
-    | .slot (.target (.name x)) none => occursIn x body + occurs x (.func { f with params := params.filter (· != p), rest, body := [] }) > 0
+    | .slot (.target (.name x)) none => present.contains x || occurs x (.func { f with params := params.filter (· != p), rest, body := [] }) > 0
     | _ => true
   let (own, locals) := params.splitAt (params.length - localsOf f)
   let locals := locals.filter isUsed
@@ -1200,7 +1223,8 @@ def round (lib : Liberties) (ss : Script) : Script :=
   let directives := ss.takeWhile (· matches .directive _)
   let (vars, body) := variablesOf (ss.drop directives.length)
   let (body, added) := (stmts c body).run []
-  let vars := (vars ++ added).eraseDups.filter fun x => occursIn x body > 0
+  let present := namesIn body
+  let vars := (vars ++ added).eraseDups.filter present.contains
   directives ++ declaring vars body
 
 /-- A script in its simplest form, with names of their own for all variables. -/
