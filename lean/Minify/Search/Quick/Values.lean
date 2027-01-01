@@ -1,4 +1,5 @@
 import Facts.Syntax.Literals
+import Minify.Search.Quick.Elements
 import Std.Data.HashMap
 
 /-!
@@ -33,7 +34,7 @@ inductive Key where
 deriving BEq, Hashable, Inhabited
 
 structure Property where
-  /-- The value, or the getter. -/
+  /-- The value, or the getter. `none` is a value that isn't known: the standard has the property, and this evaluator hasn't. -/
   value : Value := .undef
   setter : Value := .undef
   isAccessor : Bool := false
@@ -140,6 +141,14 @@ inductive Kind where
   /-- What `new Promise` gives its function: it fulfills the promise, or rejects it. -/
   | settler (promise : Nat) (isResolve : Bool)
   | generator (id : Nat)
+  /-- A regular expression. Where it goes on, `lastIndex`, is one of its properties. -/
+  | regexp (source flags : String)
+  /-- A Date, in milliseconds since 1970, or NaN. -/
+  | date (t : Float)
+  /-- An ArrayBuffer. -/
+  | buffer (bytes : ByteArray)
+  /-- A typed array: its elements are in a buffer, from a byte on. -/
+  | view (type : ElementType) (buffer start length : Nat)
   /-- An object of the page, of which only some properties are known. -/
   | host (name : String)
 deriving Inhabited
@@ -165,7 +174,8 @@ abbrev M (σ : Type) := EST Exc σ
 /-- The objects that are there from the start, by their places. -/
 inductive Known where
   | objectProto | functionProto | arrayProto | stringProto | numberProto | booleanProto | symbolProto | bigintProto | iteratorProto | arrayIteratorProto | mapProto | setProto
-  | generatorProto | weakMapProto | weakSetProto | promiseProto | regexpProto | dateProto
+  | generatorProto | weakMapProto | weakSetProto | promiseProto | regexpProto | dateProto | arrayBufferProto | dataViewProto | typedArrayProto
+  | int8Proto | uint8Proto | uint8ClampedProto | int16Proto | uint16Proto | int32Proto | uint32Proto | float32Proto | float64Proto | bigInt64Proto | bigUint64Proto
   | errorProto | typeErrorProto | rangeErrorProto | referenceErrorProto | syntaxErrorProto | evalErrorProto | uriErrorProto
 deriving Repr, DecidableEq
 
@@ -377,15 +387,6 @@ def remainder (x y : Float) : Float :=
         (Float.ofInt n).scaleB g
     if x < 0 || (x == 0 && 1.0 / x < 0) then -r else r
 
-/-- ToInt32 and ToUint32, as a number below 2 ^ 32. -/
-def toUint32 (x : Float) : UInt32 :=
-  if x.isNaN || x.isInf then 0
-  else if x.abs < 9.2e18 then (truncate x).toInt64.toInt.toInt32.toUInt32
-  else
-    let (m, e) := partsOfFloat x
-    let n : Int := if e ≥ 0 then m * 2 ^ e.toNat else m / 2 ^ (-e).toNat
-    (n % 4294967296).toNat.toUInt32
-
 def ofInt32 (u : UInt32) : Float := .ofInt u.toInt32.toInt
 
 /-- ToIntegerOrInfinity. -/
@@ -452,6 +453,31 @@ def protoOfPrimitive : Value → Option Known
   | .sym _ => some .symbolProto
   | _ => none
 
+/-! ### Typed arrays -/
+
+def ofElement : Element → Value
+  | .num x => .num x
+  | .big n => .big n
+
+/-- An element of a typed array. -/
+def readView (t : ElementType) (buffer start length i : Nat) : M σ (Option Value) := do
+  if i ≥ length then return none
+  match (← r.obj buffer).kind with
+  | .buffer bytes => return some (ofElement (t.read bytes (start + i * t.size)))
+  | _ => return none
+
+def writeView (t : ElementType) (buffer start length i : Nat) (e : Element) : M σ Unit := do
+  if i < length then r.heap.modify fun h => h.modify buffer fun o => match o with
+    | ⟨proto, .buffer bytes, props, level⟩ => ⟨proto, .buffer (t.write bytes (start + i * t.size) e), props, level⟩
+    | o => o
+
+/-- The elements of a typed array, if it is one. -/
+def viewElements? (v : Value) : M σ (Option (Array Value)) := do
+  let .obj i := v | return none
+  let .view t b start n := (← r.obj i).kind | return none
+  let .buffer bytes := (← r.obj b).kind | return none
+  return some ((Array.range n).map fun i => ofElement (t.read bytes (start + i * t.size)))
+
 /-- An own property that isn't in the table. -/
 def ownSpecial (i : Nat) (o : Obj) (k : Key) : M σ (Option Property) := do
   match o.kind, k with
@@ -461,6 +487,9 @@ def ownSpecial (i : Nat) (o : Obj) (k : Key) : M σ (Option Property) := do
     | some n => match es[n]? with
       | some .none | none => return none
       | some v => return some { value := v, writable := o.level < 3, configurable := o.level < 2 }
+    | none => return none
+  | .view t b start n, .str s => match indexOfName s with
+    | some j => return (← r.readView t b start n j).map fun v => { value := v }
     | none => return none
   | .box (.str t), .str s =>
     if s == "length" then return some { value := .num (sizeOfText t).toFloat, writable := false, enumerable := false, configurable := false }
@@ -499,7 +528,9 @@ partial def lookup (i : Nat) (k : Key) : M σ (Option Property) := do
     | none => return none
 
 def valueOfProperty (this : Value) (p : Property) : M σ Value :=
-  if p.isAccessor then (match p.value with | .undef => return .undef | f => r.call f this #[]) else return p.value
+  match p.value with
+  | .none => unknown "a property of the standard"
+  | v => if p.isAccessor then (if v matches .undef then return .undef else r.call v this #[]) else return v
 
 /-- GetV. -/
 def get (v : Value) (k : Key) : M σ Value := do
@@ -561,8 +592,8 @@ def define (i : Nat) (k : Key) (p : Property) : M σ Bool := do
       (ok, h.set! i o)
     else (false, h)
 
-/-- Set. A script that isn't strict doesn't notice when it can't be done. -/
-partial def set (v : Value) (k : Key) (x : Value) (strict : Bool) : M σ Unit := do
+/-- Set. A script that isn't strict doesn't notice when it can't be done. `toElement` makes a value one of a typed array. -/
+partial def setWith (toElement : ElementType → Value → M σ Element) (v : Value) (k : Key) (x : Value) (strict : Bool) : M σ Unit := do
   match v with
   | .obj i =>
     let o ← r.obj i
@@ -574,6 +605,11 @@ partial def set (v : Value) (k : Key) (x : Value) (strict : Bool) : M σ Unit :=
         if n > 1000000 then unknown "a long array"
         r.setElements i (if n ≤ es.size then es.extract 0 n else es ++ Array.replicate (n - es.size) Value.none)
         return
+    if let .view t b start n := o.kind then
+      if let .str s := k then
+        if let some j := indexOfName s then
+          r.writeView t b start n j (← toElement t x)
+          return
     match o.props.get? k with
     | some p => own i p
     | none =>
@@ -602,7 +638,6 @@ where
     else if !p.writable then refused
     else unless ← r.define i k { p with value := x } do refused
 
-def setName (v : Value) (x : String) (w : Value) : M σ Unit := r.set v (.str x) w true
 
 /-- The own keys in the order of the standard: places first, then Strings, then Symbols. -/
 def ownKeys (i : Nat) : M σ (Array Key) := do
@@ -610,6 +645,7 @@ def ownKeys (i : Nat) : M σ (Array Key) := do
   let special : Array Key := match o.kind with
     | .array es => (es.zipIdx.filterMap fun (v, j) => match v with | .none => none | _ => some (Key.str (toString j)))
     | .box (.str s) => (Array.range (sizeOfText s)).map fun j => .str (toString j)
+    | .view _ _ _ n => (Array.range n).map fun j => .str (toString j)
     | _ => #[]
   -- Private names aren't properties for anybody else.
   let keys := (o.props.items.map (·.1)).filter fun | .str s => !s.startsWith "\x00" | _ => true
@@ -685,6 +721,22 @@ def toNumber (v : Value) : M σ Float := do
   | _ => match ← r.toNumeric v with
     | .num x => return x
     | _ => r.typeError
+
+/-- ToBigInt, as far as it is needed here. -/
+def toBig (v : Value) : M σ Int := do
+  match ← r.toPrimitive v .number with
+  | .big n => return n
+  | .bool b => return if b then 1 else 0
+  | .str _ => unknown "a String as a BigInt"
+  | _ => r.typeError
+
+/-- A value as an element of a typed array. -/
+def toElement (t : ElementType) (v : Value) : M σ Element := do
+  if t.isBig then return .big (← r.toBig v) else return .num (← r.toNumber v)
+
+def set (v : Value) (k : Key) (x : Value) (strict : Bool) : M σ Unit := r.setWith r.toElement v k x strict
+
+def setName (v : Value) (x : String) (w : Value) : M σ Unit := r.set v (.str x) w true
 
 def toStr (v : Value) : M σ String := do
   match v with
@@ -828,7 +880,7 @@ def advance (i : Nat) : M σ (Option Value) := do
   let value (v : Value) : Value := match v with | .none => .undef | v => v
   match s with
   | .values o | .keys o | .entries o =>
-    let some es ← r.elements? (.obj o) | unknown "an iterator of something else"
+    let some es ← (do match ← r.elements? (.obj o) with | some es => pure (some es) | none => r.viewElements? (.obj o)) | unknown "an iterator of something else"
     if h : n < es.size then
       match s with
       | .values _ => step (some (value es[n])) (n + 1)

@@ -10,6 +10,12 @@ namespace Minify.Search.Quick
 
 abbrev Body := (σ : Type) → Rt σ → (this : Value) → (args : Array Value) → M σ Value
 
+/-- The Symbols of the standard, each with its number. -/
+def wellKnownSymbols : List (String × Nat) := [
+  ("iterator", 0), ("asyncIterator", 1), ("hasInstance", 2), ("toPrimitive", 3), ("toStringTag", 4), ("match", 5), ("matchAll", 6), ("replace", 7), ("search", 8), ("split", 9)]
+
+def symbolAt (name : String) : Nat := ((wellKnownSymbols.find? (·.1 == name)).map (·.2)).getD 0
+
 /-- A built-in function: where it is, how many parameters it says it has, and what it does. -/
 structure Native where
   name : String
@@ -159,13 +165,27 @@ def text (this : Value) : M σ String := do
   | .str s => return s
   | v => r.toStr v
 
-/-- A pattern that is a String. Regular expressions aren't known here. -/
+/-- Whether something counts as a regular expression: an object can say that itself. -/
+def isRegExp (v : Value) : M σ Bool := do
+  let .obj i := v | return false
+  match ← r.get v (.sym (symbolAt "match")) with
+  | .undef => return match (← r.obj i).kind with | .regexp .. => true | _ => false
+  | w => return truthy w
+
+/-- A pattern that has to be a String, or becomes one. -/
 def pattern (v : Value) : M σ String := do
-  match v with
-  | .obj i => match (← r.obj i).kind with
-    | .box (.str s) => return s
-    | _ => if truthy (← r.get v (.str "flags")) then unknown "a regular expression" else r.toStr v
-  | v => r.toStr v
+  if ← r.isRegExp v then r.typeError
+  r.toStr v
+
+/-- A method of Strings that gets a pattern. When that is an object with a method for it, as a regular expression has one, that does the work, and `other` does it else.
+-/
+def byPattern (symbol : String) (this : Value) (args : Array Value) (other : M σ Value) : M σ Value := do
+  if isNullish this then r.typeError
+  let p := arg args 0
+  let .obj _ := p | other
+  match ← r.get p (.sym (symbolAt symbol)) with
+  | .undef | .null => other
+  | f => r.call f p (#[this] ++ args.extract 1 args.size)
 
 def repeated (s : String) (n : Nat) : String := String.join (List.replicate n s)
 
@@ -200,7 +220,7 @@ def expand (s t : String) (at_ : Nat) (by_ : String) : M σ String := do
 
 def replaced (this : Value) (args : Array Value) (all : Bool) : M σ Value := do
   let s ← r.text this
-  let t ← r.pattern (arg args 0)
+  let t ← r.toStr (arg args 0)
   let by_ := arg args 1
   let isFunction ← r.isCallable by_
   let byText ← if isFunction then pure "" else r.toStr by_
@@ -305,6 +325,8 @@ def tagOf (v : Value) : M σ String := do
         | .array _ => "[object Array]"
         | .func _ | .native _ | .bound .. => "[object Function]"
         | .error _ => "[object Error]"
+        | .regexp .. => "[object RegExp]"
+        | .date _ => "[object Date]"
         | .box (.str _) => "[object String]"
         | .box (.num _) => "[object Number]"
         | .box (.bool _) => "[object Boolean]"
@@ -905,10 +927,10 @@ def stringMethods : List Native := [
       let x := toInteger (← r.num (arg args 1))
       pure (if x < 0 then 0 else if x > n.toFloat then n else x.toUInt64.toNat)
     return .str (← slice s a (min n (a + k))), none⟩,
-  ⟨"String.prototype.split", fun _ r this args => do
+  ⟨"String.prototype.split", fun _ r this args => r.byPattern "split" this args do
     let s ← r.text this
     if isUndef (arg args 0) then return ← r.array #[.str s]
-    let t ← r.pattern (arg args 0)
+    let t ← r.toStr (arg args 0)
     let parts ← if s.isEmpty && t.isEmpty then pure [] else Rt.splitText s t
     let parts ← if isUndef (arg args 1) then pure parts else do pure (parts.take (toUint32 (← r.num (arg args 1))).toNat)
     r.array (parts.toArray.map .str), none⟩,
@@ -923,8 +945,13 @@ def stringMethods : List Native := [
     if x < 0 || x.isInf then r.fail .rangeErrorProto
     if x * s.length.toFloat > 1e6 then unknown "a long String"
     return .str (Rt.repeated s x.toUInt64.toNat), none⟩,
-  ⟨"String.prototype.replace", fun _ r this args => r.replaced this args false, none⟩,
-  ⟨"String.prototype.replaceAll", fun _ r this args => r.replaced this args true, none⟩,
+  ⟨"String.prototype.replace", fun _ r this args => r.byPattern "replace" this args (r.replaced this args false), none⟩,
+  ⟨"String.prototype.replaceAll", fun _ r this args => do
+    if isNullish this then r.typeError
+    if ← r.isRegExp (arg args 0) then
+      let flags ← r.getName (arg args 0) "flags"
+      if isNullish flags || !(← r.toStr flags).contains 'g' then r.typeError
+    r.byPattern "replace" this args (r.replaced this args true), none⟩,
   ⟨"String.prototype.toUpperCase", fun _ r this _ => do
     let s ← r.text this
     if isAscii s then return .str s.toUpper else unknown "letters that aren't ASCII", none⟩,
@@ -1306,84 +1333,5 @@ def otherMethods : List Native := [
     unless (← r.listeners.get).any (strictEq (arg args 1)) do r.listeners.modify (·.push (arg args 1))
     return .undef, none⟩,
   ⟨"button.set textContent", fun _ r _ args => do r.append (← r.toStr (arg args 0)); return .undef, none⟩]
-
-def natives : Array Native := (arrayMethods ++ stringMethods ++ numberMethods ++ mathMethods ++ objectMethods ++ functionMethods ++ collectionMethods "Map" true false ++
-  collectionMethods "Set" false false ++ collectionMethods "WeakMap" true true ++ collectionMethods "WeakSet" false true ++ promiseMethods ++ otherMethods).toArray
-
-/-! ## The objects that are there from the start -/
-
-/-- The prototypes by their names, in the order of `Known`. -/
-def knownNames : List (String × Option Known) := [
-  ("Object.prototype", none), ("Function.prototype", some .objectProto), ("Array.prototype", some .objectProto), ("String.prototype", some .objectProto),
-  ("Number.prototype", some .objectProto), ("Boolean.prototype", some .objectProto), ("Symbol.prototype", some .objectProto), ("BigInt.prototype", some .objectProto),
-  ("%IteratorPrototype%", some .objectProto), ("%ArrayIteratorPrototype%", some .iteratorProto), ("Map.prototype", some .objectProto), ("Set.prototype", some .objectProto),
-  ("%GeneratorPrototype%", some .iteratorProto),
-  ("WeakMap.prototype", some .objectProto), ("WeakSet.prototype", some .objectProto), ("Promise.prototype", some .objectProto), ("RegExp.prototype", some .objectProto),
-  ("Date.prototype", some .objectProto), ("Error.prototype", some .objectProto), ("TypeError.prototype", some .errorProto), ("RangeError.prototype", some .errorProto),
-  ("ReferenceError.prototype", some .errorProto), ("SyntaxError.prototype", some .errorProto), ("EvalError.prototype", some .errorProto), ("URIError.prototype", some .errorProto)]
-
-def wellKnownSymbols : List (String × Nat) := [("iterator", 0), ("asyncIterator", 1), ("hasInstance", 2), ("toPrimitive", 3), ("toStringTag", 4)]
-
-/-- The heap at the start, and the global names. -/
-def start : Array Obj × Std.HashMap String Value := Id.run do
-  let mut heap : Array Obj := (knownNames.map fun (n, p) => ({ proto := p.map Known.at, kind := if n == "Array.prototype" then .array #[] else .plain } : Obj)).toArray
-  let mut names : Std.HashMap String Nat := .ofList (knownNames.zipIdx.map fun (p, i) => (p.1, i))
-  let mut globals : Std.HashMap String Value := {}
-  let hidden (v : Value) : Property := { value := v, enumerable := false }
-  for ns in ["Math", "JSON", "document", "button"] do
-    names := names.insert ns heap.size
-    heap := heap.push { proto := some Known.objectProto.at }
-  let order := (natives.toList.zipIdx.map fun (n, i) => (n.name, i)).mergeSort fun a b => (a.1.splitOn ".").length ≤ (b.1.splitOn ".").length
-  for (name, id) in order do
-    let parts := name.splitOn "."
-    let last := parts.getLastD ""
-    let owner := ".".intercalate parts.dropLast
-    let f : Obj := { proto := some Known.functionProto.at, kind := .native id }
-    let v : Value := .obj heap.size
-    names := names.insert name heap.size
-    heap := heap.push f
-    if owner.isEmpty then
-      if last != "print" && last != "%probe" then globals := globals.insert last v
-      -- A constructor has its prototype.
-      if let some p := names[name ++ ".prototype"]? then
-        heap := heap.modify (heap.size - 1) fun o => { o with props := o.props.set (.str "prototype") { value := .obj p, writable := false, enumerable := false, configurable := false } }
-        heap := heap.modify p fun o => { o with props := o.props.set (.str "constructor") (hidden v) }
-    else if let some o := names[owner]? then
-      let isPage := owner == "document" || owner == "button"
-      let (key, prop) : Key × Property :=
-        if last == "@@iterator" then (.sym 0, hidden v)
-        else if last.startsWith "get " then (.str (last.drop 4).toString, { value := v, isAccessor := true, enumerable := false })
-        else if last.startsWith "set " then (.str (last.drop 4).toString, { value := .undef, setter := v, isAccessor := true })
-        else (.str last, if isPage then { value := v } else hidden v)
-      heap := heap.modify o fun o => { o with props := match o.props.get? key with
-        | some old => if old.isAccessor && prop.isAccessor then o.props.set key { old with setter := if isUndef prop.setter then old.setter else prop.setter, value := if isUndef prop.value then old.value else prop.value }
-          else o.props.set key prop
-        | none => o.props.set key prop }
-  let add (o : String) (ps : List (Key × Property)) (heap : Array Obj) : Array Obj := match names[o]? with
-    | some i => heap.modify i fun o => { o with props := ps.foldl (fun t (k, p) => t.set k p) o.props }
-    | none => heap
-  let fixed (v : Value) : Property := { value := v, writable := false, enumerable := false, configurable := false }
-  let methodOf (x : String) : Value := match names[x]? with | some i => .obj i | none => .undef
-  heap := add "Array.prototype" [(.sym 0, hidden (methodOf "Array.prototype.values"))] heap
-  heap := add "Map.prototype" [(.sym 0, hidden (methodOf "Map.prototype.entries")), (.sym 4, { value := .str "Map", writable := false, enumerable := false })] heap
-  heap := add "Set.prototype" [(.sym 0, hidden (methodOf "Set.prototype.values")), (.str "keys", hidden (methodOf "Set.prototype.values")), (.sym 4, { value := .str "Set", writable := false, enumerable := false })] heap
-  heap := add "Math" ([("PI", 3.141592653589793), ("E", 2.718281828459045), ("LN2", 0.6931471805599453), ("LN10", 2.302585092994046), ("LOG2E", 1.4426950408889634), ("LOG10E", 0.4342944819032518),
-    ("SQRT2", 1.4142135623730951), ("SQRT1_2", 0.7071067811865476)].map fun (k, v) => (.str k, fixed (.num v))) heap
-  heap := add "Number" ([("MAX_SAFE_INTEGER", 9007199254740991), ("MIN_SAFE_INTEGER", -9007199254740991), ("EPSILON", 2.220446049250313e-16), ("POSITIVE_INFINITY", 1.0 / 0.0),
-    ("NEGATIVE_INFINITY", -1.0 / 0.0), ("NaN", nan), ("MAX_VALUE", 1.7976931348623157e308), ("MIN_VALUE", 5e-324)].map fun (k, v) => (.str k, fixed (.num v))) heap
-  heap := add "Symbol" (wellKnownSymbols.map fun (k, i) => (.str k, fixed (.sym i))) heap
-  for (e, _) in knownNames.drop Known.errorProto.at do
-    let name := ((e.splitOn ".").headD "")
-    heap := add e [(.str "name", hidden (.str name)), (.str "message", hidden (.str ""))] heap
-  heap := add "document" [(.str "%button", { value := methodOf "button", enumerable := false })] heap
-  for x in ["Math", "JSON"] do globals := globals.insert x (methodOf x)
-  globals := globals.insert "undefined" .undef
-  globals := globals.insert "NaN" (.num nan)
-  globals := globals.insert "Infinity" (.num (1.0 / 0.0))
-  globals := globals.insert "%probe" (methodOf "%probe")
-  globals := globals.insert "%print" (methodOf "print")
-  globals := globals.insert "%document" (methodOf "document")
-  globals := globals.insert "%button" (methodOf "button")
-  return (heap, globals)
 
 end Minify.Search.Quick
