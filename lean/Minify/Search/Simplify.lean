@@ -206,7 +206,7 @@ partial def valueExpr (e : Expr) : StateM Values Unit := do
   | .assign (some _) (.target (.name x)) v => gets x (some e); valueExpr v
   | .assign _ p v => unknown (patternNames p); discard ((valueVisit ()).pattern p); valueExpr v
   | .func f =>
-    unknown (slotNames (f.params.take (f.params.length - f.locals)) ++ (f.rest.map patternNames).getD [] ++ f.name.toList)
+    unknown (slotNames (f.params.take (f.params.length - localsOf f)) ++ (f.rest.map patternNames).getD [] ++ f.name.toList)
     discard ((valueVisit ()).func f)
   | .class_ c =>
     unknown c.name.toList
@@ -882,13 +882,18 @@ def unfolded (c : Ctx) (f : Func) (args : List Item) : Option (List String × Li
   let n := f.params.length
   let given := args.take n
   let more := (args.drop n).flatMap (voided c)
-  let sets ← ((f.params.zipIdx).filter fun (p, i) => i < n - f.locals || i < given.length || p matches .slot _ (some _)).mapM fun (p, i) => match p, given[i]? with
+  let sets ← ((f.params.zipIdx).filter fun (p, i) => i < n - localsOf f || i < given.length || p matches .slot _ (some _)).mapM fun (p, i) => match p, given[i]? with
     | .slot p none, some a => some (Expr.assign none p a)
     | .slot (.target (.name x)) none, none => some (.assign none (.target (.name x)) .undefined)
     | .slot p (some d), none => some (.assign none p d)
     | .slot p (some d), some a => if isUndefined a then some (.assign none p d) else if (effectOf a).isPure && truth? a == some true then some (.assign none p a) else none
     | _, _ => none
   return (slotNames f.params ++ vars, sets ++ more, body)
+
+/-- A name for a variable that had the name of a parameter. -/
+partial def declaredName (c : Ctx) (x : String) : String :=
+  let y := x ++ "'"
+  if c.usage.readsOf y + c.usage.writesOf y + c.usage.updatesOf y > 0 then declaredName c y else y
 
 mutual
 
@@ -973,12 +978,15 @@ partial def func (c : Ctx) (f : Func) (silent : Bool) (most : Option Nat) : S Fu
   let isUsed (p : Slot) : Bool := match p with
     | .slot (.target (.name x)) none => occursIn x body + occurs x (.func { f with params := params.filter (· != p), rest, body := [] }) > 0
     | _ => true
-  let (own, locals) := params.splitAt (params.length - f.locals)
+  let (own, locals) := params.splitAt (params.length - localsOf f)
   let locals := locals.filter isUsed
   let own := if c.lib.parameters && rest.isNone && locals.isEmpty && !asParams && most != some 1000 then (own.reverse.dropWhile fun p => !isUsed p).reverse else own
-  let f := { f with params := own ++ locals, rest, locals := locals.length }
+  let f := { f with params := own ++ locals, rest }
   if asParams then
-    return { f with params := f.params ++ vars.map (fun x => .slot (.target (.name x)) none), body := directives ++ body, locals := f.locals + vars.length }
+    -- What was a parameter of another function is a variable now.
+    let (body, vars) := vars.foldl (fun (body, vars) x =>
+      if isLocal x then (body, vars ++ [x]) else let y := declaredName c x; (body.map (mergeStmt x y), vars ++ [y])) (body, [])
+    return { f with params := f.params ++ vars.map (fun x => .slot (.target (.name x)) none), body := directives ++ body }
   else return { f with body := directives ++ declaring vars body }
 
 partial def class_ (c : Ctx) (cl : Class) : S Class := do

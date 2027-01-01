@@ -92,7 +92,7 @@ def changing {α : Type} (f : α → List α) (as : List α) : List (List α) :=
 
 /-- A function without one of its parameters, for each. -/
 def withoutParameter (f : Func) : List Func :=
-  (List.range f.params.length).map fun i => { f with params := f.params.eraseIdx i, locals := if i ≥ f.params.length - f.locals then f.locals - 1 else f.locals }
+  (without f.params).map fun params => { f with params }
 
 def zero : Expr := .num 0
 def one : Expr := .num 1
@@ -439,24 +439,6 @@ def constantsIn (c : Ctx) (ss : Script) : List (String × Expr) :=
 /-- The values that a variable gets. -/
 def settingsOf (x : String) (ss : Script) : List Expr := (((ss.forM settingStmt).run #[]).2.toList.filter (·.1 == x)).map (·.2)
 
-mutual
-/-- Another variable for one, wherever it stands. -/
-partial def mergeVisit (x y : String) : Visit Id where
-  expr := mergeExpr x y
-  stmt := mergeStmt x y
-  stmts ss := ss.map (mergeStmt x y)
-  target := mergeExpr x y
-partial def mergeExpr (x y : String) (e : Expr) : Expr :=
-  match e with
-  | .name z => if z == x then .name y else e
-  | e => (mergeVisit x y).inExpr e
-partial def mergeStmt (x y : String) (s : Stmt) : Stmt :=
-  match s with
-  | .func f => .func { (mergeVisit x y).func f with name := f.name.map fun z => if z == x then y else z }
-  | .class_ c => .class_ { (mergeVisit x y).class_ c with name := c.name.map fun z => if z == x then y else z }
-  | s => (mergeVisit x y).inStmt s
-end
-
 /-- The names that each scope binds. -/
 def groupsOf (scopes : Scopes) : List (List String) := Id.run do
   let mut m : Std.HashMap Nat (List String) := {}
@@ -525,7 +507,7 @@ def parameterless (c : Ctx) (ss : Script) : List Script :=
           | none => if occursIn p f.body > 0 then .decl .var [.slot (.target (.name p)) none] :: f.body else f.body
         [mapped (fun e => match e with
           | .call (.name g) opt as => if g == x then .call (.name g) opt (as.eraseIdx i) else e
-          | .assign none (.target (.name g)) (.func h) => if g == x then .assign none (.target (.name g)) (.func { h with params := h.params.eraseIdx i, body, locals := if i ≥ h.params.length - h.locals then h.locals - 1 else h.locals }) else e
+          | .assign none (.target (.name g)) (.func h) => if g == x then .assign none (.target (.name g)) (.func { h with params := h.params.eraseIdx i, body }) else e
           | e => e) ss]
     | _ => []
 
@@ -576,7 +558,7 @@ def outlined (ss : Script) : List Script :=
 
 /-- A call of a function that needs nothing, in the place of another call. -/
 def rerouted (c : Ctx) (ss : Script) : List Script :=
-  let fs := (constantsIn c ss).filterMap fun (x, v) => match v with | .func f => if f.params.length ≤ f.locals then some x else none | _ => none
+  let fs := (constantsIn c ss).filterMap fun (x, v) => match v with | .func f => if f.params.length ≤ localsOf f then some x else none | _ => none
   if fs.isEmpty then [] else
   let calls := (gathered (fun | .call f o as => [Expr.call f o as] | _ => []) ss).toList.eraseDups
   calls.flatMap fun e => fs.filterMap fun f => let g := Expr.call (.name f) false []; if e == g then none else some (mapped (fun h => if h == e then g else h) ss)

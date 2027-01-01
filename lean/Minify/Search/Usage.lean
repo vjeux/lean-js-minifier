@@ -69,7 +69,7 @@ partial def visit (_ : Unit) : Visit U where
     | e => (visit ()).inExpr e
 
 partial def func (f : Func) : U Unit := inFunction do
-  let (given, locals) := f.params.splitAt (f.params.length - f.locals)
+  let (given, locals) := f.params.splitAt (f.params.length - localsOf f)
   discard ((visit ()).func { f with params := given, body := [] })
   slots locals
   f.body.forM stmt
@@ -266,6 +266,24 @@ partial def subst (to : String → Option Expr) (e : Expr) : Expr :=
   | .name x => (to x).getD e
   | e => (substVisit to).inExpr e
 partial def substStmt (to : String → Option Expr) (s : Stmt) : Stmt := (substVisit to).inStmt s
+end
+
+mutual
+/-- Another variable for one, wherever it stands. -/
+partial def mergeVisit (x y : String) : Visit Id where
+  expr := mergeExpr x y
+  stmt := mergeStmt x y
+  stmts ss := ss.map (mergeStmt x y)
+  target := mergeExpr x y
+partial def mergeExpr (x y : String) (e : Expr) : Expr :=
+  match e with
+  | .name z => if z == x then .name y else e
+  | e => (mergeVisit x y).inExpr e
+partial def mergeStmt (x y : String) (s : Stmt) : Stmt :=
+  match s with
+  | .func f => .func { (mergeVisit x y).func f with name := f.name.map fun z => if z == x then y else z }
+  | .class_ c => .class_ { (mergeVisit x y).class_ c with name := c.name.map fun z => if z == x then y else z }
+  | s => (mergeVisit x y).inStmt s
 end
 
 /-! ## Putting an expression where a variable is read next -/

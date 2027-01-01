@@ -121,8 +121,6 @@ structure Func where
   params : List Slot
   rest : Option Pattern
   body : List Stmt
-  /-- So many of the last parameters are variables: no call gives them a value. The search makes these, and reading a script doesn't. -/
-  locals : Nat := 0
 
 structure Class where
   name : Option String
