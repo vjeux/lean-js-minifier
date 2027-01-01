@@ -12,10 +12,27 @@ namespace Facts
 
 open Ecma Ecma.Machine
 
+/-- The operations on two Numbers as 32 bits (§6.1.6.1.9 to §6.1.6.1.19): &, ^, |, <<, >> and >>>. -/
+inductive Bits where
+  | and | xor | or | left | right | rightZero
+deriving DecidableEq, Repr
+
 /-- An operation on values of the language. -/
 inductive Op where
   /-- Number::add (§6.1.6.1.7) -/
   | sum
+  /-- a Number with the other sign (§6.1.6.1.1) -/
+  | minus
+  /-- the product of two Numbers (§6.1.6.1.4) -/
+  | product
+  /-- the quotient of two Numbers (§6.1.6.1.5) -/
+  | quotient
+  /-- what is left of a Number after a division (§6.1.6.1.6) -/
+  | remainder
+  /-- the operations on two Numbers as 32 bits (§6.1.6.1.9 to §6.1.6.1.19) -/
+  | bits (op : Bits)
+  /-- the 32 bits of a Number, each turned into the other one (§6.1.6.1.2) -/
+  | bitNot
   /-- the text of a Number (§6.1.6.1.20) with the radix 10 -/
   | text
   /-- the concatenation of some Strings (§6.1.4) -/
@@ -31,9 +48,11 @@ inductive Op where
 deriving DecidableEq, Repr
 
 /-- All of them, for whoever looks for one. -/
-def Op.all : List Op := [.sum, .text, .concat, .isNaN, .less, .same .type, .same .value, .same .valueZero, .same .strict, .truth]
+def Op.all : List Op :=
+  [.sum, .minus, .product, .quotient, .remainder, .bits .and, .bits .xor, .bits .or, .bits .left, .bits .right, .bits .rightZero, .bitNot, .text, .concat, .isNaN, .less,
+    .same .type, .same .value, .same .valueZero, .same .strict, .truth]
 
-theorem Op.mem_all (op : Op) : op ∈ Op.all := by rcases op with _ | _ | _ | _ | _ | how | _ <;> first | (cases how <;> decide) | decide
+theorem Op.mem_all (op : Op) : op ∈ Op.all := by cases op <;> first | (rename_i k; cases k <;> decide) | decide
 
 variable {M : Model}
 
@@ -80,9 +99,52 @@ def unitsLess : List Nat → List Nat → Bool
     | false, true => false
     | false, false => unitsLess us vs
 
+/-- A rational number without its fraction (§5.2.6, truncate). -/
+def truncated (q : Rat) : Int := if q < 0 then -(-q).floor else q.floor
+
+/-- Number::remainder (§6.1.6.1.6) of `n` and `d`. Of finite Numbers that are no zeros it is ℝ(_n_) − ℝ(_d_) × truncate(ℝ(_n_) / ℝ(_d_)), with the sign of _n_ also when it is 0. -/
+def remainderOf (n d : M.Number) : M.Number :=
+  match M.numView n, M.numView d with
+  | .nan, _ | _, .nan | .posInf, _ | .negInf, _ => M.numNaN
+  | _, .posInf | _, .negInf => n
+  | v, w => match w.isZero, v.isZero with
+    | true, _ => M.numNaN
+    | false, true => n
+    | false, false =>
+      let r := v.value - w.value * truncated (v.value / w.value)
+      if r = 0 ∧ v.value < 0 then M.numNegZero else M.numOf (.ofRat r)
+
+/-- A Number without its fraction, and 0 for one that is not finite. -/
+def wholePart (x : M.Number) : Int :=
+  match M.numMath x with
+  | some m => m.truncate.getD 0
+  | none => 0
+
+/-- ℝ(ToInt32(_x_)) (§7.1.6) -/
+def int32 (x : M.Number) : Int := Prim.signed32 (wholePart x)
+
+/-- ℝ(ToUint32(_x_)) (§7.1.7), which is also the number that the 32 bits of _x_ spell. -/
+def bits32 (x : M.Number) : Nat := (Int.emod (wholePart x) 4294967296).toNat
+
+/-- The integer that comes of two Numbers as 32 bits. -/
+def Bits.value (op : Bits) (x y : M.Number) : Int :=
+  match op with
+  | .and => Prim.signed32 (Nat.land (bits32 x) (bits32 y))
+  | .xor => Prim.signed32 (Nat.xor (bits32 x) (bits32 y))
+  | .or => Prim.signed32 (Nat.lor (bits32 x) (bits32 y))
+  | .left => Prim.signed32 (int32 x * (2 ^ (bits32 y % 32) : Nat))
+  | .right => Int.fdiv (int32 x) (2 ^ (bits32 y % 32) : Nat)
+  | .rightZero => (bits32 x / 2 ^ (bits32 y % 32) : Nat)
+
 /-- What an operation gives. -/
 def Op.value : Op → List (Value M) → Option (Value M)
   | .sum, [.num x, .num y] => some (.num (M.numAdd x y))
+  | .minus, [.num x] => some (.num (M.numNeg x))
+  | .product, [.num x, .num y] => some (.num (M.numMul x y))
+  | .quotient, [.num x, .num y] => some (.num (M.numDiv x y))
+  | .remainder, [.num x, .num y] => some (.num (remainderOf x y))
+  | .bits op, [.num x, .num y] => some (.num (M.numOf (.int (op.value x y))))
+  | .bitNot, [.num x] => some (.num (M.numOf (.int (-int32 x - 1))))
   | .text, [.num x] => some (.str (M.strOfUnits (numberUnits x)))
   | .concat, vs => (strings vs).map fun ss => .str (Prim.concatAll 64 ss)
   | .isNaN, [.num x] => some (.bool (M.numIs x M.numNaN))

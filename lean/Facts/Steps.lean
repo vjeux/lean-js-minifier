@@ -14,7 +14,10 @@ open EcmaEngine.ShortcutCorrect (fetch_same)
 open EcmaEngine.ShortcutCorrect.Numbers (HasNumbers)
 
 /-- The algorithms whose steps are looked at here, beside those of `HasNumbers`. -/
-def alsoRead : List AlgId := [n%"ToBoolean"]
+def alsoRead : List AlgId :=
+  [n%"ToBoolean", n%"Number::unaryMinus", n%"Number::subtract", n%"Number::multiply", n%"Number::divide", n%"Number::remainder", n%"ToInt32", n%"ToUint32", n%"NumberBitwiseOp",
+    n%"Number::bitwiseNOT", n%"Number::bitwiseAND", n%"Number::bitwiseXOR", n%"Number::bitwiseOR", n%"Number::leftShift", n%"Number::signedRightShift",
+    n%"Number::unsignedRightShift"]
 
 /-- A program has the steps of ES2026 for all of them. -/
 structure HasSteps (P : Machine.Program) : Prop where

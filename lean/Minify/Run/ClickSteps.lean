@@ -57,9 +57,10 @@ theorem has_steps (p : EcmaEngine.Profile) : HasSteps (program p).plain := by
   · next P hp => rw [hp] at parts; exact has_steps_of (Option.some.inj parts)
   · next hp => rw [hp] at parts; cases parts
 
-theorem has_numbers (p : EcmaEngine.Profile) : HasNumbers (program p).plain := (has_steps p).numbers
-
 /-- The Strings of each browser's engine have room for the text of a Number. -/
 theorem has_room : ∀ p ∈ Page.browsers, 100 ≤ (Page.M p).limits.stringLength := by decide
+
+/-- Their BigInts have room for 64 bits. -/
+theorem has_bits : ∀ p ∈ Page.browsers, 64 ≤ (Page.M p).limits.bigIntBits := by decide
 
 end Minify.Click

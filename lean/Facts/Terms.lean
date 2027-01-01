@@ -26,7 +26,8 @@ def mostTogether : List Shape → Option Nat
 
 /-- What is known of the value that an operation gives, from what is known of its arguments. -/
 def Op.shape : Op → List Shape → Option Shape
-  | .sum, [.number, .number] => some .number
+  | .sum, [.number, .number] | .product, [.number, .number] | .quotient, [.number, .number] | .remainder, [.number, .number] | .bits _, [.number, .number] => some .number
+  | .minus, [.number] | .bitNot, [.number] => some .number
   | .text, [.number] => some (.string 100)
   | .concat, ss => (mostTogether ss).map .string
   | _, _ => none
@@ -54,7 +55,7 @@ theorem strings_most : ∀ {ss : List Shape} {vs : List (Value M)} {n : Nat}, Ha
 theorem Op.shape_sound {op : Op} {ss : List Shape} {vs : List (Value M)} {s : Shape} (h : HaveShapes ss vs) (hs : op.shape ss = some s) :
     ∃ w, op.value vs = some w ∧ s.Has w := by
   cases op with
-  | sum =>
+  | sum | product | quotient | remainder | bits =>
     cases h with
     | nil => cases hs
     | cons h₁ h => cases h with
@@ -62,6 +63,12 @@ theorem Op.shape_sound {op : Op} {ss : List Shape} {vs : List (Value M)} {s : Sh
       | cons h₂ h => cases h with
         | nil => cases h₁ <;> cases h₂ <;> cases hs; exact ⟨_, rfl, .number _⟩
         | cons h₃ h => cases h₁ <;> cases h₂ <;> cases hs
+  | minus | bitNot =>
+    cases h with
+    | nil => cases hs
+    | cons h₁ h => cases h with
+      | nil => cases h₁ <;> cases hs; exact ⟨_, rfl, .number _⟩
+      | cons h₂ h => cases h₁ <;> cases hs
   | text =>
     cases h with
     | nil => cases hs
