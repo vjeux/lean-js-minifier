@@ -1,6 +1,7 @@
 import Facts.Carried
 import Facts.Concat
 import Facts.Conditions
+import Facts.Parsing
 import Facts.Questions
 
 /-!
@@ -110,7 +111,8 @@ def Knowledge.eval (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : Exp �
   | .asCompletion e, σ => toCompletion (K.eval E L e σ)
   | .same how a b, σ => K.compareTwo how (andThen (fun σ => andThen (.ok []) (K.eval E L b σ)) (K.eval E L a σ))
   | .byValue p es, σ => K.runPrimByValue p E (K.evalArgs E L es σ)
-  | .parse _ _, σ | .earlyErrors _, σ => .fail unknownFault σ
+  | .parse e g, σ => parseValues E (andThen (fun σ => andThen (.ok []) (K.eval E L g σ)) (K.eval E L e σ))
+  | .earlyErrors e, σ => earlyErrorsOf E.prog (K.eval E L e σ)
 /-- The values of expressions, from left to right. -/
 def Knowledge.evalAll (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : List Exp → M.Store → Res M (List (Value M))
   | [], σ => .ok [] σ
@@ -566,7 +568,10 @@ theorem eval_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (e : Exp) {σ τ : M
     simp only [Knowledge.eval, Machine.eval]
     exact compareTwo_alike hF how (andThen_alike (eval_alike h hF a hR) fun hR => andThen_alike (eval_alike h hF b hR) fun hR => Alike.ok (a := []) hR)
   | .byValue p es, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact runPrimByValue_alike h hF (evalArgs_alike h hF es hR)
-  | .parse _ _, _, _, _ | .earlyErrors _, _, _, _ => by simp only [Knowledge.eval]; exact .fail
+  | .parse a b, _, _, hR => by
+    simp only [Knowledge.eval, Machine.eval]
+    exact parseValues_alike h hF (andThen_alike (eval_alike h hF a hR) fun hR => andThen_alike (eval_alike h hF b hR) fun hR => Alike.ok (a := []) hR)
+  | .earlyErrors e, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact earlyErrorsOf_alike E.prog (eval_alike h hF e hR)
 theorem evalAll_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (es : List Exp) {σ τ : M.Store}, R σ τ →
     Alike F R (List.map F.val) (K.evalAll E L es σ) (Machine.evalAll (F.env E) (F.locals L) es τ)
   | [], _, _, hR => by simp only [Knowledge.evalAll, Machine.evalAll]; exact Alike.ok (a := []) hR

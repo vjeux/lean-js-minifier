@@ -1,3 +1,4 @@
+import Facts.Calculating
 import Facts.Comparing
 import Facts.Questions
 import Facts.Terms
@@ -44,32 +45,82 @@ theorem map_ok {ε α β : Type} {f : α → β} {x : Except ε α} {b : β} (h 
 
 /-! ## Numbers -/
 
-/-- Number::add (§6.1.6.1.7), when one of the Numbers is unknown. -/
-def Summary.sum : Summary M where
-  alg := n%"Number::add"
+/-- Whether an operation on two Numbers gives the same for them in either order. -/
+def Op.commutes : Op → Bool
+  | .sum | .product | .bits .and | .bits .xor | .bits .or => true
+  | _ => false
+
+/-- The arguments of an operation on two Numbers. Where their order doesn't matter it is always the same one, so that `1 + n` and `n + 1` are one term. -/
+def Op.args (op : Op) (v w : Value M) : List (Value M) :=
+  match op.commutes with
+  | true => inOrder v w
+  | false => [v, w]
+
+theorem Op.value_args (op : Op) {v w : Value M} {x y : M.Number} (hv : F.val v = .num x) (hw : F.val w = .num y) :
+    op.value ((op.args v w).map F.val) = op.value [.num x, .num y] := by
+  unfold Op.args
+  split
+  · next hc =>
+    rcases inOrder_or v w with e | e <;> rw [e, List.map_cons, List.map_cons, List.map_nil, hv, hw]
+    have land : Nat.land (bits32 y) (bits32 x) = Nat.land (bits32 x) (bits32 y) := Nat.and_comm ..
+    have lxor : Nat.xor (bits32 y) (bits32 x) = Nat.xor (bits32 x) (bits32 y) := Nat.xor_comm ..
+    have lor : Nat.lor (bits32 y) (bits32 x) = Nat.lor (bits32 x) (bits32 y) := Nat.or_comm ..
+    cases op with
+    | sum => simp only [Op.value, numAdd_comm y x]
+    | product => simp only [Op.value, numMul_comm y x]
+    | bits k => cases k <;> first
+      | (cases hc; done)
+      | simp only [Op.value, Bits.value, land, lxor, lor]
+    | _ => cases hc
+  · rw [List.map_cons, List.map_cons, List.map_nil, hv, hw]
+
+/-- An operation on two Numbers that gives a Number, when one of them is unknown. -/
+def Summary.ofTwo (alg : AlgId) (op : Op) : Summary M where
+  alg
   answer K vs := match vs with
-    | [v, w] => match K.clear v && K.clear w, K.shapeOf v, K.shapeOf w with
-      | false, some .number, some .number => K.valueOf .sum [v, w]
-      | _, _, _ => .error none
+    | [v, w] => match K.clear v && K.clear w, K.isNumber v && K.isNumber w with
+      | false, true => K.valueOf op (op.args v w)
+      | _, _ => .error none
     | _ => .error none
 
-theorem Summary.sum_right {P : Machine.Program} (has : HasNumbers P) : (Summary.sum (M := M)).Right P := by
+theorem Summary.ofTwo_right {P : Machine.Program} {alg : AlgId} {op : Op} {f : M.Number → M.Number → M.Number} (hv : ∀ x y, op.value [.num x, .num y] = some (.num (f x y)))
+    (steps : ∀ {H : HostOps M} {cx : List Ref} {ag : Ref} {σ : M.Store} (x y : M.Number), EndsIn P H cx ag σ alg [.num x, .num y] fun v σ' => v = .num (f x y) ∧ σ' = σ) :
+    (Summary.ofTwo (M := M) alg op).Right P := by
   intro F K hF vs v h H cx ag σ
-  simp only [Summary.sum] at h
+  simp only [Summary.ofTwo] at h
   split at h
   · next a b =>
     split at h
-    · next ha hb =>
-      have ha := shapeOf_has hF ha
-      have hb := shapeOf_has hF hb
-      have made := fun w => hF.valueOf (w := w) h
-      simp only [List.map_cons, List.map_nil] at made ⊢
-      revert ha hb made
-      generalize F.val a = x, F.val b = y
-      intro ha hb made
-      cases ha with
-      | number x => cases hb with
-        | number y => exact ends_right (EcmaEngine.ShortcutCorrect.Numbers.sum has x y) (made _ rfl)
+    · next hn =>
+      rw [Bool.and_eq_true] at hn
+      obtain ⟨x, hx⟩ := isNumber_sound hF hn.1
+      obtain ⟨y, hy⟩ := isNumber_sound hF hn.2
+      rw [List.map_cons, List.map_cons, List.map_nil, hx, hy]
+      exact ends_right (steps x y) (hF.valueOf h ((op.value_args hx hy).trans (hv x y)))
+    · cases h
+  · cases h
+
+/-- An operation on an unknown Number that gives a Number. -/
+def Summary.ofOne (alg : AlgId) (op : Op) : Summary M where
+  alg
+  answer K vs := match vs with
+    | [v] => match K.clear v, K.isNumber v with
+      | false, true => K.valueOf op [v]
+      | _, _ => .error none
+    | _ => .error none
+
+theorem Summary.ofOne_right {P : Machine.Program} {alg : AlgId} {op : Op} {f : M.Number → M.Number} (hv : ∀ x, op.value [.num x] = some (.num (f x)))
+    (steps : ∀ {H : HostOps M} {cx : List Ref} {ag : Ref} {σ : M.Store} (x : M.Number), EndsIn P H cx ag σ alg [.num x] fun v σ' => v = .num (f x) ∧ σ' = σ) :
+    (Summary.ofOne (M := M) alg op).Right P := by
+  intro F K hF vs v h H cx ag σ
+  simp only [Summary.ofOne] at h
+  split at h
+  · next a =>
+    split at h
+    · next hn =>
+      obtain ⟨x, hx⟩ := isNumber_sound hF hn
+      rw [List.map_cons, List.map_nil, hx]
+      exact ends_right (steps x) (hF.valueOf h (by rw [List.map_cons, List.map_nil, hx]; exact hv x))
     · cases h
   · cases h
 
@@ -228,7 +279,36 @@ theorem Summary.truth_right {P : Machine.Program} (has : HasSteps P) : (Summary.
     · cases h
   · cases h
 
-/-! ## Some summaries -/
+/-! ## All of them -/
+
+/-- All summaries. -/
+def Summary.all : List (Summary M) :=
+  [.ofTwo n%"Number::add" .sum, .text, .less, .lessThan, .truth, .ofOne n%"Number::unaryMinus" .minus, .ofTwo n%"Number::multiply" .product, .ofTwo n%"Number::divide" .quotient,
+    .ofTwo n%"Number::remainder" .remainder, .ofOne n%"Number::bitwiseNOT" .bitNot, .ofTwo n%"Number::bitwiseAND" (.bits .and), .ofTwo n%"Number::bitwiseXOR" (.bits .xor),
+    .ofTwo n%"Number::bitwiseOR" (.bits .or), .ofTwo n%"Number::leftShift" (.bits .left), .ofTwo n%"Number::signedRightShift" (.bits .right),
+    .ofTwo n%"Number::unsignedRightShift" (.bits .rightZero)]
+
+/-- spec 025 FR5: they are right about every program with these steps, where a String has room for the text of a Number, and a BigInt for 64 bits, which is what a power of 2 is asked for. -/
+theorem Summary.all_right {P : Machine.Program} (has : HasSteps P) (room : 100 ≤ M.limits.stringLength) (bits : 64 ≤ M.limits.bigIntBits) : ∀ s ∈ Summary.all (M := M), s.Right P := by
+  intro s hs
+  simp only [Summary.all, List.mem_cons, List.not_mem_nil, or_false] at hs
+  rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact Summary.ofTwo_right (fun _ _ => rfl) (EcmaEngine.ShortcutCorrect.Numbers.sum has.numbers)
+  · exact Summary.text_right has.numbers room
+  · exact Summary.less_right has.numbers
+  · exact Summary.lessThan_right has.numbers
+  · exact Summary.truth_right has
+  · exact Summary.ofOne_right (fun _ => rfl) (minus has)
+  · exact Summary.ofTwo_right (fun _ _ => rfl) (product has)
+  · exact Summary.ofTwo_right (fun _ _ => rfl) (quotient has)
+  · exact Summary.ofTwo_right (fun _ _ => rfl) (remainder has)
+  · exact Summary.ofOne_right (fun _ => rfl) (bit_not has bits)
+  · exact Summary.ofTwo_right (fun _ _ => rfl) (bit_and has bits)
+  · exact Summary.ofTwo_right (fun _ _ => rfl) (bit_xor has bits)
+  · exact Summary.ofTwo_right (fun _ _ => rfl) (bit_or has bits)
+  · exact Summary.ofTwo_right (fun _ _ => rfl) (shift_left has bits)
+  · exact Summary.ofTwo_right (fun _ _ => rfl) (shift_right has bits)
+  · exact Summary.ofTwo_right (fun _ _ => rfl) (shift_right_zero has bits)
 
 /-- What a list of summaries says, or what would have to be known. -/
 def told (ss : List (Summary M)) (K : Knowledge M.toSorts) (a : AlgId) (vs : List (Value M)) : Told M.toSorts (Value M) :=

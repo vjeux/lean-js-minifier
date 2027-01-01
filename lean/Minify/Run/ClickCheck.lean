@@ -116,17 +116,9 @@ theorem Is.agree {K : Knowledge sorts} {F G : Filling sorts} {a : State} {c : Co
 /-! ## One click -/
 
 /-- The summaries that the page's run uses. -/
-def summaries (p : EcmaEngine.Profile) : List (Summary (Page.M p)) := [.sum, .text, .less, .lessThan, .truth]
+def summaries (p : EcmaEngine.Profile) : List (Summary (Page.M p)) := Summary.all
 
-theorem summaries_right (hp : p ∈ Page.browsers) : ∀ s ∈ summaries p, s.Right (program p).plain := by
-  intro s hs
-  simp only [summaries, List.mem_cons, List.not_mem_nil, or_false] at hs
-  rcases hs with rfl | rfl | rfl | rfl | rfl
-  · exact Summary.sum_right (has_numbers p)
-  · exact Summary.text_right (has_numbers p) (has_room p hp)
-  · exact Summary.less_right (has_numbers p)
-  · exact Summary.lessThan_right (has_numbers p)
-  · exact Summary.truth_right (has_steps p)
+theorem summaries_right (hp : p ∈ Page.browsers) : ∀ s ∈ summaries p, s.Right (program p).plain := Summary.all_right (has_steps p) (has_room p hp) (has_bits p hp)
 
 /-- What this host keeps has no addresses that a run goes by. -/
 def noAddresses (K : Knowledge sorts) : Nat → (unknownHost (Page.M p) K).State → Bool := fun _ _ => true

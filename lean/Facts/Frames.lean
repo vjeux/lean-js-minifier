@@ -123,13 +123,6 @@ theorem newError_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (c : Na
 
 /-! ## What a call runs -/
 
-theorem kidArgs_eq (t : Ref) (ks : List ParseNode) : ∀ is : List Nat, (kidArgs (F.addr t) ks is : List (Value M)) = (kidArgs t ks is).map F.val
-  | [] => rfl
-  | i :: is => by
-    simp only [kidArgs, kidArgs_eq t ks is, List.map_cons]
-    refine congrArg (· :: _) ?_
-    cases nth .absent ks i <;> rfl
-
 /-- The algorithm and its arguments, the unknowns filled in. -/
 def Filling.target (F : Filling M.toSorts) (t : Target M) : Target M := ⟨t.alg, t.args.map F.val, t.lenient⟩
 
