@@ -1,4 +1,4 @@
-import Minify.Syntax.Literals
+import Facts.Syntax.Literals
 import Std.Data.HashMap
 
 /-!
@@ -11,7 +11,8 @@ believed of what it says. Whatever the minifier returns has passed the check of 
 
 namespace Minify.Search.Quick
 
-open Minify.Syntax
+open Facts.Syntax
+open Facts (Source)
 
 inductive Value where
   | undef

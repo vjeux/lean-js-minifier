@@ -10,7 +10,8 @@ the inside out. Generators and async functions aren't known here.
 
 namespace Minify.Search.Quick
 
-open Minify.Syntax
+open Facts.Syntax
+open Facts (Source)
 
 /-- How a statement ends. -/
 inductive Done where
@@ -636,7 +637,7 @@ where
     let f ← expr p e
     return fun env => return (← f env, .undef)
 
-partial def key (p : Place σ) (k : Syntax.Key) : M σ (Env → M σ Quick.Key) := do
+partial def key (p : Place σ) (k : Facts.Syntax.Key) : M σ (Env → M σ Quick.Key) := do
   match k with
   | .name x => return fun _ => return .str x
   | .computed e =>
@@ -693,7 +694,7 @@ partial def items (p : Place σ) (is : List Item) : M σ (Env → M σ (Array Va
       for i in is do out ← i env out
       return out
 
-partial def object (p : Place σ) (ps : List Syntax.Property) : M σ (Code σ) := do
+partial def object (p : Place σ) (ps : List Facts.Syntax.Property) : M σ (Code σ) := do
   let w := p.world
   let r := w.rt
   let isPlain := ps.all fun | .value (.name x) _ => x != "__proto__" && (indexOfName x).isNone | _ => false

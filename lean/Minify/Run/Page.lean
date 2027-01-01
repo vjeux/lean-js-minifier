@@ -1,5 +1,5 @@
 import Minify.Run.Same
-import Minify.Source
+import Facts.Source
 import Run.Test262
 
 /-!
@@ -15,6 +15,7 @@ This is no browser. What a browser has and this page hasn't stops the run (spec 
 namespace Minify.Page
 
 open Ecma Ecma.Machine Ecma.Notation
+open Facts (Source)
 
 /-! ## What this page doesn't know
 

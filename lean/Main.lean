@@ -7,6 +7,7 @@ import Minify.Click
 -/
 
 open Minify
+open Facts (Source)
 
 def usage : String :=
   "usage: lean-js-minifier <input.js> [-o <output.js>] [--page print|button] [--report]\n" ++

@@ -1,8 +1,8 @@
 import Minify.Search.Compute
 import Minify.Search.Finish
-import Minify.Syntax.Parse
-import Minify.Syntax.PrintTokens
-import Minify.Syntax.Read
+import Facts.Syntax.Parse
+import Facts.Syntax.PrintTokens
+import Facts.Syntax.Read
 
 /-!
 # What the search proposes
@@ -13,7 +13,8 @@ decides about each.
 
 namespace Minify.Search
 
-open Minify.Syntax
+open Facts.Syntax
+open Facts (Source)
 
 /-- The view of a source that is a script. -/
 def viewOfSource (src : Source) : Option (Ecma.ParseNode × Script) :=

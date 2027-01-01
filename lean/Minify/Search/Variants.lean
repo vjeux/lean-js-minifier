@@ -9,7 +9,8 @@ variables become one. Most of these change what a script does. The search throws
 
 namespace Minify.Search
 
-open Minify.Syntax
+open Facts.Syntax
+open Facts (Source)
 
 /-- What a change was. One that the check refused isn't tried again. -/
 inductive Change where
@@ -30,36 +31,6 @@ instance : Applicative Vary where
   seq f a := let a := a (); ⟨f.this a.this, f.others.map (fun (c, g) => (c, g a.this)) ++ a.others.map fun (c, x) => (c, f.this x)⟩
 
 instance {α : Type} [Inhabited α] : Inhabited (Vary α) := ⟨⟨default, []⟩⟩
-
-mutual
-partial def mapVisit (f : Expr → Expr) : Visit Id where
-  expr := mapExpr f
-  stmt s := (mapVisit f).inStmt s
-  stmts ss := ss.map (mapVisit f).inStmt
-  target
-    | .name x => .name x
-    | e => (mapVisit f).inExpr e
-partial def mapExpr (f : Expr → Expr) (e : Expr) : Expr := f ((mapVisit f).inExpr e)
-end
-
-/-- A script with every expression changed, those inside of others first. -/
-def mapped (f : Expr → Expr) (ss : Script) : Script := ss.map (mapVisit f).inStmt
-
-mutual
-partial def gatherVisit {α : Type} (f : Expr → List α) : Visit (StateM (Array α)) where
-  expr := gatherExpr f
-  stmt s := (gatherVisit f).inStmt s
-  stmts ss := ss.mapM (gatherVisit f).inStmt
-  target
-    | .name x => pure (.name x)
-    | e => (gatherVisit f).inExpr e
-partial def gatherExpr {α : Type} (f : Expr → List α) (e : Expr) : StateM (Array α) Expr := do
-  modify (· ++ (f e).toArray)
-  (gatherVisit f).inExpr e
-end
-
-/-- What is found in all expressions of a script. -/
-def gathered {α : Type} (f : Expr → List α) (ss : Script) : Array α := ((ss.forM fun s => discard ((gatherVisit f).inStmt s)).run #[]).2
 
 mutual
 partial def readsVisit (x : String) (by_ : Nat → Option Expr) : Visit (StateM Nat) where
@@ -526,7 +497,7 @@ def mergedVariables (ss : Script) (scopes : Scopes) : List Script :=
 
 /-- What stands more than once, as a variable. -/
 def shared (c : Ctx) (ss : Script) : List Script :=
-  let key (e : Expr) : String := Source.toText (Minify.Syntax.print [.expr e])
+  let key (e : Expr) : String := Source.toText (Facts.Syntax.print [.expr e])
   let isGood (e : Expr) : Bool := match e with
     | .str s => s.length ≥ 3
     | .name x => c.usage.writesOf x == 0 && x.length ≥ 4 && x != "arguments" && x != "undefined"
@@ -545,7 +516,7 @@ def shared (c : Ctx) (ss : Script) : List Script :=
 
 /-- What is done more than once, as a function. -/
 def outlined (ss : Script) : List Script :=
-  let key (e : Expr) : String := Source.toText (Minify.Syntax.print [.expr e])
+  let key (e : Expr) : String := Source.toText (Facts.Syntax.print [.expr e])
   let found := gathered (fun e => match e with
     | .assign .. | .call .. | .template .. | .binary .. | .cond .. | .object _ | .array _ | .new .. => let k := key e; if k.length ≥ 10 then [(k, e)] else []
     | _ => []) ss
@@ -566,7 +537,7 @@ def rerouted (c : Ctx) (ss : Script) : List Script :=
 /-- A variable in the place of something that could have its value. -/
 def reused (scopes : Scopes) (ss : Script) : List Script :=
   let parts := (gathered (fun e => match e with
-    | .member .. | .call .. | .binary .. | .cond .. | .assign .. => if (Minify.Syntax.print [.expr e]).length ≤ 60 then [e] else []
+    | .member .. | .call .. | .binary .. | .cond .. | .assign .. => if (Facts.Syntax.print [.expr e]).length ≤ 60 then [e] else []
     | _ => []) ss).toList.eraseDups
   let names := scopes.order.toList
   if parts.length * names.length > 2000 then [] else

@@ -9,7 +9,8 @@ What makes a script shorter without changing its shape: where the variables are 
 
 namespace Minify.Search
 
-open Minify.Syntax
+open Facts.Syntax
+open Facts (Source)
 
 /-! ## Before the names -/
 
@@ -32,7 +33,7 @@ def blanked (ss : Script) : Script := ss.map (blankVisit ()).inStmt
 
 /-! ## Texts -/
 
-def sizeOfExpr (e : Expr) : Nat := (Minify.Syntax.print [.expr e]).length
+def sizeOfExpr (e : Expr) : Nat := (Facts.Syntax.print [.expr e]).length
 
 /-- Whether an expression is a String for sure. -/
 partial def isText : Expr → Bool
@@ -98,7 +99,7 @@ end
 
 /-! ## Where variables are declared -/
 
-def sizeOfStmts (ss : List Stmt) : Nat := (Minify.Syntax.print ss).length
+def sizeOfStmts (ss : List Stmt) : Nat := (Facts.Syntax.print ss).length
 
 
 /-- The assignment to a variable of the list that an expression does before anything else, and the expression without it. -/

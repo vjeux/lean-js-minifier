@@ -1,6 +1,6 @@
 import Std.Data.HashMap
 import Minify.Run.Page
-import Minify.Syntax.PrintTokens
+import Facts.Syntax.PrintTokens
 
 /-!
 # What a script comes to
@@ -11,7 +11,8 @@ everywhere in the search, nothing here is trusted.
 
 namespace Minify.Search
 
-open Ecma Minify.Syntax
+open Ecma Facts.Syntax
+open Facts (Source)
 
 /-- The text of a String as a literal between the quotes `q`. -/
 def quotedBy (q : Nat) (us : List Nat) : List Nat :=

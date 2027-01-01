@@ -12,7 +12,8 @@ What comes out carries the answer of the check, so the theorem of a page needs t
 
 namespace Minify.Search
 
-open Minify.Syntax
+open Facts.Syntax
+open Facts (Source)
 
 /-- The given script, or one that the check said yes to. -/
 def Checked (is : Source → Bool) (src : Source) : Type := { out : Source // out = src ∨ is out = true }

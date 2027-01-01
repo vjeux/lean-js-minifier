@@ -11,7 +11,8 @@ Nothing here is trusted: getters, conversions that call a method, and errors are
 
 namespace Minify.Search
 
-open Minify.Syntax
+open Facts.Syntax
+open Facts (Source)
 
 /-! ## Variables -/
 

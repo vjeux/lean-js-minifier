@@ -13,6 +13,8 @@ asks for nothing. For any other script `minify` returns its input.
 
 namespace Minify
 
+open Facts (Source)
+
 /-- How many steps of the standard a run may take. No proof looks at the number. -/
 @[irreducible] def budget : Nat := 100000000
 

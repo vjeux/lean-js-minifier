@@ -13,6 +13,7 @@ The script finds the button with `document.getElementById("button")`, listens wi
 namespace Minify.Click
 
 open Ecma Ecma.Machine Ecma.Notation
+open Facts (Source)
 
 def v (x : Name) : Expr := .var x
 def undef : Expr := .lit .undefined

@@ -11,7 +11,7 @@ relaxedAutoImplicit = false
 [[require]]
 name = "lean-web-facts"
 git = "https://github.com/vjeux/lean-web-facts"
-rev = "de13a60d3c29b751dd57c57b23a2a40368708c08"
+rev = "b371c15421e0c3d9c80f11585b01f4cac7fcb167"
 
 # The minifier and its proofs: every module of lean/Minify.
 [[lean_lib]]

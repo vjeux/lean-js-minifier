@@ -965,7 +965,7 @@ def parseIntOf (s : String) (radix : Float) : Float :=
   if radix < 2 || radix > 36 then nan else
   let ds := cs.takeWhile fun c => digitOf c < radix
   if ds.isEmpty then nan else
-  let x := Syntax.floatOf (ds.foldl (fun n c => n * radix + digitOf c) 0) 0
+  let x := Facts.Syntax.floatOf (ds.foldl (fun n c => n * radix + digitOf c) 0) 0
   if neg then -x else x
 
 def parseInt : Body := fun _ r _ args => do return .num (parseIntOf (← r.toStr (arg args 0)) (← r.num (arg args 1)))

@@ -11,7 +11,8 @@ FR4). The number of steps depends on the script alone, and not on the time or on
 
 namespace Minify.Search
 
-open Minify.Syntax
+open Facts.Syntax
+open Facts (Source)
 
 /-- What a search is about: the page, and what the given script shows there. -/
 structure Goal where

@@ -13,7 +13,8 @@ They expect names of their own for all variables (`resolve`), and give a script 
 
 namespace Minify.Search
 
-open Minify.Syntax
+open Facts.Syntax
+open Facts (Source)
 
 /-- What the rewrites take for granted. -/
 structure Liberties where
@@ -474,8 +475,8 @@ def folded (op : BinaryOp) (x y : Float) : Option Expr := do
     | _ => none
   guard r.isFinite
   let e := negative r
-  let before := (Minify.Syntax.print [.expr (.binary op (negative x) (negative y))]).length
-  guard ((Minify.Syntax.print [.expr e]).length ≤ before)
+  let before := (Facts.Syntax.print [.expr (.binary op (negative x) (negative y))]).length
+  guard ((Facts.Syntax.print [.expr e]).length ≤ before)
   return e
 where
   toU (x : Float) : UInt32 := (x.toInt64.toInt % 4294967296).toNat.toUInt32
@@ -771,7 +772,7 @@ partial def shortStmt (isOwn : String → Bool) (s : Stmt) : Stmt := (shortVisit
 end
 
 /-- How long an expression is when its variables have short names. -/
-def measured (c : Ctx) (e : Expr) : Nat := (Minify.Syntax.print [.expr (short (fun x => c.usage.writesOf x + c.usage.updatesOf x > 0) e)]).length
+def measured (c : Ctx) (e : Expr) : Nat := (Facts.Syntax.print [.expr (short (fun x => c.usage.writesOf x + c.usage.updatesOf x > 0) e)]).length
 
 /-- The expressions that a statement evaluates first, and the statement without some of them. -/
 def headOf : Stmt → Option (List Expr × (List Expr → List Stmt))
@@ -1172,7 +1173,7 @@ partial def settingStmt (s : Stmt) : StateM (Array (String × Expr)) Unit := do
   | s => discard ((settingVisit ()).inStmt s)
 end
 
-def lengthOf (e : Expr) : Nat := (Minify.Syntax.print [.expr (.seq [e])]).length - 2
+def lengthOf (e : Expr) : Nat := (Facts.Syntax.print [.expr (.seq [e])]).length - 2
 
 /-- Functions that are used once, and constants that are shorter than their names, in the places of their uses. -/
 def inlined (c : Ctx) (ss : Script) : Script := Id.run do

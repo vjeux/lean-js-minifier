@@ -1,19 +1,19 @@
+import Facts.Syntax.Check
+import Facts.Syntax.PrintTokens
+import Facts.Syntax.Random
+import Facts.Syntax.Sketch
 import Minify.Click
-import Minify.Syntax.Check
-import Minify.Syntax.PrintTokens
-import Minify.Syntax.Random
-import Minify.Syntax.Sketch
 
 /-!
 # Checks
 
 `lake exe minify-check text <file.js>…` prints the tokens of each file with the shortest separators and
-runs the check of spec 050 FR7 on the result. That is what transformation T1 (spec 040 FR2) will do; it
+compares the trees (spec 050 FR7). That is what transformation T1 (spec 040 FR2) will do; it
 has no theorem yet, so the minifier doesn't use it. For each file it says how many bytes the output has
 and whether its tree is the input's. An output with another tree is written beside the file.
 
-`lake exe minify-check view <file.js>…` reads each file into the typed tree that the search works on, prints that, and compares what was printed with the file (spec 050 FR2).
-`lake exe minify-check trees <how many>` does the same with random trees, which have every operator in every place of the others (spec 050 FR3, FR4).
+`lake exe minify-check view <file.js>…` reads each file into the typed tree that the search works on, prints that, and compares what was printed with the file (lean-web-facts spec 050 FR2).
+`lake exe minify-check trees <how many>` does the same with random trees, which have every operator in every place of the others (lean-web-facts spec 050 FR3, FR4).
 
 `lake exe minify-check quick <file.js>…` runs each script with the evaluator of the search and with the machine, and compares what they show (spec 040 FR4).
 
@@ -21,7 +21,8 @@ and whether its tree is the input's. An output with another tree is written besi
 often the visitor clicks. The answer has to be yes for a file whose name begins with `same`, and no for the others.
 -/
 
-open Minify Minify.Syntax
+open Minify Facts.Syntax
+open Facts (Source)
 
 /-- The size of a source in UTF-8. -/
 def bytes (src : Source) : Nat := (Source.toText src).utf8ByteSize

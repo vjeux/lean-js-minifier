@@ -1,6 +1,7 @@
 import Ecma.Gen.Es2026.AnnexB.Program
 import Ecma.Utf16
-import Minify.Syntax.Print
+import Facts.Syntax.Print
+import Facts.Syntax.Walk
 import Std.Data.HashMap
 import Std.Data.HashSet
 
@@ -16,7 +17,8 @@ Nothing here is trusted: it goes by the text of the script alone, and whether th
 
 namespace Minify.Search
 
-open Ecma Minify.Syntax
+open Ecma Facts.Syntax
+open Facts (Source)
 
 abbrev Names := Std.HashMap String String
 abbrev NameSet := Std.HashSet String

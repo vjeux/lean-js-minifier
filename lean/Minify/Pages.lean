@@ -9,6 +9,8 @@ import Minify.Search.Certify
 
 namespace Minify
 
+open Facts (Source)
+
 /-- A page that waits for its visitor, in the engine of each browser, how its states are copied, and how the quick evaluator of the search shows it to a script. -/
 structure Pages where
   watch : (p : EcmaEngine.Profile) → p ∈ Page.browsers → Watch p
