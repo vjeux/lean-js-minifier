@@ -1,5 +1,4 @@
-import Minify.Search.Climb
-import Minify.Search.Proposals
+import Minify.Search.Separate
 
 /-!
 # The best script that passes the check
@@ -95,7 +94,13 @@ def best (page : Quick.Page) (is : Source → Bool) (shown : Option Shown) (src 
         let naming : Naming := { properties := .only (ownNames g (resolve view).1) }
         if let some first := g.try_ naming (src.length + 1) view then
           let before ← get
-          improve g naming first false [] 6
+          let first := if first.size < large then first else swept g naming first
+          match byParts g view answers with
+          | some joined =>
+            improve g afterParts joined false [] 2
+            -- The whole at once can be better for a small script, and takes too long for a large one.
+            if first.size < 1500 then improve g naming first false [] 6
+          | none => improve g naming first false [] 6
           -- A script that only prints can get shorter, too.
           for out in printers.take 1 do
             if let some (_, view) := viewOfSource out then
