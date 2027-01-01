@@ -97,21 +97,6 @@ def differ (σ τ : EcmaEngine.Store) : Array Nat := (Array.range σ.size).filte
 
 /-! ## The ground -/
 
-/-- Where the ground is in a store: in the page's own, or in a copy. -/
-structure Place' where
-  /-- the store with nothing but the ground -/
-  store : EcmaEngine.Store
-  /-- the address of each of its cells, by number -/
-  addresses : Array Nat
-  /-- and the numbers by address, for the cells that have one -/
-  numbers : Array (Option Nat)
-  back : Array Nat
-
-/-- The cells that were there before the script. -/
-structure Ground where
-  inPage : Place'
-  inCopy : Place'
-
 /-- The cells that can be reached, in the order in which they are, and the number of each. `none` where a cell is not reached. -/
 partial def reach (σ : EcmaEngine.Store) (roots : List Ref) : Array Nat × Array (Option Nat) := Id.run do
   let mut order : Array Nat := #[]
@@ -132,12 +117,15 @@ partial def reach (σ : EcmaEngine.Store) (roots : List Ref) : Array Nat × Arra
     i := i + 1
   return (order, number)
 
-def groundOf (σ : EcmaEngine.Store) (roots : List Ref) : Ground :=
+/-- The cells that were there before the script, and where they are in the page. -/
+structure Grounded where
+  ground : Exact.Ground
+  inPage : ground.Place
+
+def groundOf (σ : EcmaEngine.Store) (roots : List Ref) : Option Grounded := do
   let (order, number) := reach σ roots
-  let cells := (order.toList.filterMap σ.cell?).map (movedCell fun r => (number[r]?.join).getD r)
-  let n := order.size
-  { inPage := { store := σ, addresses := order, numbers := number, back := number.map fun i => i.getD n }
-    inCopy := { store := storeOf cells, addresses := .range n, numbers := (Array.range n).map some, back := .range n } }
+  let ground ← Exact.Ground.of (storeOf ((order.toList.filterMap σ.cell?).map (movedCell fun r => (number[r]?.join).getD r)))
+  return { ground, inPage := ← ground.placed ⟨order, number.map fun i => i.getD order.size⟩ σ }
 
 /-! ## States -/
 
@@ -170,14 +158,17 @@ structure Copy (W : Watch p) where
   state : W.State
   /-- The cells of the ground that are different, by number. The other cells of the state come after the ground. -/
   changed : Array Nat
-  /-- Where the cells are in the state that was copied. -/
+  /-- Where these are in the state that was copied. -/
   table : Exact.Table
 
 /-- The copy of a state. `here` says where the ground is in it. -/
-def copy (C : Copies W) (ground : Ground) (here : Place') (a : W.State) : Copy W := Id.run do
+def copy (C : Copies W) {ground : Exact.Ground} (here : ground.Place) (a : W.State) : Copy W := Id.run do
   let σ := a.store
-  let n := here.addresses.size
-  let changed := ((differ here.store σ).filterMap fun r => (here.numbers[r]?.join).map (·, r)).qsort fun a b => a.1 < b.1
+  let n := ground.store.size
+  let m := here.store.size
+  -- the number of a cell of the ground
+  let known := fun (r : Nat) => if r < m && here.number r < n then some (here.number r) else none
+  let changed := ((differ here.store σ).filterMap fun r => (known r).map (·, r)).qsort fun a b => a.1 < b.1
   -- the other cells, in the order in which they are reached
   let mut order : Array Nat := #[]
   let mut number : Std.HashMap Nat Nat := {}
@@ -186,31 +177,31 @@ def copy (C : Copies W) (ground : Ground) (here : Place') (a : W.State) : Copy W
   repeat
     for r in todo do
       let r : Nat := r
-      if r < σ.size && (here.numbers[r]?.join).isNone && !number.contains r then
+      if r < σ.size && (known r).isNone && !number.contains r then
         number := number.insert r (n + order.size)
         order := order.push r
     let some r := order[i]? | break
     todo := ((σ.cell? r).map refsOfCell).getD []
     i := i + 1
-  let f := fun (r : Nat) => ((here.numbers[r]?.join) <|> number[r]?).getD r
-  let mut τ := ground.inCopy.store
+  let f := fun (r : Nat) => (known r <|> number[r]?).getD r
+  let mut τ := ground.store
   let mut different : Array Nat := #[]
   for (j, r) in changed do
     if let some c := σ.cell? r then
       let c := movedCell f c
-      if decide (ground.inCopy.store.cell? j ≠ some c) then
+      if decide (ground.store.cell? j ≠ some c) then
         τ := τ.change (fun _ => c) j
         different := different.push j
   for r in order do
     if let some c := σ.cell? r then τ := (τ.add (movedCell f c)).2
-  let back := order.zipIdx.foldl (fun (back : Array Nat) (r, i) => back.set! r (n + i)) (here.back ++ Array.replicate (σ.size - here.back.size) σ.size)
+  let back := order.zipIdx.foldl (fun (back : Array Nat) (r, i) => back.set! (r - m) i) (Array.replicate (σ.size - m) order.size)
   return {
     state := { frames := a.frames.map (movedFrame f), context := a.context.map f, agent := f a.agent, store := τ, host := C.moved f a.host }
     changed := different
-    table := ⟨here.addresses ++ order, back⟩ }
+    table := ⟨order.map (· - m), back⟩ }
 
 /-- The numbers of the cells in a copy that aren't as in the ground. -/
-def Copy.own (x : Copy W) (ground : Ground) : Array Nat := x.changed ++ Array.range' ground.inCopy.addresses.size (x.state.store.size - ground.inCopy.addresses.size)
+def Copy.own (x : Copy W) (ground : Exact.Ground) : Array Nat := x.changed ++ Array.range' ground.store.size (x.state.store.size - ground.store.size)
 
 /-! ## What is in a state -/
 
@@ -271,7 +262,7 @@ def addCell (isText : Ref → Bool) (c : Content) (x : Cell) : Content := Id.run
   for f in x.suspended do c := c.addFrame isText f
   return c
 
-def addCopy (C : Copies W) (ground : Ground) (isText : Ref → Bool) (c : Content) (x : Copy W) : Content := Id.run do
+def addCopy (C : Copies W) (ground : Exact.Ground) (isText : Ref → Bool) (c : Content) (x : Copy W) : Content := Id.run do
   let a := x.state
   let mut c := c.tag a.agent
   for r in a.context do c := c.tag r
@@ -322,7 +313,7 @@ def putCell (c : Cell) : Put Cell := do
     | b => return (k, b)
   return cellOf c.kind fields elems props bindings (← c.suspended.mapM (putFrame g))
 
-def putCopy (ground : Ground) (x : Copy W) : Put (Copy W) := do
+def putCopy (ground : Exact.Ground) (x : Copy W) : Put (Copy W) := do
   let frames ← x.state.frames.mapM (putFrame g)
   let mut σ := x.state.store
   for i in x.own ground do

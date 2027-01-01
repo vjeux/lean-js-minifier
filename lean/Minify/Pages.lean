@@ -27,11 +27,11 @@ either ends because the model gives up. -/
 def Same (W : Pages) (src out : Source) : Prop :=
   ∀ p hp, (W.watch p hp).page.Interchangeable ((W.watch p hp).page.start src) ((W.watch p hp).page.start out)
 
-/-- A page with a script in one engine, and where it waits for the first time. -/
+/-- A page with a script in one engine, and where it waits for the first time. What the search goes by has the cells that were there before the script. -/
 structure Loaded where
   p : EcmaEngine.Profile
   watch : Watch p
-  setting : Search.Setting watch
+  setting : Option (Search.Setting watch)
   waiting : Option watch.Conf
 
 def load (W : Pages) (src : Source) (p : EcmaEngine.Profile) (hp : p ∈ Page.browsers) : Loaded :=
@@ -44,25 +44,27 @@ def loadAll (W : Pages) (src : Source) : List Loaded := (Page.browsers.attach.ma
 
 /-- Whether a certificate is found for another script, and fits. The answer is how many states the page has with both, or why there is none. -/
 def Loaded.compare (l : Loaded) (out : Source) : Except Search.Failure Nat :=
-  match l.waiting, l.watch.comesTo budget (l.watch.page.start out) with
-  | some w, some v => match Search.certify l.setting mostStates w v with
-    | .ok cert => match l.watch.verify budget w v cert with
+  match l.setting, l.waiting, l.watch.comesTo budget (l.watch.page.start out) with
+  | some S, some w, some v => match Search.certify S mostStates w v with
+    | .ok cert => match l.watch.verify S.inPage budget w v cert with
       | true => .ok cert.places.size
       | false => .error (.stopped "the certificate doesn't fit")
     | .error why => .error why
-  | none, _ => .error (.stopped "the page never waits with the first script")
-  | some _, none => .error (.stopped "the page never waits with the second script")
+  | none, _, _ => .error (.stopped "some cell leads out of the page")
+  | some _, none, _ => .error (.stopped "the page never waits with the first script")
+  | some _, some _, none => .error (.stopped "the page never waits with the second script")
 
 theorem compare_sound {W : Pages} {src out : Source} {p : EcmaEngine.Profile} {hp : p ∈ Page.browsers} {n : Nat} (h : (W.load src p hp).compare out = .ok n) :
     (W.watch p hp).page.Interchangeable ((W.watch p hp).page.start src) ((W.watch p hp).page.start out) := by
   unfold Loaded.compare at h
   split at h
-  · next w v hw hv =>
+  · next S w v _ hw hv =>
     split at h
     · split at h
       · next hc => exact Watch.verify_sound (Watch.comesTo_sound hw) (Watch.comesTo_sound hv) hc
       · cases h
     · cases h
+  · cases h
   · cases h
   · cases h
 

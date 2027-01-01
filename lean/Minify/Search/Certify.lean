@@ -91,16 +91,19 @@ def isString (K : Knowledge sorts) (r : Ref) : Bool := match K.shape r with
 /-- What the search goes by: how the host's state is copied, what all states have in common, and how many steps a run can have. -/
 structure Setting (W : Watch p) where
   copies : Copies W
-  ground : Ground
+  ground : Exact.Ground
+  inPage : ground.Place
   budget : Nat
 
 /-- The ground of a page is what there is when its script begins. -/
-def settingOf (C : Copies W) (budget : Nat) (c : W.Conf) : Setting W := { copies := C, budget, ground := groundOf c.store (rootsOf C (ofConf C c)) }
+def settingOf (C : Copies W) (budget : Nat) (c : W.Conf) : Option (Setting W) := do
+  let g ← groundOf c.store (rootsOf C (ofConf C c))
+  return { copies := C, budget, ground := g.ground, inPage := g.inPage }
 
 /-- `here` says where the ground is in both states. -/
-def Setting.two (S : Setting W) (here : Place') (K : Knowledge sorts) (a b : W.State) : Two W :=
-  let one := copy S.copies S.ground here a
-  let two := copy S.copies S.ground here b
+def Setting.two (S : Setting W) (here : S.ground.Place) (K : Knowledge sorts) (a b : W.State) : Two W :=
+  let one := copy S.copies here a
+  let two := copy S.copies here b
   { one, two, content := (({} : Content).addCopy S.copies S.ground (isString K) one).addCopy S.copies S.ground (isString K) two }
 
 /-- The cases of an event, with the states that it leads to and what is known there. `first` is where the first script came to, when it is the second one's turn. `n` is the number
@@ -115,7 +118,7 @@ partial def casesOf (S : Setting W) (b : W.State) (x : W.Event) (K : Knowledge s
       casesOf S b x K n depth (some (ofSmall w, W.said w.host)) c
     | some (a, said) =>
       if said ≠ W.said w.host then throw (.different "log")
-      return .leaf (S.two S.ground.inCopy K a (ofSmall w), K)
+      return .leaf (S.two S.ground.itself K a (ofSmall w), K)
   | .lacks c op args =>
     let some shapes := Knowledge.shapesOf (M := Page.M p) K args | throw (.stopped "something is unknown that nothing is known of")
     if op.asks shapes then
@@ -152,7 +155,7 @@ def Draft.isSame (d e : Draft W) : Bool :=
 def Draft.unknowns (d : Draft W) : List (Nat × Shape) := d.shapes.toList.zipIdx.map fun (s, i) => (base + i, s)
 
 /-- A state of the list from one that the page comes to. -/
-def draft (ground : Ground) (u : Unknown) (t : Two W) : Draft W :=
+def draft (ground : Exact.Ground) (u : Unknown) (t : Two W) : Draft W :=
   let g := fun i => u.places[i]?.map fun n => Val.sym (base + n)
   if u.places.isEmpty then { shapes := #[], one := t.one.state, two := t.two.state, content := t.content } else
     let (one, n) := (putCopy g ground t.one).run 0
@@ -183,9 +186,16 @@ def Draft.values (d : Draft W) (K : Knowledge sorts) (s : Content) : Option Valu
     guard fits
     v.language?
 
-/-- One shape for what has either, and a longer one than both when a String gets longer. -/
+/-- The Numbers up to here are all integers that follow on each other. -/
+def farthest : Int := 9007199254740992
+
+/-- One shape for what has either, and a wider one than both when a String gets longer, or a Number that is an integer greater or less than it was. -/
 def shapeOfBoth : Shape → Shape → Shape
   | .string n, .string m => if m ≤ n then .string n else .string (max (2 * n) m)
+  | .whole a b, .whole c d =>
+    .whole (match a, c with | some a, some c => if a ≤ c then some a else if -farthest ≤ c then some (-farthest) else none | _, _ => none)
+      (match b, d with | some b, some d => if d ≤ b then some b else if d ≤ farthest then some farthest else none | _, _ => none)
+  | .whole _ _, .number => .number
   | s, _ => s
 
 /-- What has to be unknown beside, when a state comes that is none of the list: what has an unknown in it, and what had more than `limit` values until now. Two places have the same
@@ -235,7 +245,7 @@ def mapCases {m : Type → Type} [Monad m] {α β : Type} (f : α → m β) : Ca
 abbrev Opened := Std.HashMap UInt64 Unknown
 
 /-- Where the page is when it comes to a state: one of the list, or a new one at its end. -/
-def settle (ground : Ground) (opened : Opened) (limit : Nat) : Two W × Knowledge sorts → StateT (Array (Draft W)) (Except Gap) Watch.Turn := fun (t, K) => do
+def settle (ground : Exact.Ground) (opened : Opened) (limit : Nat) : Two W × Knowledge sorts → StateT (Array (Draft W)) (Except Gap) Watch.Turn := fun (t, K) => do
   let list ← get
   for d in list, i in [0:list.size] do
     if let some values := d.values K t.content then return { next := i, tableOne := t.one.table, tableTwo := t.two.table, values }
@@ -303,7 +313,7 @@ def closeWith (S : Setting W) (limit most : Nat) (t : Two W) : (rounds : Nat) �
 /-- A certificate for two scripts from where the page waits for the first time. If a Number with few values is taken for any Number, something can look possible that isn't. So the
 search tries again with more of them. -/
 def certify (S : Setting W) (most : Nat) (c d : W.Conf) : Except Failure W.Certificate :=
-  let t := S.two S.ground.inPage Knowledge.nothing (ofConf S.copies c) (ofConf S.copies d)
+  let t := S.two S.inPage Knowledge.nothing (ofConf S.copies c) (ofConf S.copies d)
   let try_ := fun limit => closeWith S limit most t 32 {}
   ((tryCatch (try_ 2) fun _ => tryCatch (try_ 8) fun _ => try_ most).run.run #[]).1
 

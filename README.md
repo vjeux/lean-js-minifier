@@ -2,7 +2,7 @@
 
 A JavaScript minifier written in Lean. The goal is an output smaller than that of every other minifier, with a theorem that it behaves exactly as the input does, by the semantics of ECMA-262 that [lean-web](https://github.com/vjeux/lean-web) runs. Lean's kernel checks the theorem. What holds in every run of a program is proved in a library of its own, [lean-web-facts](https://github.com/vjeux/lean-web-facts), which has the syntax tree and the printer, too.
 
-**Status: an experiment, started on Dec 31 2026. It does nothing for a web site yet: scripts that use the browser come out as they are, but for a small page with a button.**
+**Status: an experiment, started on Dec 31 2026. It does nothing for a web site yet: scripts that use the browser come out as they are, but for a small page with a button. And it is greedy: the search takes up to 37 GB of memory for a script of 1.4 KB at the moment.**
 
 ## What works
 
@@ -57,6 +57,12 @@ A condition on what isn't known, as `if (count > 10)`, gives one run for each an
 
 The check says yes to the outputs of all four other minifiers, too.
 
+### The same page on the DOM
+
+`--page dom` is the same page, but on the DOM of lean-web, which runs the steps of the web's own standards: Infra, Web IDL, DOM, HTML, URL and Encoding. The visitor can click any element, and what one sees is the document. `theorem Minify.Dom.minify_correct` says the same of it: for any number of clicks on any element the document looks the same, and the same errors are reported.
+
+It's slow, since each click takes some 7,700 steps of these standards. Its two elements have no behavior of HTML yet, and a script that asks for `setTimeout`, `fetch`, `innerHTML` or `style` comes out as it is.
+
 ### How short scripts are found
 
 The search works on a typed tree of the script. It brings that into a simple form first: a list of variables for each function, sequences and `?:` instead of statements, arrow functions, everything that is used once in the place of its use. Then it changes one thing after the other, mostly things that no other minifier would dare to change: it leaves out a part, puts a constant or a part in the place of a whole, makes one of two variables or of two functions. Nearly all of these are wrong. A quick evaluator, which is written for this and not proved to be right, throws those out within a fraction of a millisecond each. What is left at the end has to pass the check.
@@ -74,8 +80,8 @@ Still taken from lean-web's model of an engine, so a script that shows one of th
 
 ## What comes next
 
-- **More that is known of unknowns.** That a count is a whole number, for instance: `count > 10` and `!(count <= 10)` are not the same for *NaN*, so that pair is refused today. Lists and objects of which the size isn't known, and the built-in functions that stop a run when they get an unknown.
-- **A real page**: more than one button, events, elements that a script makes, timers, the network.
+- **More that is known of unknowns.** Texts that the visitor types, lists and objects of which the size isn't known, and the built-in functions that stop a run when they get an unknown.
+- **More of a page**: elements with the behavior of HTML, elements that a script makes, promises, timers, the network.
 
 The specs say how it is going to work: [architecture](specs/001-architecture/spec.md), [rules](specs/002-project-rules/spec.md), [equivalence](specs/010-observational-equivalence/spec.md), [the abstract interpreter](specs/030-abstract-interpreter/spec.md), [transformations](specs/040-transformations/spec.md), [what they claim, and the command line](specs/050-syntax-and-printing/spec.md), [benchmarks](specs/060-benchmarks-and-conformance/spec.md), [milestones](specs/070-milestones-and-lanes/spec.md). Most of what they ask for doesn't exist yet and is marked TODO there. The library has its own: [relations between runs](https://github.com/vjeux/lean-web-facts/blob/main/specs/020-machine-relations/spec.md), [facts](https://github.com/vjeux/lean-web-facts/blob/main/specs/025-facts-library/spec.md), [syntax and printing](https://github.com/vjeux/lean-web-facts/blob/main/specs/050-syntax-and-printing/spec.md).
 
