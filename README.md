@@ -24,12 +24,16 @@ The 53 bytes are what the program prints: it has no input, so its answers are kn
 
 `lake exe lean-js-minifier tests/click/toggle.js --page button` minifies a script for a page with one button, whose visitor clicks as often as they like. `theorem Minify.Click.minify_correct` says that the output shows the same as the input for **any number of clicks**, in the model of each of the three engines, on the same three axioms.
 
-It works like a proof by induction. A page that waits for its visitor is in some state. One click is run from each state, with both scripts: they have to show the same, and to come to a state that is on the list. Then that goes on for ever. The page is never quite in a state again, since each click leaves garbage and puts new objects elsewhere in memory. So it is proved, of the steps of the standard themselves, that no program can tell (`theorem Facts.plainStep_goes`).
+It works like a proof by induction. A page that waits for its visitor is in some state. One click is run from each state, with both scripts: they have to show the same, and to come to a state that is on the list. Then that goes on for ever. The page is never quite in a state again, since each click leaves garbage and puts new objects elsewhere in memory. So it is proved, of the steps of the standard themselves, that no program can tell (`theorem Facts.step_goes`).
 
-- `tests/click/toggle.js`, a switch that is on or off, 353 bytes: **Terser and UglifyJS 138**, here 144, Closure Compiler (advanced) 144, esbuild 149. The check says yes to the output of each of them.
-- `tests/click/counter.js`, a button that counts its clicks: comes out as it is. Its count never comes back, so its states can't be listed. That needs a state in which the count is *some number*.
+The states of a counter never come back: its count is another one after each click. So a state can have unknowns in it, and "the count is some number" is one state. One click from there is run with the number unknown. Both scripts have to show the same text of it, and to come to the same state again, with the count plus 1. Then that is so for every number.
 
-The page is written by hand and knows `document.getElementById("button")`, `addEventListener("click", …)` and `textContent = …`. `lake exe minify-check click tests/click/toggle.js tests/click/toggle/*.js` compares the switch with scripts that are the same and with six that are not.
+- `tests/click/toggle.js`, a switch that is on or off, 353 bytes: **Terser and UglifyJS 138**, here 144, Closure Compiler (advanced) 144, esbuild 149.
+- `tests/click/counter.js`, a button that counts its clicks, 355 bytes: **Terser, UglifyJS and Closure Compiler (advanced) 146**, here 150, esbuild 158.
+
+The check says yes to the outputs of all four other minifiers, too. What is missing here are only ways to write the same shorter, such as `e+=1` for `e=e+1`.
+
+The page is written by hand and knows `document.getElementById("button")`, `addEventListener("click", …)` and `textContent = …`. `lake exe minify-check click tests/click/counter.js tests/click/counter/*.js` compares the counter with a script that is the same and with five that are not, one of which shows its difference after 9007199254740991 clicks. `tests/click/toggle` has the same for the switch.
 
 ## What it leaves alone, and what is still wrong
 
@@ -42,8 +46,9 @@ Still taken from lean-web's model of an engine, so a script that shows one of th
 
 ## What comes next
 
-- **States with unknowns.** The click counter needs a state in which the count is some number, and a click proved for every number. Runs with unknowns in the place of what comes from outside need the same ([spec 020](specs/020-machine-relations/spec.md) FR8, FR9). That is proved for the machine's store and for 107 of its 200 primitives, and not yet for its conditions and steps.
-- **The rest of the machine.** Up to addresses and garbage, the steps that the two scripts of `tests/click` take have their proof. A script that takes another step comes out as it is.
+- **More that is known of unknowns.** Today an unknown is some Number or some String, and a condition that depends on which one it is (`count > 10`) is refused. That needs runs that split into cases, and lists and objects of which the size isn't known.
+- **The same text written in another way.** `"Clicked " + n + " times"` and a template literal give the same String in another order of steps, and the check doesn't see that yet.
+- **A library of its own.** What is proved of every run of a program is in `lean/Facts`, apart from the minifier ([spec 025](specs/025-facts-library/spec.md)), for other tools that need to know it.
 - **A real page**: more than one button, events, elements that a script makes, timers, the network.
 
 The specs say how it is going to work: [architecture](specs/001-architecture/spec.md), [rules](specs/002-project-rules/spec.md), [equivalence](specs/010-observational-equivalence/spec.md), [relations between runs](specs/020-machine-relations/spec.md), [the abstract interpreter](specs/030-abstract-interpreter/spec.md), [transformations](specs/040-transformations/spec.md), [syntax and printing](specs/050-syntax-and-printing/spec.md), [benchmarks](specs/060-benchmarks-and-conformance/spec.md), [milestones](specs/070-milestones-and-lanes/spec.md). Most of what they ask for doesn't exist yet and is marked TODO there.

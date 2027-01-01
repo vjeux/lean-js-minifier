@@ -13,7 +13,7 @@ The order in which the project is built, what counts as done at each step, and w
 Each milestone holds on `main` only when everything it lists is proved, built from a clean clone, and measured.
 
 - **M0 — Foundations.** This repository; the specs; the package requiring lean-web at a pinned commit; `Minify.minify` and `Minify.minify_correct` for scripts that run to their end and take nothing from outside, on a page that only prints (spec 030 FR12); any other script comes out as it is; parsing, the view and the printer of spec 050 with its check; the competitors' numbers on the corpus (spec 060 FR4).
-- **M1 — Equivalence.** All of spec 010: script runs, the test host and its contract, behaviors, equivalence, and the simulation theorems; and the first page that never ends, the one with a button, for scripts whose states come back (spec 030 FR13).
+- **M1 — Equivalence.** All of spec 010: script runs, the test host and its contract, behaviors, equivalence, and the simulation theorems; and the first page that never ends, the one with a button, for scripts whose states come back or are the same but for some Numbers and Strings (spec 030 FR13).
 - **M2 — Text.** T1 with its theorem: the text renaming (spec 020 FR4.1), the abstract interpreter with `sourceTextUnread` and the marks of the text renaming (spec 030), the printer's separators (spec 050 FR3), the check (FR7). The first minified files with a proof.
 - **M3 — Names.** T2 and T3: literals and the names of bindings, globals included.
 - **M4 — Keys.** T4: property keys.
