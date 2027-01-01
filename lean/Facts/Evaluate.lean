@@ -1,6 +1,7 @@
 import Facts.Carried
 import Facts.Concat
 import Facts.Conditions
+import Facts.Questions
 
 /-!
 # Expressions with unknowns
@@ -43,7 +44,7 @@ def Knowledge.parts (K : Knowledge M.toSorts) (σ : M.Store) : List (Value M) �
 def Knowledge.concat (K : Knowledge M.toSorts) (vs : List (Value M)) (σ : M.Store) : Res M (Value M) :=
   match K.parts σ vs with
   | some (ps, n) => match Nat.ble n M.limits.stringLength, K.join ps with
-    | true, some v => .ok v σ
+    | true, .ok v => .ok v σ
     | _, _ => .fail unknownFault σ
   | none => .fail unknownFault σ
 
@@ -75,21 +76,21 @@ def Knowledge.typeOf (K : Knowledge M.toSorts) (v : Value M) : Option Nat :=
   | some (.string _) => some 3
   | none => languageType v
 
-/-- What a comparison of §7.2 says, when that is so whatever the unknowns are. -/
-def Knowledge.compared (K : Knowledge M.toSorts) (how : Sameness) (v w : Value M) : Option Bool :=
+/-- What a comparison of §7.2 says, when that is known: by the types, or by what is known of two Numbers or two Strings. -/
+def Knowledge.compared (K : Knowledge M.toSorts) (how : Sameness) (v w : Value M) : Told M.toSorts Bool :=
   match K.clear v && K.clear w with
-  | true => some (Machine.compared how v w)
+  | true => .ok (Machine.compared how v w)
   | false => match K.typeOf v, K.typeOf w with
     | some a, some b => match Nat.beq a b, how with
-      | false, _ => some false
-      | true, .type => some true
-      | true, _ => none
-    | _, _ => none
+      | false, _ => .ok false
+      | true, .type => .ok true
+      | true, how => K.comparedUnknown how v w
+    | _, _ => .error none
 
 def Knowledge.compareTwo (K : Knowledge M.toSorts) (how : Sameness) : Res M (List (Value M)) → Res M (Value M)
   | .ok [v, w] σ => match K.compared how v w with
-    | some b => .ok (.bool b) σ
-    | none => .fail unknownFault σ
+    | .ok b => .ok (.bool b) σ
+    | .error _ => .fail unknownFault σ
   | .ok _ σ => .fail unknownFault σ
   | .fail why σ => .fail why σ
 
@@ -124,13 +125,13 @@ end
 /-- "`xs` contains `x`" -/
 def Knowledge.listHas (K : Knowledge M.toSorts) (vs : List (Value M)) (σ : M.Store) : Except Fault Bool :=
   match vs with
-  | [.list r, v] => orRefuse (K.among v (M.elems σ r))
+  | [.list r, v] => orRefuse (K.isOneOf v (M.elems σ r)).toOption
   | vs => Machine.listHas vs σ
 
 /-- "`a` is one of" the others. -/
 def Knowledge.firstIsAmong (K : Knowledge M.toSorts) (vs : List (Value M)) (_ : M.Store) : Except Fault Bool :=
   match vs with
-  | v :: ws => orRefuse (K.among v ws)
+  | v :: ws => orRefuse (K.isOneOf v ws).toOption
   | _ => badTest
 
 /-- "`xs` contains `x`", by value. -/
@@ -148,8 +149,17 @@ def Knowledge.firstIsAmongByValue (K : Knowledge M.toSorts) (vs : List (Value M)
 /-- "`a` is `b`" -/
 def Knowledge.areSame (K : Knowledge M.toSorts) (vs : List (Value M)) (_ : M.Store) : Except Fault Bool :=
   match vs with
-  | [v, w] => orRefuse (K.same v w)
+  | [v, w] => orRefuse (K.isIt v w).toOption
   | _ => badTest
+
+/-- "`a` < `b`" and the like. What is known is compared as the machine does it. -/
+def Knowledge.compareOrder (K : Knowledge M.toSorts) (op : Compare) (vs : List (Value M)) (σ : M.Store) : Except Fault Bool :=
+  match Machine.compareTwo op vs σ, vs with
+  | .ok b, _ => .ok b
+  | .error _, [v, w] => match K.isNumber v && K.isNumber w with
+    | true => orRefuse (K.isOrdered op v w).toOption
+    | false => .error unknownFault
+  | .error _, _ => .error unknownFault
 
 mutual
 /-- Whether a condition holds, and the store after it. -/
@@ -157,7 +167,7 @@ def Knowledge.test (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : Test �
   | .is a b, σ => aboutAll K.areSame (K.evalAll E L [a, b] σ)
   | .isOneOf a bs, σ => aboutAll K.firstIsAmong (K.evalAll E L (a :: bs) σ)
   | .isA e t, σ => about (fun v σ => orRefuse (K.isA E σ t v)) (K.eval E L e σ)
-  | .compare op a b, σ => aboutAll (Machine.compareTwo op) (K.evalAll E L [a, b] σ)
+  | .compare op a b, σ => aboutAll (K.compareOrder op) (K.evalAll E L [a, b] σ)
   | .not c, σ => negate (K.test E L c σ)
   | .and cs, σ => K.testAll E L cs σ
   | .or cs, σ => K.testAny E L cs σ
@@ -490,7 +500,7 @@ theorem compared_eq (hF : F.Knows K) (how : Sameness) {v w : Value M} (hv : K.cl
     | (rw [hq _ hw]; rfl)
     | (cases how <;> first | rfl | exact congrArg (true && ·) hs)
 
-theorem compared_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} {b : Bool} (h : K.compared how v w = some b) : Machine.compared how (F.val v) (F.val w) = b := by
+theorem compared_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} {b : Bool} (h : K.compared how v w = .ok b) : Machine.compared how (F.val v) (F.val w) = b := by
   unfold Knowledge.compared at h
   split at h
   · next hc =>
@@ -502,7 +512,7 @@ theorem compared_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} {b : Bo
       split at h
       · next hn => cases h; simp only [Machine.compared, ht, hn, Bool.false_and]
       · next hy => cases h; simp only [Machine.compared, ht, hy, Bool.and_self]
-      · cases h
+      · next hy _ => exact comparedUnknown_sound hF (ht.trans hy) h
     · cases h
 
 theorem compareTwo_alike (hF : F.Knows K) (how : Sameness) {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
@@ -627,19 +637,36 @@ theorem areSame_says (hF : F.Knows K) : Says F R (List.map F.val) K.areSame Mach
   intro vs σ τ b _ hb
   rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩ <;> first
     | (cases hb; done)
-    | exact congrArg Except.ok (Knowledge.same_sound hF (orRefuse_ok hb))
+    | exact congrArg Except.ok (isIt_sound hF (toOption_ok (orRefuse_ok hb)))
 
 theorem firstIsAmong_says (hF : F.Knows K) : Says F R (List.map F.val) K.firstIsAmong Machine.firstIsAmong := by
   intro vs σ τ b _ hb
   cases vs with
   | nil => cases hb
-  | cons v vs => exact congrArg Except.ok (Knowledge.among_sound hF (orRefuse_ok hb))
+  | cons v vs => exact congrArg Except.ok (isOneOf_sound hF (toOption_ok (orRefuse_ok hb)))
 
-theorem compareTwo_says (hF : F.Knows K) (op : Compare) : Says F R (List.map F.val) (Machine.compareTwo op) (Machine.compareTwo op) := by
+theorem compareOrder_says (hF : F.Knows K) (op : Compare) : Says F R (List.map F.val) (K.compareOrder op) (Machine.compareTwo op) := by
   intro vs σ τ b _ hb
-  rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩ <;> first
-    | (cases hb; done)
-    | exact compareValues_sound hF hb
+  unfold Knowledge.compareOrder at hb
+  cases hc : Machine.compareTwo op vs σ with
+  | ok c =>
+    rw [hc] at hb; cases hb
+    rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩ <;> first
+      | (cases hc; done)
+      | exact compareValues_sound hF hc
+  | error e =>
+    rw [hc] at hb
+    rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩ <;> first
+      | (cases hb; done)
+      | skip
+    simp only at hb
+    split at hb
+    · next hn =>
+      rw [Bool.and_eq_true] at hn
+      obtain ⟨x, hv⟩ := isNumber_sound hF hn.1
+      obtain ⟨y, hw⟩ := isNumber_sound hF hn.2
+      exact isOrdered_sound hF hv hw (toOption_ok (orRefuse_ok hb))
+    · cases hb
 
 theorem onePresent_says (hF : F.Knows K) : Says F R (List.map F.val) onePresent onePresent := by
   intro vs σ τ b _ hb
@@ -675,7 +702,7 @@ theorem listHas_says (h : Fills M F R) (hF : F.Knows K) : Says F R (List.map F.v
   split at hb
   · next r v =>
     show Except.ok (isAmong (F.val v) (M.elems τ (F.addr r))) = _
-    rw [h.elems r hR, Knowledge.among_sound hF (orRefuse_ok hb)]
+    rw [h.elems r hR, isOneOf_sound hF (toOption_ok (orRefuse_ok hb))]
   · next hn =>
     unfold Machine.listHas at hb
     split at hb
@@ -743,7 +770,7 @@ theorem test_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (c : Test) {σ τ : 
   | .isA e t, _, _, hR => by
     simp only [Knowledge.test, Machine.test, isAOf]
     exact about_alike (eval_alike h hF e hR) fun v _ _ _ hR hb => congrArg Except.ok (Knowledge.isA_sound h hF hR (orRefuse_ok hb))
-  | .compare op a b, _, _, hR => by simp only [Knowledge.test, Machine.test]; exact aboutAll_alike (evalAll_alike h hF _ hR) (compareTwo_says hF op)
+  | .compare op a b, _, _, hR => by simp only [Knowledge.test, Machine.test]; exact aboutAll_alike (evalAll_alike h hF _ hR) (compareOrder_says hF op)
   | .not c, _, _, hR => by simp only [Knowledge.test, Machine.test]; exact negate_alike (test_alike h hF c hR)
   | .and cs, _, _, hR => by simp only [Knowledge.test, Machine.test]; exact testAll_alike h hF cs hR
   | .or cs, _, _, hR => by simp only [Knowledge.test, Machine.test]; exact testAny_alike h hF cs hR

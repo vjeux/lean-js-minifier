@@ -48,12 +48,12 @@ def gathered : List (Value M) → List (Value M)
       | _ => .str s :: ws
   | v :: vs => v :: gathered vs
 
-/-- The concatenation of some parts, each a String, when there is a value for it. -/
-def Knowledge.join (K : Knowledge M.toSorts) (vs : List (Value M)) : Option (Value M) :=
+/-- The concatenation of some parts, each a String, when its value is known. -/
+def Knowledge.join (K : Knowledge M.toSorts) (vs : List (Value M)) : Told M.toSorts (Value M) :=
   match gathered (vs.flatMap K.partsOf) with
-  | [] => some (.str (M.strOfUnits []))
-  | [v] => some v
-  | vs => K.make .concat vs
+  | [] => .ok (.str (M.strOfUnits []))
+  | [v] => .ok v
+  | vs => K.valueOf .concat vs
 
 /-! ## It is the same String -/
 
@@ -93,28 +93,28 @@ theorem spells_one {v : Value M} {us : List Nat} (h : Spells [v] us) : ∃ s, v 
   cases h with
   | cons s h => cases h; exact ⟨s, rfl, (List.append_nil _).symm⟩
 
+theorem isText_sound (hF : F.Knows K) {v : Value M} (h : K.isText v = true) : ∃ s, F.val v = .str s := by
+  cases v with
+  | str s => exact ⟨s, rfl⟩
+  | sym r =>
+    simp only [Knowledge.isText] at h
+    split at h
+    · next n hr =>
+      have := hF.val_has (v := .sym r) hr
+      revert this
+      generalize F.val (.sym r) = v
+      intro hv
+      cases hv with
+      | string s _ => exact ⟨s, rfl⟩
+    · cases h
+  | _ => cases h
+
 theorem spells_of_texts (hF : F.Knows K) : ∀ {vs : List (Value M)}, vs.all K.isText = true → ∃ us, Spells (vs.map F.val) us
   | [], _ => ⟨[], .nil⟩
   | v :: vs, h => by
     rw [List.all_cons, Bool.and_eq_true] at h
     obtain ⟨us, hs⟩ := spells_of_texts hF h.2
-    have hv : ∃ s, F.val v = .str s := by
-      have h := h.1
-      cases v with
-      | str s => exact ⟨s, rfl⟩
-      | sym r =>
-        simp only [Knowledge.isText] at h
-        split at h
-        · next n hr =>
-          have := hF.val_has (v := .sym r) hr
-          revert this
-          generalize F.val (.sym r) = v
-          intro hv
-          cases hv with
-          | string s _ => exact ⟨s, rfl⟩
-        · cases h
-      | _ => cases h
-    obtain ⟨s, hv⟩ := hv
+    obtain ⟨s, hv⟩ := isText_sound hF h.1
     exact ⟨_, by rw [List.map_cons, hv]; exact .cons s hs⟩
 
 theorem partsOf_spells (hF : F.Knows K) {v : Value M} {us : List Nat} (h : Spells [F.val v] us) : Spells ((K.partsOf v).map F.val) us := by
@@ -182,7 +182,7 @@ theorem gathered_spells : ∀ {vs : List (Value M)} {us : List Nat}, Spells (vs.
         exact .cons s ih
 
 /-- spec 025 FR4: a concatenation in its normal form is the same String. -/
-theorem join_sound (hF : F.Knows K) {vs : List (Value M)} {v : Value M} {ss : List M.Str} (h : K.join vs = some v) (hs : strings (vs.map F.val) = some ss) :
+theorem join_sound (hF : F.Knows K) {vs : List (Value M)} {v : Value M} {ss : List M.Str} (h : K.join vs = .ok v) (hs : strings (vs.map F.val) = some ss) :
     F.val v = .str (Prim.concatAll 64 ss) := by
   have is {s : M.Str} (hu : M.strUnits s = unitsOfAll ss) : (.str s : Value M) = .str (Prim.concatAll 64 ss) :=
     congrArg Val.str (M.laws.strUnits_inj _ _ (hu.trans (concatAll_units 64 ss).symm))
@@ -201,6 +201,6 @@ theorem join_sound (hF : F.Knows K) {vs : List (Value M)} {v : Value M} {ss : Li
     obtain ⟨s, hv, hu⟩ := spells_one spelled
     exact hv.trans (is hu)
   · obtain ⟨s, hv, hu⟩ := spelled.value
-    exact (hF.made _ _ _ _ h hv).trans (is hu)
+    exact (hF.valueOf h hv).trans (is hu)
 
 end Facts

@@ -41,6 +41,27 @@ def Knowledge.of {S : Sorts} (K : Knowledge S) : Val S → Option Shape
   | .sym r => K.shape r
   | _ => .none
 
+/-- What comes of what is known: a result, or what would have to be known to have one, which is the value of an operation for some arguments, and `none` where no such value would help.
+Only whoever looks for the terms and questions that are missing reads that, so nothing is proved of it. -/
+abbrev Told (S : Sorts) (α : Type) := Except (Option (Op × List (Val S))) α
+
+/-- The value of an operation, when it is known. -/
+def Knowledge.valueOf {S : Sorts} (K : Knowledge S) (op : Op) (vs : List (Val S)) : Told S (Val S) :=
+  match K.make op vs with
+  | some v => .ok v
+  | none => .error (some (op, vs))
+
+/-- The answer to a question, when it is known. -/
+def Knowledge.answer {S : Sorts} (K : Knowledge S) (op : Op) (vs : List (Val S)) : Told S Bool :=
+  match K.make op vs with
+  | some (.bool b) => .ok b
+  | _ => .error (some (op, vs))
+
+theorem toOption_ok {ε α : Type} {x : Except ε α} {a : α} (h : x.toOption = some a) : x = .ok a := by
+  cases x with
+  | error => cases h
+  | ok b => cases h; rfl
+
 variable {M : Model}
 
 structure Filling.Knows (F : Filling M.toSorts) (K : Knowledge M.toSorts) : Prop where
@@ -72,6 +93,18 @@ theorem cases (hF : F.Knows K) (r : Ref) :
     cases hv with
     | number x => exact .inr (.inl ⟨x, rfl⟩)
     | string s _ => exact .inr (.inr ⟨s, rfl⟩)
+
+theorem valueOf (hF : F.Knows K) {op : Op} {vs : List (Value M)} {v w : Value M} (h : K.valueOf op vs = .ok v) (hv : op.value (vs.map F.val) = some w) : F.val v = w := by
+  unfold Knowledge.valueOf at h
+  split at h
+  · next hm => cases h; exact hF.made _ _ _ _ hm hv
+  · cases h
+
+theorem answer (hF : F.Knows K) {op : Op} {vs : List (Value M)} {b c : Bool} (h : K.answer op vs = .ok b) (hv : op.value (vs.map F.val) = some (.bool c)) : c = b := by
+  unfold Knowledge.answer at h
+  split at h
+  · next hm => cases h; cases (hF.made _ _ _ _ hm hv).symm; rfl
+  · cases h
 
 theorem isUnknown (hF : F.Knows K) {v : Value M} (h : K.clear v = true) : F.isUnknown v = false := by
   cases v <;> first
