@@ -6,7 +6,7 @@ import Facts.Follow
 # The host of the page with a button, with unknowns
 
 What a page shows can be unknown, too: the text of a count that is some number. So a run with unknowns has a host of its own, which keeps what was printed as a value that
-may be an unknown. `host_goes` says that the real host does the same, with the values in their place, whatever it had logged before (spec 025 FR2).
+may be an unknown. `host_goes` says that the real host does the same, with the values in their place, whatever it had logged before (lean-web-facts spec 025 FR2).
 -/
 
 namespace Minify.Click
@@ -256,7 +256,7 @@ theorem HostUnder.report {es : List Entry} {u : Ref → Option (LanguageValue M.
 /-- The one choice of the host with unknowns that stands for a choice of the page: whether it is a click. -/
 def standsFor (ch : Host.Choice) (x : Bool) : Prop := x = isClick ch
 
-/-- spec 025 FR2: the real host does what the other one does, with values in the place of the unknowns, whatever it had logged before. -/
+/-- lean-web-facts spec 025 FR2: the real host does what the other one does, with values in the place of the unknowns, whatever it had logged before. -/
 theorem host_goes (hs : Fills M F R) (hF : F.Knows K) (es : List Entry) :
     HostGoes (unknownHost M K) (hostOps M) (fun _ _ => standsFor) F R (HostUnder es F.unknown) := by
   intro a args σ τ s t k k' hR hh

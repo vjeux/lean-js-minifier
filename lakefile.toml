@@ -1,22 +1,17 @@
 # A JavaScript minifier in Lean whose output is proved to behave as its input (specs/).
-# lean-web is the only dependency (spec 001 FR1); lake-manifest.json pins its commit.
+# lean-web is the semantics, and lean-web-facts what is proved of every run on it (spec 001 FR1). lake-manifest.json pins their commits.
 name = "lean-js-minifier"
-defaultTargets = ["Facts", "Minify", "lean-js-minifier"]
+defaultTargets = ["Minify", "lean-js-minifier", "minify-check"]
 
 [leanOptions]
 autoImplicit = false
 relaxedAutoImplicit = false
 
+# What holds in every run of a program. It brings lean-web.
 [[require]]
-name = "lean-web"
-git = "https://github.com/vjeux/lean-web"
-rev = "ec6bd7bffaf794a9cc1e0c697d147f6fa2e11df0"
-
-# What is proved of every run of a program, for any tool that needs to know it: every module of lean/Facts. It knows nothing of the minifier.
-[[lean_lib]]
-name = "Facts"
-srcDir = "lean"
-globs = ["Facts.+"]
+name = "lean-web-facts"
+git = "https://github.com/vjeux/lean-web-facts"
+rev = "03e4c53cfe4dbd468409588cbe9f405f95d896fb"
 
 # The minifier and its proofs: every module of lean/Minify.
 [[lean_lib]]

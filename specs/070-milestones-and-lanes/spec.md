@@ -14,10 +14,10 @@ Each milestone holds on `main` only when everything it lists is proved, built fr
 
 - **M0 — Foundations.** This repository; the specs; the package requiring lean-web at a pinned commit; `Minify.minify` and `Minify.minify_correct` for scripts that run to their end and take nothing from outside, on a page that only prints (spec 030 FR12); any other script comes out as it is; parsing, the view and the printer of spec 050 with its check; the competitors' numbers on the corpus (spec 060 FR4).
 - **M1 — Equivalence.** All of spec 010: script runs, the test host and its contract, behaviors, equivalence, and the simulation theorems; and the first page that never ends, the one with a button, for scripts whose states come back or are the same but for some Numbers and Strings (spec 030 FR13).
-- **M2 — Text.** T1 with its theorem: the text renaming (spec 020 FR4.1), the abstract interpreter with `sourceTextUnread` and the marks of the text renaming (spec 030), the printer's separators (spec 050 FR3), the check (FR7). The first minified files with a proof.
+- **M2 — Text.** T1 with its theorem: the text renaming (lean-web-facts spec 020 FR4.1), the abstract interpreter with `sourceTextUnread` and the marks of the text renaming (spec 030), the printer's separators (spec 050 FR3), the check (FR7). The first minified files with a proof.
 - **M3 — Names.** T2 and T3: literals and the names of bindings, globals included.
 - **M4 — Keys.** T4: property keys.
-- **M5 — Rewrites.** spec 020 FR2, FR5, FR6, and T5 to T8.
+- **M5 — Rewrites.** lean-web-facts spec 020 FR2, FR5, FR6, and T5 to T8.
 - **M6 — The rest.** T9 and T10; the search: names chosen for the compressed size, rewrites by equality saturation; modules.
 
 ## Lanes
@@ -26,7 +26,7 @@ A lane is an agent with one part of the project, which it finishes before it tak
 
 | Lane | Specs | First work |
 |---|---|---|
-| relate | 010, 020 | M1, then the text renaming of M2, then the name and key renamings, then FR2 and FR5 of spec 020 |
+| relate | 010, 020 | M1, then the text renaming of M2, then the name and key renamings, then FR2 and FR5 of lean-web-facts spec 020 |
 | absint | 030 | the domains, the abstract step and its soundness for every instruction and primitive, the checker, then the facts in the order M2, M3, M4 need them |
 | syntax | 050 | the view, the printer and the check for M0 and M2, the literals and names of M3 |
 | bench | 060 | the corpus, the competitors and the report for M0, then the behavior, exactness and test262 checks |
