@@ -169,7 +169,7 @@ end
 /-! ## What the operations answer -/
 
 /-- What two operations on the store answer goes along: they know nothing of the host's state, and ask for no choice. -/
-abbrev StoreAlike (F : Filling M.toSorts) (R : M.Store → M.Store → Prop) : HostAnswer M Unit Empty → HostAnswer M Unit Empty → Prop := AnswersAlike id F R fun _ _ => True
+abbrev StoreAlike (F : Filling M.toSorts) (R : M.Store → M.Store → Prop) : HostAnswer M Unit Empty → HostAnswer M Unit Empty → Prop := AnswersAlike Eq F R fun _ _ => True
 
 theorem made_alike {x y : Make M (Value M)} (hx : MakesAlike R F.val x y) (hR : R σ τ) : StoreAlike F R (Web.Bindings.made x σ) (Web.Bindings.made y τ) := by
   obtain ⟨h₁, h₂⟩ := hx.made hR
