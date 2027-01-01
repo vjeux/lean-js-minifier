@@ -59,7 +59,7 @@ def seen (this : Value) : M σ (Nat × Array Value) := do
   | .undef | .null | .none => r.typeError
   | _ =>
     if let .obj i := this then
-      if let .array es := (← r.obj i).kind then return (i, es)
+      if let .array es := (← r.obj i).kind then r.burnFor es.size; return (i, es)
     let n := toInteger (← r.toNumber (← r.getName this "length"))
     if n > 100000 then unknown "a long array"
     let es ← (Array.range (if n < 0 then 0 else n.toUInt64.toNat)).mapM fun i => r.getName this (toString i)
@@ -159,11 +159,17 @@ def lastIndexText (s t : String) (start : Nat) : Option Nat := Id.run do
   return none
 
 /-- The String that a method is called on. -/
-def text (this : Value) : M σ String := do
+def textOf (this : Value) : M σ String := do
   match this with
   | .undef | .null | .none => r.typeError
   | .str s => return s
   | v => r.toStr v
+
+/-- The same for a method that goes through all of it. -/
+def text (this : Value) : M σ String := do
+  let s ← r.textOf this
+  r.burnFor s.utf8ByteSize
+  return s
 
 /-- Whether something counts as a regular expression: an object can say that itself. -/
 def isRegExp (v : Value) : M σ Bool := do
@@ -849,7 +855,7 @@ where
   makeArray : Body := fun _ r _ args => do
     match args with
     | #[.num x] => match indexOfNumber x with
-      | some n => if n > 1000000 then unknown "a long array" else r.array (Array.replicate n .none)
+      | some n => if n > 1000000 then unknown "a long array" else do r.burnFor n; r.array (Array.replicate n .none)
       | none => r.fail .rangeErrorProto
     | args => r.array args
 
@@ -857,22 +863,22 @@ def stringMethods : List Native := [
   ⟨"String.prototype.toString", fun _ r this _ => r.unboxed this, none⟩,
   ⟨"String.prototype.valueOf", fun _ r this _ => r.unboxed this, none⟩,
   ⟨"String.prototype.charAt", fun _ r this args => do
-    let s ← r.text this
+    let s ← r.textOf this
     let x := toInteger (← r.num (arg args 0))
     if x < 0 || x ≥ (sizeOfText s).toFloat then return .str "" else charAt s x.toUInt64.toNat, none⟩,
   ⟨"String.prototype.at", fun _ r this args => do
-    let s ← r.text this
+    let s ← r.textOf this
     let x := toInteger (← r.num (arg args 0))
     let n := (sizeOfText s).toFloat
     let j := if x < 0 then x + n else x
     if j < 0 || j ≥ n then return .undef else charAt s j.toUInt64.toNat, none⟩,
   ⟨"String.prototype.charCodeAt", fun _ r this args => do
-    let s ← r.text this
+    let s ← r.textOf this
     let x := toInteger (← r.num (arg args 0))
     if x < 0 || x ≥ 1e15 then return .num (0.0 / 0.0)
     return .num (match unitAt s x.toUInt64.toNat with | some u => u.toFloat | none => 0.0 / 0.0), none⟩,
   ⟨"String.prototype.codePointAt", fun _ r this args => do
-    let s ← r.text this
+    let s ← r.textOf this
     let x := toInteger (← r.num (arg args 0))
     if x < 0 || x ≥ 1e15 then return .undef
     let i := x.toUInt64.toNat
@@ -909,18 +915,18 @@ def stringMethods : List Native := [
     let n := sizeOfText t
     return .bool (n ≤ b && (unitsOf s).extract (b - n) b == unitsOf t), none⟩,
   ⟨"String.prototype.slice", fun _ r this args => do
-    let s ← r.text this
+    let s ← r.textOf this
     let (a, b) ← span r args (sizeOfText s)
     return .str (← slice s a b), none⟩,
   ⟨"String.prototype.substring", fun _ r this args => do
-    let s ← r.text this
+    let s ← r.textOf this
     let n := sizeOfText s
     let clamp (x : Float) : Nat := let x := toInteger x; if x < 0 then 0 else if x > n.toFloat then n else x.toUInt64.toNat
     let a := clamp (← r.num (arg args 0))
     let b ← if isUndef (arg args 1) then pure n else do pure (clamp (← r.num (arg args 1)))
     return .str (← slice s (min a b) (max a b)), none⟩,
   ⟨"String.prototype.substr", fun _ r this args => do
-    let s ← r.text this
+    let s ← r.textOf this
     let n := sizeOfText s
     let a ← r.place (arg args 0) n 0
     let k ← if isUndef (arg args 1) then pure n else do
@@ -944,6 +950,7 @@ def stringMethods : List Native := [
     let x := toInteger (← r.num (arg args 0))
     if x < 0 || x.isInf then r.fail .rangeErrorProto
     if x * s.length.toFloat > 1e6 then unknown "a long String"
+    r.burnCopy (x * s.length.toFloat).toUInt64.toNat
     return .str (Rt.repeated s x.toUInt64.toNat), none⟩,
   ⟨"String.prototype.replace", fun _ r this args => r.byPattern "replace" this args (r.replaced this args false), none⟩,
   ⟨"String.prototype.replaceAll", fun _ r this args => do
