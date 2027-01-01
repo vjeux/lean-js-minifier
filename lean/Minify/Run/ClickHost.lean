@@ -101,6 +101,7 @@ theorem dataProperty_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (key :
       cases v with
       | obj p => exact dataProperty_eq h hF hR key n p
       | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+      | real x => by_real
       | _ => rfl
 
 /-- A property that is a String, as text. -/
@@ -131,6 +132,7 @@ theorem textAt_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {o : Ref}
       cases v <;> first
         | rfl
         | (rw [Option.map_some, hF.sym hn]; rfl)
+        | (rw [Option.map_some, hF.real_none hn]; rfl)
     · cases ht
   · next hv => rw [hv]; cases ht; rfl
 
@@ -144,7 +146,8 @@ theorem className_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (o : Ref)
   | none => rfl
   | some v => cases v <;> first
     | rfl
-    | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [Option.map_some, e])
+    | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [Option.map_some, e]; done)
+    | (rcases F.real_cases _ with e | ⟨_, e⟩ <;> rw [Option.map_some, e])
 
 theorem describe_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {v : Value M} {d : String × String} (hd : K.describe σ v = some d) :
     Host.Test.describe τ (F.val v) = d := by
@@ -156,6 +159,7 @@ theorem describe_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {v : Va
         | exact absurd rfl (hv _)
         | rfl
         | (rw [hF.sym hn]; rfl)
+        | (rw [hF.real_none hn]; rfl)
         | (rename_i b; cases b <;> rfl)
     · cases hd
   cases v with

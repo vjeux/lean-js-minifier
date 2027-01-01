@@ -194,6 +194,7 @@ theorem textUnder_val {F : Facts.Filling M.toSorts} {v : Value M} {s : M.Str} (h
   cases v <;> first
     | (cases h; done)
     | (cases h; rfl)
+    | (rcases F.real_cases _ with e | ⟨_, e⟩ <;> rw [e] at h <;> cases h; done)
     | (rename_i r
        cases hr : F.unknown r with
        | none => rw [F.val_sym hr] at h; cases h

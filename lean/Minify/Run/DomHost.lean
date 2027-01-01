@@ -48,6 +48,7 @@ theorem listIn_eq (o : Ref) (f : Name) : listIn τ (F.addr o) f = (listIn σ o f
     cases w <;> first
       | (cases hw; done)
       | rfl
+  | real x => by_real
   | _ => rfl
 
 theorem nameOf_sound {o : Ref} {ps : List (Piece M.toSorts)} (hp : nameOf σ o = some ps) : nameOf τ (F.addr o) = some (ps.map (filled F)) := by
@@ -338,10 +339,12 @@ theorem bitOf_shown (p : Piece M.toSorts) : (bitOf p).shown F.unknown = (filled 
   | name v =>
     cases v with
     | sym r => rcases sym r with h | ⟨h, h'⟩ <;> simp only [bitOf, Bit.shown, filled, h] <;> rw [h'] <;> rfl
+    | real x => show _ = Piece.shown (.name (F.val (.real x))); by_real
     | _ => rfl
   | data v =>
     cases v with
     | sym r => rcases sym r with h | ⟨h, h'⟩ <;> simp only [bitOf, Bit.shown, filled, h] <;> rw [h'] <;> rfl
+    | real x => show _ = Piece.shown (.data (F.val (.real x))); by_real
     | _ => rfl
 
 theorem cons_text (u : Ref → Option (LanguageValue M.toSorts)) (bit : Bit) (bits : List Bit) : textOf u (bit.cons bits) = bit.shown u ++ textOf u bits := by
