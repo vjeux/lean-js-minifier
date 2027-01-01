@@ -114,15 +114,15 @@ partial def byParts (want : Quick.Report) (view : Script) (answers : Bool) (solv
   guard (ps.length > 1)
   return assembled answers (all ps)
 where
-  /-- Some parts at once. -/
+  /-- Each part alone, 16 at once. The longest come first, so that all are done at about the same time. -/
   all (ps : List Piece) : List (Piece × Solved) :=
     -- Less for each where there are many parts.
     let effort : Effort := { ways := max 16 (min 128 (512 / ps.length)) }
     let steps := min 500000000 (2000000000 / ps.length)
     let fuelOf (p : Piece) : Nat := p.want.used * 2 + 1000 / ps.length
-    let rec go : List Piece → List (Piece × Solved)
-      | [] => []
-      | p :: ps => ((p :: ps.take 15).map fun p => Task.spawn fun _ => (p, solve steps (fuelOf p) effort p)).map Task.get ++ go (ps.drop 15)
-    go ps
+    let order := (ps.zipIdx.mergeSort fun a b => a.1.want.used ≥ b.1.want.used).zipIdx
+    let found := ((List.range 16).map fun k => Task.spawn fun _ =>
+      (order.filter fun (_, j) => j % 16 == k).map fun ((p, i), _) => (i, p, solve steps (fuelOf p) effort p)).flatMap Task.get
+    (found.mergeSort fun a b => a.1 ≤ b.1).map (·.2)
 
 end Minify.Search

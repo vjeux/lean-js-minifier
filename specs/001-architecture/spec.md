@@ -72,7 +72,7 @@ What other minifiers leave in the output, and what replaces their assumptions he
 | Req | Verification | Level |
 |---|---|---|
 | FR1 | `lakefile.toml` has one `require`, lean-web-facts at a commit; `lean-toolchain` is lean-web's | review |
-| FR2 | `theorem Minify.minify_correct`, for the page of `Minify.Page`, which only prints; `theorem Minify.Click.minify_correct`, for the page with a button; TODO for every host that keeps the contract; TODO `lake exe minify-check axioms` | proof |
+| FR2 | `theorem Minify.minify_correct`, for the page of `Facts.Page`, which only prints; `theorem Minify.Click.minify_correct`, for the page with a button; TODO for every host that keeps the contract; TODO `lake exe minify-check axioms` | proof |
 | FR3 | TODO lean-web-facts spec 010 FR5, spec 030 FR9 | proof |
 | FR4 | TODO every transformation theorem of spec 040 takes the facts of spec 030 and no other hypothesis | proof |
 | FR5 | TODO `theorem Minify.pass_correct` for the generic guarded pass; spec 050 FR7 | proof |
