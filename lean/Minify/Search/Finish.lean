@@ -3,13 +3,14 @@ import Minify.Search.Simplify
 /-!
 # The last step before printing
 
-What makes a script shorter without changing its shape: where the variables are declared, `!0` for `true`, a template or a sum for a text, a parameter that nobody uses (spec 040 FR2
-T2, T5). It works on a script with its final names, so that it can measure what it prints.
+What makes a script shorter without changing its shape: where the variables are declared, `!0` for `true`, a template or a sum for a text, a parameter that nobody uses
+(spec 040 FR2 T2, T5). It works on a script with its final names, so that it can measure what it prints.
 -/
 
 namespace Minify.Search
 
-open Minify.Syntax
+open Facts.Syntax
+open Facts (Source)
 
 /-! ## Before the names -/
 
@@ -32,7 +33,7 @@ def blanked (ss : Script) : Script := ss.map (blankVisit ()).inStmt
 
 /-! ## Texts -/
 
-def sizeOfExpr (e : Expr) : Nat := (Minify.Syntax.print [.expr e]).length
+def sizeOfExpr (e : Expr) : Nat := (Facts.Syntax.print [.expr e]).length
 
 /-- Whether an expression is a String for sure. -/
 partial def isText : Expr → Bool
@@ -98,19 +99,8 @@ end
 
 /-! ## Where variables are declared -/
 
-def sizeOfStmts (ss : List Stmt) : Nat := (Minify.Syntax.print ss).length
+def sizeOfStmts (ss : List Stmt) : Nat := (Facts.Syntax.print ss).length
 
-/-- The expressions that a statement evaluates first, and the statement without some of them. -/
-def headOf : Stmt → Option (List Expr × (List Expr → List Stmt))
-  | .expr e => some (partsOf e, headed)
-  | .return_ (some e) => some (partsOf e, fun es => [.return_ (some (seqOf es))])
-  | .throw e => some (partsOf e, fun es => [.throw (seqOf es)])
-  | .if_ t a b => some (partsOf t, fun es => [.if_ (seqOf es) a b])
-  | .switch e cs => some (partsOf e, fun es => [.switch (seqOf es) cs])
-  | .forIn start e b => some (partsOf e, fun es => [.forIn start (seqOf es) b])
-  | .forOf a start e b => some (partsOf e, fun es => [.forOf a start (seqOf es) b])
-  | .for_ (some (.expr e)) t st b => some (partsOf e, fun es => [.for_ (headed es).head? t st b])
-  | _ => none
 
 /-- The assignment to a variable of the list that an expression does before anything else, and the expression without it. -/
 partial def pulledOut (vars : List String) (e : Expr) : Option (Expr × Expr) :=

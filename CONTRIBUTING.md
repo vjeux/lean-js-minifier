@@ -8,7 +8,7 @@ Write in the issue that you begin, so that nobody else does the same work. If yo
 
 ## Two kinds of work
 
-- **The search** ([lean/Minify/Search](lean/Minify/Search), [lean/Minify/Syntax](lean/Minify/Syntax)) proposes shorter scripts. It needs no proof, since every proposal goes through a check that has one. So you can try anything. A wrong proposal costs time and is never used.
+- **The search** ([lean/Minify/Search](lean/Minify/Search)) proposes shorter scripts. It works on the typed syntax tree of [lean-web-facts](https://github.com/vjeux/lean-web-facts/tree/main/lean/Facts/Syntax). It needs no proof, since every proposal goes through a check that has one. So you can try anything. A wrong proposal costs time and is never used.
 - **The check** ([lean/Minify/Run](lean/Minify/Run), [lean/Minify/Semantics](lean/Minify/Semantics)) decides whether two scripts do the same. Everything in it is proved. What holds in every run of a program belongs to [lean-web-facts](https://github.com/vjeux/lean-web-facts).
 
 ## What a change needs

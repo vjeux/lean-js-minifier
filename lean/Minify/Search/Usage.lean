@@ -3,15 +3,16 @@ import Minify.Search.Names
 /-!
 # What an expression does
 
-How often each variable is read and written, what the evaluation of an expression depends on and what it changes, and with that whether one expression can take the place of another
-(spec 040 FR2 T5). It expects a script in which each variable has a name of its own (`resolve`).
+How often each variable is read and written, what the evaluation of an expression depends on and what it changes, and with that whether one expression can take the place
+of another (spec 040 FR2 T5). It expects a script in which each variable has a name of its own (`resolve`).
 
 Nothing here is trusted: getters, conversions that call a method, and errors aren't thought of. The check finds out where that matters.
 -/
 
 namespace Minify.Search
 
-open Minify.Syntax
+open Facts.Syntax
+open Facts (Source)
 
 /-! ## Variables -/
 
@@ -68,7 +69,11 @@ partial def visit (_ : Unit) : Visit U where
     | .name x => do write x; return .name x
     | e => (visit ()).inExpr e
 
-partial def func (f : Func) : U Unit := inFunction do discard ((visit ()).func f)
+partial def func (f : Func) : U Unit := inFunction do
+  let (given, locals) := f.params.splitAt (f.params.length - localsOf f)
+  discard ((visit ()).func { f with params := given, body := [] })
+  slots locals
+  f.body.forM stmt
 
 partial def class_ (c : Class) : U Unit := do
   c.name.forM write
@@ -254,9 +259,7 @@ partial def substVisit (to : String → Option Expr) : Visit Id where
   stmt := substStmt to
   stmts ss := ss.map (substStmt to)
   target
-    | .name x => match to x with
-      | some (.name y) => .name y
-      | _ => .name x
+    | .name x => .name x
     | e => (substVisit to).inExpr e
 /-- An expression with others in place of names, where these are read. -/
 partial def subst (to : String → Option Expr) (e : Expr) : Expr :=
@@ -264,6 +267,24 @@ partial def subst (to : String → Option Expr) (e : Expr) : Expr :=
   | .name x => (to x).getD e
   | e => (substVisit to).inExpr e
 partial def substStmt (to : String → Option Expr) (s : Stmt) : Stmt := (substVisit to).inStmt s
+end
+
+mutual
+/-- Another variable for one, wherever it stands. -/
+partial def mergeVisit (x y : String) : Visit Id where
+  expr := mergeExpr x y
+  stmt := mergeStmt x y
+  stmts ss := ss.map (mergeStmt x y)
+  target := mergeExpr x y
+partial def mergeExpr (x y : String) (e : Expr) : Expr :=
+  match e with
+  | .name z => if z == x then .name y else e
+  | e => (mergeVisit x y).inExpr e
+partial def mergeStmt (x y : String) (s : Stmt) : Stmt :=
+  match s with
+  | .func f => .func { (mergeVisit x y).func f with name := f.name.map fun z => if z == x then y else z }
+  | .class_ c => .class_ { (mergeVisit x y).class_ c with name := c.name.map fun z => if z == x then y else z }
+  | s => (mergeVisit x y).inStmt s
 end
 
 /-! ## Putting an expression where a variable is read next -/

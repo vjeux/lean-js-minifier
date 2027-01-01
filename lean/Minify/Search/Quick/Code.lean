@@ -4,13 +4,14 @@ import Minify.Search.Quick.Natives
 /-!
 # A quick evaluator: scripts
 
-A script becomes functions of Lean that are called to run it (spec 040 FR4). Each block with variables of its own has a frame, and a function sees a list of these from the inside out.
-Generators and async functions aren't known here.
+A script becomes functions of Lean that are called to run it (spec 040 FR4). Each block with variables of its own has a frame, and a function sees a list of these from
+the inside out. Generators and async functions aren't known here.
 -/
 
 namespace Minify.Search.Quick
 
-open Minify.Syntax
+open Facts.Syntax
+open Facts (Source)
 
 /-- How a statement ends. -/
 inductive Done where
@@ -30,23 +31,33 @@ structure FuncCode (σ : Type) where
 
 instance {σ : Type} : Inhabited (FuncCode σ) := ⟨⟨fun _ _ _ _ _ => throw (.unknown "no code")⟩⟩
 
-structure World (σ : Type) where
-  heap : ST.Ref σ (Array Obj)
-  frames : ST.Ref σ (Array (Array Value))
-  out : ST.Ref σ (Array String)
-  fuel : ST.Ref σ Nat
-  symbols : ST.Ref σ (Array String)
-  listeners : ST.Ref σ (Array Value)
-  jobs : ST.Ref σ (Array (M σ Unit))
-  promises : ST.Ref σ (Array (Nat × Value × Array (M σ Unit)))
+structure World (σ : Type) extends State σ where
   codes : ST.Ref σ (Array (FuncCode σ))
-  want : Option (Array String)
+
+/-- How deep calls can go. A run that goes deeper isn't known. -/
+def deepest : Nat := 1500
 
 section
 variable {σ : Type}
 
 def World.with_ (w : World σ) (call : Value → Value → Array Value → M σ Value) (construct : Value → Array Value → Value → M σ Value) : Rt σ :=
-  { heap := w.heap, frames := w.frames, out := w.out, fuel := w.fuel, symbols := w.symbols, listeners := w.listeners, jobs := w.jobs, promises := w.promises, want := w.want, call, construct }
+  { toState := w.toState, call, construct }
+
+/-- Something that is done one call deeper. When it throws, who catches that puts the depth right. -/
+def World.deeper {α : Type} (w : World σ) (act : M σ α) : M σ α := do
+  let d ← w.depth.get
+  if d ≥ deepest then unknown "many calls inside of each other"
+  w.depth.set (d + 1)
+  let a ← act
+  w.depth.set d
+  return a
+
+/-- What an act throws that the script can catch. -/
+def World.caught {α : Type} (w : World σ) (act : M σ α) : M σ (Except Value α) := do
+  let d ← w.depth.get
+  tryCatch (Except.ok <$> act) fun
+    | .thrown v => do w.depth.set d; return .error v
+    | e => throw e
 
 mutual
 
@@ -57,11 +68,19 @@ partial def World.call (w : World σ) (f this : Value) (args : Array Value) : M 
   | .func c =>
     r.burn
     if c.isClass then r.typeError
-    (← w.codes.get)[c.code]!.run c.env this f .undef args
+    w.deeper ((← w.codes.get)[c.code]!.run c.env this f .undef args)
   | .native id =>
     r.burn
     natives[id]!.run σ r this args
   | .bound g t as => w.call g t (as ++ args)
+  | .settler id isResolve =>
+    unless (← w.promises.get)[id]!.isDecided do
+      w.promises.modify fun ps => ps.modify id fun p => { p with isDecided := true }
+      if isResolve then
+        if let some other ← r.promise? (arg args 0) then if other == id then unknown "a promise of itself"
+        r.resolveWith id (arg args 0)
+      else r.settle id .rejected (arg args 0)
+    return .undef
   | _ => r.typeError
 
 /-- `new f(args)`, with `target` for `new.target`. -/
@@ -73,12 +92,12 @@ partial def World.construct (w : World σ) (f : Value) (args : Array Value) (tar
     r.burn
     unless c.isConstructor do r.typeError
     let code := (← w.codes.get)[c.code]!
-    if c.isDerived then code.run c.env .none f target args
+    if c.isDerived then w.deeper (code.run c.env .none f target args)
     else
       let proto := match ← r.getName target "prototype" with | .obj p => p | _ => Known.objectProto.at
       let this ← r.alloc { proto := some proto }
       w.makeFields c this f
-      match ← code.run c.env this f target args with
+      match ← w.deeper (code.run c.env this f target args) with
       | .obj j => return .obj j
       | _ => return this
   | .native id =>
@@ -179,6 +198,107 @@ end
 
 /-- Names that are read from outside a frame: whether the loop around needs a new frame in each round. -/
 def hasFunction (ss : List Stmt) : Bool := ((ss.forM functionStmt).run false).2
+
+mutual
+/-- Whether a part of a function can stop there and go on later: it has a `yield` or an `await` of that function. -/
+partial def pauseVisit (_ : Unit) : Visit (StateM Bool) where
+  expr e := do pauseExpr e; return e
+  stmt s := do pauseStmt s; return s
+  stmts ss := do ss.forM pauseStmt; return ss
+  target e := do pauseExpr e; return e
+partial def pauseExpr (e : Expr) : StateM Bool Unit := do
+  match e with
+  | .yield _ | .yieldAll _ | .await _ => set true
+  | .func _ => pure ()
+  | .class_ c => c.extends_.forM pauseExpr
+  | .object ps =>
+    for p in ps do
+      match p with
+      | .value k e => discard ((pauseVisit ()).key k); pauseExpr e
+      | .method k _ _ => discard ((pauseVisit ()).key k)
+      | .spread e => pauseExpr e
+  | e => unless ← get do discard ((pauseVisit ()).inExpr e)
+partial def pauseStmt (s : Stmt) : StateM Bool Unit := do
+  match s with
+  | .func _ | .class_ _ => pure ()
+  | .forOf true .. => set true
+  | s => unless ← get do discard ((pauseVisit ()).inStmt s)
+end
+
+def pauses (e : Expr) : Bool := ((pauseExpr e).run false).2
+def pausesIn (ss : List Stmt) : Bool := ((ss.forM pauseStmt).run false).2
+
+/-- Where a part of a generator or of an async function goes on. -/
+structure Control (σ : Type) where
+  /-- The generator, or none in an async function. -/
+  generator : Option Nat
+  throw_ : Value → M σ Pause
+  /-- What `return` of a generator does where it waits. -/
+  return_ : Value → M σ Pause
+
+/-- A part that can stop: it gets what comes after it. -/
+abbrev Steps (σ α : Type) := Control σ → Env → (α → M σ Pause) → M σ Pause
+
+instance {σ α : Type} : Inhabited (Steps σ α) := ⟨fun _ _ _ => return .finished .undef⟩
+
+namespace World
+variable (w : World σ)
+
+/-- Something that doesn't stop, and then the rest. -/
+def direct {α : Type} (c : Control σ) (act : M σ α) (k : α → M σ Pause) : M σ Pause := do
+  match ← w.caught act with
+  | .ok a => k a
+  | .error v => c.throw_ v
+
+/-- One more round without a stop. -/
+def round : M σ Unit := do
+  w.rt.burn
+  let d ← w.depth.get
+  if d ≥ deepest then unknown "many rounds without a stop"
+  w.depth.set (d + 1)
+
+/-- `yield`. -/
+def pause (c : Control σ) (v : Value) (k : Value → M σ Pause) : M σ Pause := do
+  let some g := c.generator | unknown "yield in an async function"
+  w.generators.modify fun gs => gs.modify g fun (phase, _) => (phase, fun
+    | .next v => k v
+    | .throw_ v => c.throw_ v
+    | .return_ v => c.return_ v)
+  return .yielded v
+
+/-- `yield*`. -/
+partial def pauseAll (c : Control σ) (it : Rt.Iterator) (k : Value → M σ Pause) : M σ Pause := do
+  w.round
+  let inner : Control σ := { c with throw_ := fun _ => unknown "throw into yield*", return_ := fun v => do w.rt.close it; c.return_ v }
+  match it with
+  | .generator g => w.direct c (w.rt.resume g (.next .undef)) fun
+    | .yielded v => w.pause inner v fun _ => pauseAll c it k
+    | .finished v => k v
+  | it => w.direct c (w.rt.nextOf it) fun
+    | some v => w.pause inner v fun _ => pauseAll c it k
+    | none => k .undef
+
+/-- `await`. -/
+def wait (c : Control σ) (v : Value) (k : Value → M σ Pause) : M σ Pause :=
+  w.direct c (w.rt.promiseFor v) fun (id, _) => do
+    w.rt.subscribe id (fun v => discard (k v)) (fun v => discard (c.throw_ v))
+    return .finished .undef
+
+end World
+
+/-- The parts of an expression that are evaluated before it, and the expression with the names `%0`, `%1`, … in their places. -/
+def spilled (e : Expr) : Option (Expr × Array Expr) :=
+  let isPlain : Expr → Bool
+    | .num _ | .str _ | .bool _ | .null | .super | .«import» | .this => true
+    | _ => false
+  let put (e : Expr) : StateM (Array Expr) Expr := do if isPlain e then return e else modifyGet fun es => (.name s!"%{es.size}", es.push e)
+  let v : Visit (StateM (Array Expr)) := { expr := put, stmt := pure, stmts := pure, target := pure }
+  let v : Visit (StateM (Array Expr)) := { v with target := fun e => match e with | .name _ => pure e | e => v.inExpr e }
+  match e with
+  | .class_ _ | .chain _ | .tagged .. => none
+  | .object ps => if ps.any (· matches .method ..) then none else some ((v.inExpr e).run #[])
+  | .call (.member o opt k) opt' as => some ((do return .call (.member (← put o) opt (← v.key k)) opt' (← each v.item as) : StateM (Array Expr) Expr).run #[])
+  | e => some ((v.inExpr e).run #[])
 
 /-- A step of a chain with `?.` that found nothing has the value `none`. -/
 def isSkipped : Value → Bool
@@ -517,7 +637,7 @@ where
     let f ← expr p e
     return fun env => return (← f env, .undef)
 
-partial def key (p : Place σ) (k : Syntax.Key) : M σ (Env → M σ Quick.Key) := do
+partial def key (p : Place σ) (k : Facts.Syntax.Key) : M σ (Env → M σ Quick.Key) := do
   match k with
   | .name x => return fun _ => return .str x
   | .computed e =>
@@ -574,7 +694,7 @@ partial def items (p : Place σ) (is : List Item) : M σ (Env → M σ (Array Va
       for i in is do out ← i env out
       return out
 
-partial def object (p : Place σ) (ps : List Syntax.Property) : M σ (Code σ) := do
+partial def object (p : Place σ) (ps : List Facts.Syntax.Property) : M σ (Code σ) := do
   let w := p.world
   let r := w.rt
   let isPlain := ps.all fun | .value (.name x) _ => x != "__proto__" && (indexOfName x).isNone | _ => false
@@ -723,7 +843,7 @@ partial def closure (p : Place σ) (f : Func) (isMethod : Bool := false) : M σ 
 
 /-- The code of a function. -/
 partial def function (p : Place σ) (f : Func) (isDerived : Bool) : M σ (FuncCode σ) := do
-  if f.async || f.generator then return ⟨fun _ _ _ _ _ => unknown "a generator"⟩
+  if f.async && f.generator then return ⟨fun _ _ _ _ _ => unknown "an async generator"⟩
   let w := p.world
   let r := w.rt
   let bound := slotNames f.params ++ (f.rest.map patternNames).getD []
@@ -764,6 +884,27 @@ partial def function (p : Place σ) (f : Func) (isDerived : Bool) : M σ (FuncCo
     if let some rest := rest then rest env (← r.array (args.extract count args.size))
     for h in hoisted do h env
     return env
+  if f.generator then
+    let body ← stepsIn q body
+    return ⟨fun env this self target args => do
+      let env ← enter env this self target args
+      let g ← w.generators.modifyGet fun gs => (gs.size, gs.push (.waiting, fun _ => return .finished .undef))
+      let c : Control σ := { generator := some g, throw_ := fun v => throw (.thrown v), return_ := fun v => return .finished v }
+      w.generators.modify fun gs => gs.set! g (.waiting, fun
+        | .next _ => body c env fun | .ret v => return .finished v | _ => return .finished .undef
+        | .throw_ v => throw (.thrown v)
+        | .return_ v => return .finished v)
+      r.alloc { proto := some Known.generatorProto.at, kind := .generator g }⟩
+  if f.async then
+    let body ← stepsIn q body
+    return ⟨fun env this self target args => do
+      let (id, promise) ← r.newPromise
+      let c : Control σ := { generator := none, throw_ := fun v => do r.settle id .rejected v; return .finished .undef
+                             return_ := fun v => do r.resolveWith id v; return .finished .undef }
+      match ← w.caught (enter env this self target args) with
+      | .error v => r.settle id .rejected v
+      | .ok env => discard (body c env fun | .ret v => c.return_ v | _ => c.return_ .undef)
+      return promise⟩
   match body with
   | [.return_ (some e)] =>
     let e ← expr q e
@@ -782,6 +923,258 @@ partial def function (p : Place σ) (f : Func) (isDerived : Bool) : M σ (FuncCo
         | .none => r.fail .referenceErrorProto
         | v => return v
       return v⟩
+
+/-- An expression that can stop. -/
+partial def steps (p : Place σ) (e : Expr) : M σ (Steps σ Value) := do
+  let w := p.world
+  if !pauses e then
+    let e ← expr p e
+    return fun c env k => w.direct c (e env) k
+  match e with
+  | .yield none => return fun c _ k => w.pause c .undef k
+  | .yield (some e) =>
+    let e ← steps p e
+    return fun c env k => e c env fun v => w.pause c v k
+  | .yieldAll e =>
+    let e ← steps p e
+    return fun c env k => e c env fun v => w.direct c (w.rt.iteratorOf v) fun it => w.pauseAll c it k
+  | .await e =>
+    let e ← steps p e
+    return fun c env k => e c env fun v => w.wait c v k
+  | .binary op a b =>
+    if op == .and || op == .or || op == .coalesce then
+      let a ← steps p a
+      let b ← steps p b
+      return fun c env k => a c env fun v =>
+        let goesOn := match op with
+          | .and => truthy v
+          | .or => !truthy v
+          | _ => isNullish v
+        if goesOn then b c env k else k v
+    else spill p (.binary op a b)
+  | .cond t a b =>
+    let t ← steps p t
+    let a ← steps p a
+    let b ← steps p b
+    return fun c env k => t c env fun v => if truthy v then a c env k else b c env k
+  | .seq es =>
+    let es ← es.mapM (steps p)
+    return fun c env k =>
+      let rec go : List (Steps σ Value) → Value → M σ Pause
+        | [], v => k v
+        | e :: es, _ => e c env (go es)
+      go es .undef
+  | e => spill p e
+
+/-- The parts of an expression one after the other, and then the expression with what they gave. -/
+partial def spill (p : Place σ) (e : Expr) : M σ (Steps σ Value) := do
+  let w := p.world
+  let some (e, parts) := spilled e | return fun _ _ _ => unknown "a pause in a strange place"
+  let parts ← parts.mapM (steps p)
+  let q := p.enter ((List.range parts.size).map fun i => s!"%{i}")
+  let e ← expr q e
+  return fun c env k => do
+    let inner := (← w.push (Array.replicate parts.size .undef)) :: env
+    let rec go : List (Steps σ Value × Nat) → M σ Pause
+      | [] => w.direct c (e inner) k
+      | (a, i) :: rest => a c env fun v => do
+        w.write inner 0 i v
+        go rest
+    go parts.toList.zipIdx
+
+/-- Statements that can stop, with the functions that they declare. -/
+partial def stepsIn (p : Place σ) (ss : List Stmt) : M σ (Steps σ Done) := do
+  let w := p.world
+  if !pausesIn ss then
+    let b ← statements p ss
+    return fun c env k => w.direct c (b env) k
+  let acts ← (ss.filter fun | .func _ | .empty | .directive _ => false | _ => true).mapM (stepsOf p · [])
+  return fun c env k =>
+    let rec go : List (Steps σ Done) → M σ Pause
+      | [] => k .normal
+      | a :: as => a c env fun
+        | .normal => go as
+        | d => k d
+    go acts
+
+/-- A block that can stop. -/
+partial def stepsBlock (p : Place σ) (ss : List Stmt) : M σ (Steps σ Done) := do
+  let names := lexicalNames ss
+  let q := if names.isEmpty then p else p.enter names (constsOf ss)
+  let n := (q.scopes.headD {}).size
+  let hoisted ← functions q ss
+  let b ← stepsIn q ss
+  return fun c env k => do
+    let env ← if names.isEmpty then pure env else pure ((← p.world.push (Array.replicate n .none)) :: env)
+    for h in hoisted do h env
+    b c env k
+
+/-- A statement that can stop. -/
+partial def stepsOf (p : Place σ) (s : Stmt) (labels : List String) : M σ (Steps σ Done) := do
+  let w := p.world
+  let r := w.rt
+  if !pausesIn [s] then
+    let s ← stmt p s labels
+    return fun c env k => w.direct c (s env) k
+  /- How a round of a loop ends: whether the next one comes. -/
+  let after (d : Done) (next : M σ Pause) (k : Done → M σ Pause) : M σ Pause := match d with
+    | .normal | .cont none => next
+    | .brk none => k .normal
+    | .cont (some l) => if labels.contains l then next else k d
+    | d => k d
+  match s with
+  | .expr e =>
+    let e ← steps p e
+    return fun c env k => e c env fun _ => k .normal
+  | .decl kind ds =>
+    let ds ← ds.filterMapM fun
+      | .slot t (some e) => do
+        let t ← pattern p t
+        let e ← steps p e
+        return some fun (c : Control σ) (env : Env) (k : Unit → M σ Pause) => e c env fun v => w.direct c (t env v) k
+      | .slot t none => do
+        if kind == .var then return none
+        let t ← pattern p t
+        return some fun c env k => w.direct c (t env .undef) k
+      | .hole => return none
+    return fun c env k =>
+      let rec go : List (Control σ → Env → (Unit → M σ Pause) → M σ Pause) → M σ Pause
+        | [] => k .normal
+        | d :: ds => d c env fun _ => go ds
+      go ds
+  | .return_ (some e) =>
+    let e ← steps p e
+    return fun c env k => e c env fun v => k (.ret v)
+  | .throw e =>
+    let e ← steps p e
+    return fun c env _ => e c env c.throw_
+  | .if_ t a b =>
+    let t ← steps p t
+    let a ← stepsOf p a []
+    let b ← b.mapM (stepsOf p · [])
+    return fun c env k => t c env fun v => if truthy v then a c env k else match b with
+      | some b => b c env k
+      | none => k .normal
+  | .block ss => stepsBlock p ss
+  | .labelled l s =>
+    let s ← stepsOf p s (l :: labels)
+    return fun c env k => s c env fun d => match d with
+      | .brk (some l') => k (if l == l' then .normal else d)
+      | d => k d
+  | .while_ t body => stepsOf p (.for_ none (some t) none body) labels
+  | .doWhile body t =>
+    let body ← stepsOf p body []
+    let t ← steps p t
+    return fun c env k =>
+      let rec again : M σ Pause := do
+        w.round
+        body c env fun d => after d (t c env fun v => if truthy v then again else k .normal) k
+      again
+  | .for_ start test step body =>
+    let names := match start with
+      | some (.decl .let_ ds) | some (.decl .const ds) => slotNames ds
+      | _ => []
+    let q := if names.isEmpty then p else p.enter names (match start with | some (.decl .const _) => names | _ => [])
+    let n := (q.scopes.headD {}).size
+    let start ← start.mapM (stepsOf q · [])
+    let test ← test.mapM (steps q)
+    let step ← step.mapM (steps q)
+    let body ← stepsOf q body []
+    return fun c env k => do
+      let first ← if names.isEmpty then pure env else pure ((← w.push (Array.replicate n .none)) :: env)
+      let next (env : Env) : M σ Env := do
+        match names, env with
+        | _ :: _, f :: rest => return (← w.push (← w.frames.get)[f]!) :: rest
+        | _, env => return env
+      let rec rounds (env : Env) : M σ Pause := do
+        w.round
+        let run : M σ Pause := body c env fun d => after d (do
+          let env ← next env
+          match step with
+          | some s => s c env fun _ => rounds env
+          | none => rounds env) k
+        match test with
+        | some t => t c env fun v => if truthy v then run else k .normal
+        | none => run
+      match start with
+      | some s => s c first fun _ => rounds first
+      | none => rounds first
+  | .forOf isAwait start e body =>
+    if isAwait then return fun _ _ _ => unknown "for await"
+    let (q, bind) ← head p start
+    let e ← steps p e
+    let body ← stepsOf q body []
+    return fun c env k => e c env fun v => w.direct c (r.iteratorOf v) fun it =>
+      let c' := { c with return_ := fun v => do r.close it; c.return_ v }
+      let rec values (env : Env) : M σ Pause := do
+        w.round
+        w.direct c (r.nextOf it) fun
+          | none => k .normal
+          | some v => w.direct c' (bind env v) fun inner => body c' inner fun d => after d (values env) fun d => do
+            r.close it
+            k d
+      values env
+  | .forIn start e body =>
+    let (q, bind) ← head p start
+    let e ← steps p e
+    let body ← stepsOf q body []
+    return fun c env k => e c env fun v => w.direct c (r.inNames v) fun xs =>
+      let rec names : List String → M σ Pause
+        | [] => k .normal
+        | x :: xs => do
+          w.round
+          w.direct c (bind env (.str x)) fun inner => body c inner fun d => after d (names xs) k
+      names xs.toList
+  | .try_ body handler finalizer =>
+    let body ← stepsBlock p body
+    let handler ← handler.mapM fun h => do
+      let names := (h.param.map patternNames).getD []
+      let q := if names.isEmpty then p else p.enter names
+      let bind ← h.param.mapM (pattern q)
+      let n := (q.scopes.headD {}).size
+      let b ← stepsBlock q h.body
+      pure fun (c : Control σ) (env : Env) (v : Value) (k : Done → M σ Pause) => do
+        let env ← if names.isEmpty then pure env else pure ((← w.push (Array.replicate n .undef)) :: env)
+        w.direct c (match bind with | some bind => bind env v | none => return ()) fun _ => b c env k
+    let finalizer ← finalizer.mapM (stepsBlock p)
+    return fun c env k =>
+      -- What comes after the statement waits for its `finally`.
+      let finish (rest : M σ Pause) : M σ Pause := match finalizer with
+        | none => rest
+        | some f => f c env fun
+          | .normal => rest
+          | d => k d
+      let outer : Control σ := { c with throw_ := fun v => finish (c.throw_ v), return_ := fun v => finish (c.return_ v) }
+      let inner : Control σ := match handler with
+        | none => outer
+        | some h => { outer with throw_ := fun v => h outer env v fun d => finish (k d) }
+      body inner env fun d => finish (k d)
+  | .switch e cases =>
+    let e ← steps p e
+    let all := cases.flatMap (·.body)
+    let names := lexicalNames all
+    let q := if names.isEmpty then p else p.enter names (constsOf all)
+    let n := (q.scopes.headD {}).size
+    let hoisted ← functions q all
+    let tests ← cases.mapM fun c => c.test.mapM (expr q)
+    let bodies ← cases.mapM fun c => stepsIn q c.body
+    let default := cases.findIdx? (·.test.isNone)
+    return fun c env k => e c env fun v => w.direct c (do
+      let env ← if names.isEmpty then pure env else pure ((← w.push (Array.replicate n .none)) :: env)
+      for h in hoisted do h env
+      for (t, i) in tests.zipIdx do
+        if let some t := t then if strictEq v (← t env) then return (env, some i)
+      return (env, default)) fun (env, start) =>
+        let rec cases : List (Steps σ Done) → M σ Pause
+          | [] => k .normal
+          | b :: bs => b c env fun
+            | .normal => cases bs
+            | .brk none => k .normal
+            | d => k d
+        match start with
+        | some i => cases (bodies.drop i)
+        | none => k .normal
+  | _ => return fun _ _ _ => unknown "a pause in a strange place"
 
 /-- Whether a function looks at `arguments`. -/
 partial def occursArguments (f : Func) : Bool :=
@@ -845,6 +1238,7 @@ partial def pattern (p : Place σ) (t : Pattern) : M σ (Env → Value → M σ 
         for s in ps do
           let v := (← r.nextOf it).getD .undef
           if let some s := s then s env v
+        if rest.isNone then r.close it
         if let some rest := rest then
           let mut out := #[]
           repeat
@@ -1111,10 +1505,7 @@ partial def stmt (p : Place σ) (s : Stmt) (labels : List String) : M σ (Act σ
         repeat
           let some x ← r.nextOf it | break
           if let some d ← run env x then
-            -- The iterator is told that nobody asks any more.
-            if let .other o _ := it then
-              let f ← r.getName o "return"
-              unless isNullish f do discard (r.call f o #[])
+            r.close it
             return d
         return .normal
   | .forOf true .. => return fun _ => unknown "for await"
@@ -1142,15 +1533,13 @@ partial def stmt (p : Place σ) (s : Stmt) (labels : List String) : M σ (Act σ
     let finalizer ← finalizer.mapM (block p)
     let caught (env : Env) : M σ Done := match handler with
       | none => body env
-      | some h => tryCatch (body env) fun
-        | .thrown v => h env v
-        | e => throw e
+      | some h => do match ← w.caught (body env) with
+        | .ok d => return d
+        | .error v => h env v
     match finalizer with
     | none => return caught
     | some f => return fun env => do
-      let d ← tryCatch (Except.ok <$> caught env) fun
-        | .thrown v => return .error v
-        | e => throw e
+      let d ← w.caught (caught env)
       match ← f env with
       | .normal => match d with
         | .ok d => return d
@@ -1247,6 +1636,8 @@ structure Report where
   ending : Ending
   /-- How much was done. -/
   used : Nat
+  /-- What the parts were that the script had looked at. -/
+  probes : Array Seen := #[]
 deriving Inhabited
 
 /-- The pages that the minifier knows. -/
@@ -1272,7 +1663,8 @@ def run (page : Page) (fuel : Nat) (ss : Script) (want : Option (Array String) :
   match runEST (ε := Exc) (α := Report) fun σ => do
     let (heap, globals) := start
     let w : World σ := { heap := ← ST.mkRef heap, frames := ← ST.mkRef #[], out := ← ST.mkRef #[], fuel := ← ST.mkRef fuel, symbols := ← ST.mkRef #[], listeners := ← ST.mkRef #[]
-                         jobs := ← ST.mkRef #[], promises := ← ST.mkRef #[], codes := ← ST.mkRef #[], want }
+                         depth := ← ST.mkRef 0, generators := ← ST.mkRef #[], jobs := ← ST.mkRef #[], promises := ← ST.mkRef #[], codes := ← ST.mkRef #[], want
+                         probes := ← ST.mkRef #[] }
     let r := w.rt
     let globals := match page with
       | .print => globals.insert "print" (globals.getD "%print" .undef)
@@ -1294,6 +1686,23 @@ def run (page : Page) (fuel : Nat) (ss : Script) (want : Option (Array String) :
       let env : Env := [← w.push frame]
       for h in hoisted do h env
       discard (body env)
+    -- The jobs of promises run when the script has come to its end.
+    let drain : M σ Ending := attempt do
+      w.depth.set 0
+      let mut i := 0
+      repeat
+        let some job := (← w.jobs.get)[i]? | break
+        w.depth.set 0
+        r.burn
+        job
+        i := i + 1
+      w.jobs.set #[]
+      if (← w.promises.get).any fun p => p.status == .rejected && !p.isHandled then unknown "a rejection that nobody handles"
+    let ending ← match ending with
+      | .normal | .threw _ => do match ← drain with
+        | .normal => pure ending
+        | e => pure e
+      | e => pure e
     let mut ending := ending
     if let .button clicks := page then
       if let .threw what := ending then r.append s!"\x00error {what}"; ending := .normal
@@ -1306,7 +1715,10 @@ def run (page : Page) (fuel : Nat) (ss : Script) (want : Option (Array String) :
           | .threw what => r.append s!"\x00error {what}"
           | .normal => pure ()
           | e => ending := e; break
-    return { shown := ← w.out.get, ending, used := fuel - (← w.fuel.get) }
+          match ← drain with
+          | .normal => pure ()
+          | e => ending := e; break
+    return { shown := ← w.out.get, ending, used := fuel - (← w.fuel.get), probes := ← w.probes.get }
   with
   | .ok r => r
   | .error _ => { shown := #[], ending := .unknown "nothing", used := 0 }

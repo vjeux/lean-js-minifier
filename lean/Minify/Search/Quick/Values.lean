@@ -1,17 +1,18 @@
-import Minify.Syntax.Literals
+import Facts.Syntax.Literals
 import Std.Data.HashMap
 
 /-!
 # A quick evaluator: values, objects and conversions
 
-The search needs to know of thousands of scripts whether they show what the given one shows (spec 040 FR4). The machine of lean-web is exact and slow, so wrong proposals are thrown out
-here first. This evaluator knows a large part of ECMA-262 and is careful about the rest: where it doesn't know an answer, it says so and stops. Nothing is believed of what it says.
-Whatever the minifier returns has passed the check of the machine.
+The search needs to know of thousands of scripts whether they show what the given one shows (spec 040 FR4). The machine of lean-web is exact and slow, so wrong proposals
+are thrown out here first. This evaluator knows a large part of ECMA-262 and is careful about the rest: where it doesn't know an answer, it says so and stops. Nothing is
+believed of what it says. Whatever the minifier returns has passed the check of the machine.
 -/
 
 namespace Minify.Search.Quick
 
-open Minify.Syntax
+open Facts.Syntax
+open Facts (Source)
 
 inductive Value where
   | undef
@@ -136,6 +137,9 @@ inductive Kind where
   | box (v : Value)
   | iter (s : Source) (next : Nat)
   | promise (id : Nat)
+  /-- What `new Promise` gives its function: it fulfills the promise, or rejects it. -/
+  | settler (promise : Nat) (isResolve : Bool)
+  | generator (id : Nat)
   /-- An object of the page, of which only some properties are known. -/
   | host (name : String)
 deriving Inhabited
@@ -161,24 +165,70 @@ abbrev M (σ : Type) := EST Exc σ
 /-- The objects that are there from the start, by their places. -/
 inductive Known where
   | objectProto | functionProto | arrayProto | stringProto | numberProto | booleanProto | symbolProto | bigintProto | iteratorProto | arrayIteratorProto | mapProto | setProto
-  | weakMapProto | weakSetProto | promiseProto | regexpProto | dateProto
+  | generatorProto | weakMapProto | weakSetProto | promiseProto | regexpProto | dateProto
   | errorProto | typeErrorProto | rangeErrorProto | referenceErrorProto | syntaxErrorProto | evalErrorProto | uriErrorProto
 deriving Repr, DecidableEq
 
 def Known.at (k : Known) : Nat := k.ctorIdx
 
-/-- What a run has. -/
-structure Rt (σ : Type) where
+/-- What a part of a script was each time. -/
+inductive Seen where
+  | never
+  | always (v : Value)
+  | changing
+deriving Inhabited
+
+inductive Status where
+  | pending | fulfilled | rejected
+deriving BEq, Inhabited
+
+structure PromiseState (σ : Type) where
+  status : Status := .pending
+  value : Value := .undef
+  /-- Somebody has decided what becomes of it. -/
+  isDecided : Bool := false
+  isHandled : Bool := false
+  /-- What is done when it is fulfilled, and when it is rejected. -/
+  waiting : Array ((Value → M σ Unit) × (Value → M σ Unit)) := #[]
+
+instance {σ : Type} : Inhabited (PromiseState σ) := ⟨{}⟩
+
+/-- How a generator goes on. -/
+inductive Resume where
+  | next (v : Value)
+  | throw_ (v : Value)
+  | return_ (v : Value)
+
+/-- How a part of a generator stops. What comes after a `yield` is kept with the generator. -/
+inductive Pause where
+  | yielded (v : Value)
+  | finished (v : Value)
+deriving Inhabited
+
+inductive Phase where
+  | waiting | running | finished
+deriving BEq, Inhabited
+
+/-- The state of a run. -/
+structure State (σ : Type) where
   heap : ST.Ref σ (Array Obj)
   frames : ST.Ref σ (Array (Array Value))
   out : ST.Ref σ (Array String)
   fuel : ST.Ref σ Nat
+  /-- How many calls are open. -/
+  depth : ST.Ref σ Nat
   symbols : ST.Ref σ (Array String)
   listeners : ST.Ref σ (Array Value)
   jobs : ST.Ref σ (Array (M σ Unit))
-  promises : ST.Ref σ (Array (Nat × Value × Array (M σ Unit)))
+  promises : ST.Ref σ (Array (PromiseState σ))
+  generators : ST.Ref σ (Array (Phase × (Resume → M σ Pause)))
   /-- What has to be shown, when that is known. A run that shows something else stops at once. -/
   want : Option (Array String)
+  /-- The values of the parts that are looked at, by their numbers. -/
+  probes : ST.Ref σ (Array Seen)
+
+/-- What a built-in function can use. -/
+structure Rt (σ : Type) extends State σ where
   call : Value → Value → Array Value → M σ Value
   construct : Value → Array Value → Value → M σ Value
 
@@ -390,7 +440,7 @@ variable (r : Rt σ)
 
 def isCallable (v : Value) : M σ Bool := do
   match v with
-  | .obj i => return match (← r.obj i).kind with | .func _ | .native _ | .bound .. => true | _ => false
+  | .obj i => return match (← r.obj i).kind with | .func _ | .native _ | .bound .. | .settler .. => true | _ => false
   | _ => return false
 
 /-- The prototype in which the properties of a value are looked up that is no object. -/
@@ -801,9 +851,32 @@ def advance (i : Nat) : M σ (Option Value) := do
 
 def iterator (s : Source) : M σ Value := r.alloc { proto := some Known.arrayIteratorProto.at, kind := .iter s 0 }
 
-/-- What an iterator is: a built-in one, or an object with `next`. -/
+/-- Goes on with a generator. `none`: it is at its end, with that value. -/
+def resume (g : Nat) (how : Resume) : M σ Pause := do
+  match (← r.generators.get)[g]? with
+  | none => return .finished .undef
+  | some (.running, _) => r.typeError
+  | some (.finished, _) => match how with
+    | .next _ => return .finished .undef
+    | .throw_ v => throw (.thrown v)
+    | .return_ v => return .finished v
+  | some (.waiting, go) =>
+    r.burn
+    r.generators.modify (·.set! g (.running, fun _ => return .finished .undef))
+    let depth ← r.depth.get
+    let p ← tryCatch (go how) fun e => do
+      r.generators.modify (·.set! g (.finished, fun _ => return .finished .undef))
+      throw e
+    r.depth.set depth
+    match p with
+    | .yielded _ => r.generators.modify (·.modify g fun (_, go) => (.waiting, go))
+    | .finished _ => r.generators.modify (·.set! g (.finished, fun _ => return .finished .undef))
+    return p
+
+/-- What an iterator is: a built-in one, a generator, or an object with `next`. -/
 inductive Iterator where
   | builtin (i : Nat)
+  | generator (g : Nat)
   | other (o next : Value)
 
 def iteratorOf (v : Value) : M σ Iterator := do
@@ -813,11 +886,23 @@ def iteratorOf (v : Value) : M σ Iterator := do
   match it with
   | .obj i => match (← r.obj i).kind with
     | .iter .. => return .builtin i
+    | .generator g => return .generator g
     | _ => return .other it (← r.getName it "next")
   | _ => r.typeError
 
+/-- Tells an iterator that nobody asks for more. -/
+def close : Iterator → M σ Unit
+  | .builtin _ => return ()
+  | .generator g => discard (r.resume g (.return_ .undef))
+  | .other o _ => do
+    let f ← r.getName o "return"
+    match f with
+    | .undef | .null => return ()
+    | f => discard (r.call f o #[])
+
 def nextOf : Iterator → M σ (Option Value)
   | .builtin i => r.advance i
+  | .generator g => do match ← r.resume g (.next .undef) with | .yielded v => return some v | .finished _ => return none
   | .other o next => do
     let x ← r.call next o #[]
     let .obj _ := x | r.typeError

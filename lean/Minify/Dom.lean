@@ -9,6 +9,8 @@ The theorem is about a page with a window, a document and a small tree in it, wh
 
 namespace Minify.Dom
 
+open Facts (Source)
+
 /-- The page in the engine of each browser. While it waits, what its host keeps has the address of the document in it and no other. -/
 def pages : Pages where
   watch p hp := watch p hp (made p) rfl

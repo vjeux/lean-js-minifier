@@ -15,6 +15,7 @@ namespace Minify.Dom
 
 open Ecma Ecma.Machine Ecma.Notation
 open Host.Test (operation undef unused agentRecord)
+open Facts (Source)
 
 def v (x : Name) : Expr := .var x
 def str (s : Utf16) : Expr := .lit (.string s)

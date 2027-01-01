@@ -9,6 +9,8 @@ The theorem is about any number of clicks (spec 001 FR2, spec 010 FR7).
 
 namespace Minify.Click
 
+open Facts (Source)
+
 /-- The page in the engine of each browser. What its host keeps has no addresses in it. -/
 def pages : Pages where
   watch p hp := watch p hp (program p).plain rfl

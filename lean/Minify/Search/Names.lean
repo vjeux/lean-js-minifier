@@ -1,22 +1,24 @@
 import Ecma.Gen.Es2026.AnnexB.Program
 import Ecma.Utf16
-import Minify.Syntax.Print
+import Facts.Syntax.Print
+import Facts.Syntax.Walk
 import Std.Data.HashMap
 import Std.Data.HashSet
 
 /-!
 # Scopes and names
 
-`resolve` finds out what each name of a script stands for, and gives every variable a name of its own, so that code can be moved without one variable hiding another. `named` gives them
-short names again: two variables that are never seen in the same place can have the same one (spec 040 FR2 T3), and properties get short names, too (T4). A variable that is put into a
-property likes to have its name, since `{t: t}` is `{t}`.
+`resolve` finds out what each name of a script stands for, and gives every variable a name of its own, so that code can be moved without one variable hiding another.
+`named` gives them short names again: two variables that are never seen in the same place can have the same one (spec 040 FR2 T3), and properties get short names, too
+(T4). A variable that is put into a property likes to have its name, since `{t: t}` is `{t}`.
 
 Nothing here is trusted: it goes by the text of the script alone, and whether the result behaves the same is for the check to say (spec 001 DEC-3).
 -/
 
 namespace Minify.Search
 
-open Ecma Minify.Syntax
+open Ecma Facts.Syntax
+open Facts (Source)
 
 abbrev Names := Std.HashMap String String
 abbrev NameSet := Std.HashSet String
@@ -67,6 +69,13 @@ where
 
 /-! ## What names stand for -/
 
+/-- A variable that is declared has a name with this sign at its end, and a parameter that calls give a value hasn't. So a declared variable is still known as one when it
+has become a parameter that nobody gives a value: `(a) => { var b; … }` is `(a, b) => …`. -/
+def isLocal (x : String) : Bool := x.endsWith "'"
+
+/-- How many of the last parameters of a function are variables. -/
+def localsOf (f : Func) : Nat := (f.params.reverse.takeWhile fun | .slot (.target (.name x)) none => isLocal x | _ => false).length
+
 /-- A variable: the scope that it belongs to, and the scopes where its name stands, each as often as it does. -/
 structure Variable where
   scope : Nat
@@ -94,25 +103,26 @@ structure Env where
 
 def Env.find? (e : Env) (x : String) : Option String := e.seen.findSome? (·[x]?)
 
-def unique (x : String) : R String := do
-  let base := ((x.splitOn "%").headD x)
+def unique (x : String) (isDeclared : Bool) : R String := do
+  let base := (((x.splitOn "%").headD x).dropEndWhile (· == '\'')).toString
+  let sign := if isDeclared || isLocal x then "'" else ""
   let taken := (← get).taken
-  let mut y := x
+  let mut y := base ++ sign
   let mut n := 1
-  while taken.contains y do
+  while taken.contains y || y.isEmpty do
     n := n + 1
-    y := s!"{base}%{n}"
+    y := s!"{base}%{n}{sign}"
   modify fun s => { s with taken := s.taken.insert y }
   return y
 
-/-- A scope in `e` with these names. -/
-def scope (e : Env) (names : List String) : R Env := do
+/-- A scope in `e` with these names: those that are given a value where it begins, and those that are declared in it. -/
+def scope (e : Env) (params own : List String) : R Env := do
   let n := (← get).parents.size
   modify fun s => { s with parents := s.parents.push e.scope }
   let mut map := {}
-  for x in names do
+  for (x, isDeclared) in params.map (·, false) ++ own.map (·, true) do
     unless map.contains x do
-      let y ← unique x
+      let y ← unique x isDeclared
       map := map.insert x y
       modify fun s => { s with variables := s.variables.insert y { scope := n }, order := s.order.push y }
   return ⟨n, map :: e.seen⟩
@@ -132,7 +142,7 @@ mutual
 partial def visit (e : Env) : Visit R where
   expr := expr e
   stmt := stmt e
-  stmts ss := do list (← scope e (lexicalNames ss)) ss
+  stmts ss := do list (← scope e [] (lexicalNames ss)) ss
   target
     | .name x => .name <$> use e x
     | t => (visit e).inExpr t
@@ -145,13 +155,13 @@ partial def expr (e : Env) : Expr → R Expr
     match f.name with
     | none => .func <$> func e f none
     | some x =>
-      let e ← scope e [x]
+      let e ← scope e [x] []
       .func <$> func e f (← use e x)
   | .class_ c => do
     match c.name with
     | none => .class_ <$> class_ e c
     | some x =>
-      let e ← scope e [x]
+      let e ← scope e [x] []
       let x ← use e x
       return .class_ { ← class_ e c with name := some x }
   | .object ps => .object <$> ps.mapM fun
@@ -164,12 +174,12 @@ partial def class_ (e : Env) (c : Class) : R Class := do
     extends_ := ← c.extends_.mapM (expr e)
     elements := ← c.elements.mapM fun
       | .method s k kind f => do return .method s (← (visit e).key k) kind (← func e f none)
-      | .field s k init => do return .field s (← (visit e).key k) (← init.mapM (expr (← scope e [])))
-      | .block ss => do return .block (← list (← scope e (varNames ss ++ lexicalNames ss)) ss) }
+      | .field s k init => do return .field s (← (visit e).key k) (← init.mapM (expr (← scope e [] [])))
+      | .block ss => do return .block (← list (← scope e [] (varNames ss ++ lexicalNames ss)) ss) }
 
 /-- The inside of a function. -/
 partial def func (e : Env) (f : Func) (name : Option String) : R Func := do
-  let e ← scope e (slotNames f.params ++ (f.rest.map patternNames).getD [] ++ varNames f.body ++ lexicalNames f.body)
+  let e ← scope e (slotNames f.params ++ (f.rest.map patternNames).getD []) (varNames f.body ++ lexicalNames f.body)
   let params ← (visit e).slots f.params
   let rest ← (visit e).patternMaybe f.rest
   return { f with name, params, rest, body := ← list e f.body }
@@ -179,17 +189,17 @@ partial def stmt (e : Env) : Stmt → R Stmt
   | .class_ c => do
     let name ← c.name.mapM (use e)
     return .class_ { ← class_ e c with name }
-  | s@(.for_ (some (.decl kind ds)) ..) => do (visit (← if kind == .var then pure e else scope e (slotNames ds))).inStmt s
-  | s@(.forIn (.decl kind p _) ..) | s@(.forOf _ (.decl kind p _) ..) => do (visit (← if kind == .var then pure e else scope e (patternNames p))).inStmt s
+  | s@(.for_ (some (.decl kind ds)) ..) => do (visit (← if kind == .var then pure e else scope e [] (slotNames ds))).inStmt s
+  | s@(.forIn (.decl kind p _) ..) | s@(.forOf _ (.decl kind p _) ..) => do (visit (← if kind == .var then pure e else scope e [] (patternNames p))).inStmt s
   | .try_ body handler finalizer => do
     let body ← (visit e).stmts body
     let handler ← handler.mapM fun h => do
-      let e ← scope e ((h.param.map patternNames).getD [])
+      let e ← scope e ((h.param.map patternNames).getD []) []
       return ⟨← (visit e).patternMaybe h.param, ← (visit e).stmts h.body⟩
     return .try_ body handler (← finalizer.mapM (visit e).stmts)
   | .switch x cases => do
     let x ← expr e x
-    let e ← scope e (lexicalNames (cases.flatMap (·.body)))
+    let e ← scope e [] (lexicalNames (cases.flatMap (·.body)))
     return .switch x (← cases.mapM fun c => do return ⟨← c.test.mapM (expr e), ← list e c.body⟩)
   | .exportNames names none as => do .exportNames (← names.mapM fun (x, y) => return (← use e x, y)) none <$> pure as
   | .importFrom ns m as => do
@@ -207,7 +217,7 @@ where
     let mut map := {}
     for x in varNames ss ++ lexicalNames ss do
       unless map.contains x do
-        let y ← unique x
+        let y ← unique x true
         map := map.insert x y
         modify fun s => { s with variables := s.variables.insert y { scope := 0 }, order := s.order.push y }
     return ⟨0, [map]⟩
@@ -298,9 +308,9 @@ partial def reachOf (parents : Array Nat) (v : Variable) : List Nat := Id.run do
       s := parents[s]!
   return seen.toList
 
-/-- Short names for the variables of a script, those that stand most often first. `likes` has pairs of a property and a variable that is put into it: two variables for one property
-get the same name where they can. -/
-def variableNames (s : Scopes) (likes : List (String × String)) (pinned : NameSet) : Names := Id.run do
+/-- Short names for the variables of a script, those that stand most often first. `likes` has pairs of a property and a variable that is put into it: two variables for
+one property get the same name where they can. -/
+def variableNames (s : Scopes) (likes : List (String × String)) : Names := Id.run do
   let n := s.parents.size
   let mut taken : Array NameSet := .replicate n {}
   for (x, uses) in s.free do
@@ -312,8 +322,7 @@ def variableNames (s : Scopes) (likes : List (String × String)) (pinned : NameS
   for (x, v) in all do
     let reach := reachOf s.parents v
     let isTaken (y : String) : Bool := reserved.contains y || reach.any fun t => taken[t]!.contains y
-    let y := if pinned.contains x then x else
-      match (liked[x]?.bind fun p => (ofProperty.getD p []).find? fun y => !isTaken y) with
+    let y := match (liked[x]?.bind fun p => (ofProperty.getD p []).find? fun y => !isTaken y) with
       | some y => y
       | none => firstFree isTaken
     for t in reach do taken := taken.modify t (·.insert y)
@@ -494,18 +503,18 @@ inductive Properties.Choice where
   /-- Those that the script gives to objects that it makes itself. -/
   | own
   | all
-  /-- All but these. -/
-  | but (kept : List String)
+  /-- These, whatever they are. -/
+  | only (names : List String)
 deriving BEq, Hashable, Repr, Inhabited
 
-/-- Short names for the properties of a script, those that stand most often first. One that the standard has, or that a String has in it, keeps its name. `wishes` are names of
-variables that are put into a property. -/
+/-- Short names for the properties of a script, those that stand most often first. One that the standard has, or that a String has in it, keeps its name. `wishes` are
+names of variables that are put into a property. -/
 def propertyNames (ps : Properties) (variables : Names) (choice : Properties.Choice) : Names := Id.run do
   if choice == .none then return {}
   let standard := standardNames
   let isKept (x : String) : Bool := match choice with
     | .own => standard.contains x || ps.quoted.contains x || !ps.defined.contains x
-    | .but kept => kept.contains x
+    | .only names => !names.contains x
     | _ => standard.contains x || ps.quoted.contains x
   let mut taken : NameSet := standard.insertMany (ps.order.toList.filter isKept)
   let mut wishes : Std.HashMap String (List String) := {}
@@ -525,9 +534,8 @@ def propertyNames (ps : Properties) (variables : Names) (choice : Properties.Cho
 
 /-! ## All together -/
 
-/-- Which names get short. -/
+/-- Which names get short. Those of variables all do. -/
 structure Naming where
-  variables : Bool := true
   properties : Properties.Choice := .all
 deriving BEq, Hashable, Repr, Inhabited
 
@@ -535,8 +543,7 @@ deriving BEq, Hashable, Repr, Inhabited
 def named (ss : Script) (how : Naming := {}) : Script :=
   let (ss, scopes) := resolve ss
   let ps := Properties.ofScript ss
-  let pinned : NameSet := if how.variables then {} else .ofList scopes.order.toList
-  let to := variableNames scopes ps.likes pinned
+  let to := variableNames scopes ps.likes
   let toKey := propertyNames ps to how.properties
   let hidden : Names := .ofList <| ((ps.hidden.toList.mergeSort fun a b => a.2 ≥ b.2).zipIdx).map fun ((x, _), i) => (x, nameAt i)
   let labels : Names := .ofList (ps.labels.toList.zipIdx.map fun (x, i) => (x, nameAt i))

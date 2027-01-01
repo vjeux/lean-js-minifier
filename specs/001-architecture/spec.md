@@ -36,7 +36,7 @@ source ──► parse (lean-web's EcmaParse, Annex B grammar) ──► Parse N
         transform (spec 040: passes, each with its theorem; the search picks)
               │
               ▼
-        print (spec 050: shortest text) ──► re-parse ──► the tree each pass claimed
+        print (lean-web-facts spec 050: shortest text) ──► re-parse ──► the tree each pass claimed (spec 050)
               │
               ▼
         repeat while it gets smaller ──► output

@@ -8,6 +8,7 @@ import Minify.Dom
 -/
 
 open Minify
+open Facts (Source)
 
 def usage : String :=
   "usage: lean-js-minifier <input.js> [-o <output.js>] [--page print|button|dom] [--report]\n" ++
