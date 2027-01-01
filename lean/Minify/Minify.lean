@@ -1,6 +1,5 @@
 import Minify.Run.Page
-import Minify.Search.Compute
-import Minify.Search.Rename
+import Minify.Search.Proposals
 
 /-!
 # The minifier and its theorem
@@ -17,16 +16,9 @@ namespace Minify
 /-- How many steps of the standard a run may take. No proof looks at the number. -/
 @[irreducible] def budget : Nat := 100000000
 
-/-- What the search proposes for a script that shows `shown`. -/
-def proposals (src : Source) (shown : Option Shown) : List Source :=
-  let renamed := match Syntax.parseScript src with
-    | .ok tree => [Search.rename src tree true true, Search.rename src tree true false, Syntax.printTokens src tree]
-    | .error _ => []
-  (Search.computed shown).toList ++ renamed
-
-/-- Those that are shorter than the script, the shortest first. -/
+/-- What the search proposes that is shorter than the script, the shortest first. -/
 def shorter (src : Source) (shown : Option Shown) : List Source :=
-  ((proposals src shown).filter fun out => Nat.blt out.length src.length).mergeSort fun a b => Nat.ble a.length b.length
+  (((Search.proposals src shown).filter fun out => Nat.blt out.length src.length).mergeSort fun a b => Nat.ble a.length b.length).eraseDups
 
 /-- The first of some scripts that `is` says yes to, or `src`. -/
 def firstOf (is : Source → Bool) (src : Source) : List Source → Source

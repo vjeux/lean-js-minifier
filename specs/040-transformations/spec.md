@@ -38,7 +38,7 @@ Every way the minifier changes a program, with the facts it needs, the relation 
 | FR1 | TODO `theorem Minify.T1.correct` … `theorem Minify.T10.correct`; `theorem Minify.pass_correct`; `theorem Minify.minify_correct` | proof |
 | FR2 | TODO each transformation's theorem, and its row in `minify-bench --passes` | proof, integration |
 | FR3 | TODO spec 060 FR7 | conformance |
-| FR4 | TODO the search's output is a value of `Minify.Plan`, read by the guarded passes | unit |
+| FR4 | `def Minify.Search.proposals` (the simple forms of a script, `def Minify.Search.simplify`, with names from `def Minify.Search.named`), each tried by the check of a page; TODO the search's output is a value of `Minify.Plan`, read by the guarded passes | unit |
 | FR5 | TODO `lake exe minify-bench --passes` | integration |
 
 ## Decision log

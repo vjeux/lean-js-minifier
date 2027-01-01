@@ -212,6 +212,9 @@ structure Visit (m : Type → Type) where
   stmts : List Stmt → m (List Stmt)
   target : Expr → m Expr
 
+/-- Nothing is done. -/
+instance {m : Type → Type} [Applicative m] : Inhabited (Visit m) := ⟨⟨pure, pure, pure, pure⟩⟩
+
 section
 variable {m : Type → Type} [Applicative m]
 
