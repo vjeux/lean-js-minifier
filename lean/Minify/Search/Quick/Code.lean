@@ -1658,75 +1658,98 @@ def describe {σ : Type} (r : Rt σ) (v : Value) : M σ String := do
   | .sym _ => unknown "a Symbol that was thrown"
   | v => return s!"{typeName false v} {← r.toStr v}"
 
+namespace World
+variable {σ : Type} (w : World σ)
+
+/-- Does something, and says how it ended. -/
+def attempt (act : M σ Unit) : M σ Ending := tryCatch (do act; return .normal) fun
+  | .thrown v => tryCatch (do return .threw (← describe w.rt v)) fun
+    | .thrown _ => return .unknown "an error of an error"
+    | .unknown why => return .unknown why
+    | .fuel => return .fuel
+  | .unknown why => return .unknown why
+  | .fuel => return .fuel
+
+/-- Runs a script from its start to its end. -/
+def script (globals : Std.HashMap String Value) (ss : Script) : M σ Unit := do
+  let isStrict := ss.any fun | .directive t => (t.drop 1).dropLast == Source.ofString "use strict" | _ => false
+  let p := { ({ world := w, globals } : Place σ).enter (varNames ss ++ lexicalNames ss) (constsOf ss) with strict := isStrict }
+  let scope := p.scopes.headD {}
+  let frame := (lexicalNames ss).foldl (fun (a : Array Value) x => a.set! (scope.slots.getD x 0) .none) (Array.replicate scope.size .undef)
+  let hoisted ← functions p ss
+  let body ← statements p ss
+  let env : Env := [← w.push frame]
+  for h in hoisted do h env
+  discard (body env)
+
+/-- The jobs of promises run when the script, or what listens to a click, has come to its end. -/
+def drain : M σ Unit := do
+  let mut i := 0
+  repeat
+    let some job := (← w.jobs.get)[i]? | break
+    w.depth.set 0
+    w.rt.burn
+    job
+    i := i + 1
+  w.jobs.set #[]
+  if (← w.promises.get).any fun p => p.status == .rejected && !p.isHandled then unknown "a rejection that nobody handles"
+
+/-- One click after the other, and what listens to them. An error ends only the listener that throws it, and the page shows it. -/
+def visit (button : Value) (clicks : Nat) : M σ Ending := do
+  for _ in [0:clicks] do
+    w.rt.append "\x00click"
+    for f in ← w.listeners.get do
+      match ← w.attempt (discard (w.rt.call f button #[])) with
+      | .threw what => w.rt.append s!"\x00error {what}"
+      | .normal => pure ()
+      | e => return e
+      match ← w.attempt w.drain with
+      | .normal => pure ()
+      | e => return e
+  return .normal
+
+/-- Runs a script on a page, and what follows there. -/
+def whole (page : Page) (globals : Std.HashMap String Value) (ss : Script) : M σ Ending := do
+  let ending ← w.attempt (w.script globals ss)
+  unless ending matches .normal | .threw _ do return ending
+  let drained ← w.attempt w.drain
+  unless drained == .normal do return drained
+  match page with
+  | .print => return ending
+  | .button clicks =>
+    if let .threw what := ending then w.rt.append s!"\x00error {what}"
+    w.visit (globals.getD "%button" .undef) clicks
+
+/-- Empties a world. A function holds the world that it lives in, and the world holds the function. Nobody would ever free such a circle, and the search makes one for each
+variant. -/
+def forget : M σ Unit := do
+  w.codes.set #[]
+  w.heap.set #[]
+  w.frames.set #[]
+  w.listeners.set #[]
+  w.jobs.set #[]
+  w.promises.set #[]
+  w.generators.set #[]
+
+end World
+
 /-- Runs a script on a page with so much fuel. When `want` says what has to be shown, a run that shows something else stops there. -/
 def run (page : Page) (fuel : Nat) (ss : Script) (want : Option (Array String) := none) : Report :=
   match runEST (ε := Exc) (α := Report) fun σ => do
     let (heap, globals) := start
-    let w : World σ := { heap := ← ST.mkRef heap, frames := ← ST.mkRef #[], out := ← ST.mkRef #[], fuel := ← ST.mkRef fuel, symbols := ← ST.mkRef #[], listeners := ← ST.mkRef #[]
-                         depth := ← ST.mkRef 0, generators := ← ST.mkRef #[], jobs := ← ST.mkRef #[], promises := ← ST.mkRef #[], codes := ← ST.mkRef #[], want
-                         probes := ← ST.mkRef #[] }
-    let r := w.rt
+    let w : World σ := { heap := ← ST.mkRef heap, frames := ← ST.mkRef #[], out := ← ST.mkRef #[], fuel := ← ST.mkRef fuel, symbols := ← ST.mkRef #[]
+                         listeners := ← ST.mkRef #[], depth := ← ST.mkRef 0, generators := ← ST.mkRef #[], jobs := ← ST.mkRef #[], promises := ← ST.mkRef #[]
+                         codes := ← ST.mkRef #[], want, probes := ← ST.mkRef #[] }
     let globals := match page with
       | .print => globals.insert "print" (globals.getD "%print" .undef)
       | .button _ => globals.insert "document" (globals.getD "%document" .undef)
-    let attempt (act : M σ Unit) : M σ Ending := tryCatch (do act; return .normal) fun
-      | .thrown v => tryCatch (do return .threw (← describe r v)) fun
-        | .thrown _ => return .unknown "an error of an error"
-        | .unknown why => return .unknown why
-        | .fuel => return .fuel
+    -- Something else than what is wanted ends a run wherever it is shown.
+    let ending ← tryCatch (w.whole page globals ss) fun
       | .unknown why => return .unknown why
       | .fuel => return .fuel
-    let ending ← attempt do
-      let names := varNames ss ++ lexicalNames ss
-      let p := { ({ world := w, globals } : Place σ).enter names (constsOf ss) with strict := ss.any fun | .directive t => t.drop 1 |>.dropLast |> (· == Source.ofString "use strict") | _ => false }
-      let scope := p.scopes.headD {}
-      let frame := (lexicalNames ss).foldl (fun (a : Array Value) x => a.set! (scope.slots.getD x 0) .none) (Array.replicate scope.size .undef)
-      let hoisted ← functions p ss
-      let body ← statements p ss
-      let env : Env := [← w.push frame]
-      for h in hoisted do h env
-      discard (body env)
-    -- The jobs of promises run when the script has come to its end.
-    let drain : M σ Ending := attempt do
-      w.depth.set 0
-      let mut i := 0
-      repeat
-        let some job := (← w.jobs.get)[i]? | break
-        w.depth.set 0
-        r.burn
-        job
-        i := i + 1
-      w.jobs.set #[]
-      if (← w.promises.get).any fun p => p.status == .rejected && !p.isHandled then unknown "a rejection that nobody handles"
-    let ending ← match ending with
-      | .normal | .threw _ => do match ← drain with
-        | .normal => pure ending
-        | e => pure e
-      | e => pure e
-    let mut ending := ending
-    if let .button clicks := page then
-      if let .threw what := ending then r.append s!"\x00error {what}"; ending := .normal
-      let button := globals.getD "%button" .undef
-      for _ in [0:clicks] do
-        unless ending == .normal do break
-        r.append "\x00click"
-        for f in ← w.listeners.get do
-          match ← attempt (discard (r.call f button #[])) with
-          | .threw what => r.append s!"\x00error {what}"
-          | .normal => pure ()
-          | e => ending := e; break
-          match ← drain with
-          | .normal => pure ()
-          | e => ending := e; break
+      | .thrown _ => return .unknown "an error of the page"
     let report : Report := { shown := ← w.out.get, ending, used := fuel - (← w.fuel.get), probes := ← w.probes.get }
-    -- A function holds the world that it lives in, and the world holds the function. Nobody would ever free such a circle, and the search makes one for each variant.
-    w.codes.set #[]
-    w.heap.set #[]
-    w.frames.set #[]
-    w.listeners.set #[]
-    w.jobs.set #[]
-    w.promises.set #[]
-    w.generators.set #[]
+    w.forget
     return report
   with
   | .ok r => r
