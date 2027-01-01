@@ -14,35 +14,40 @@ open Ecma Ecma.Machine
 
 /-! ## What is shown -/
 
-/-- An entry of what a run has shown: an effect, or an error that nothing caught, with its cause. -/
+/-- An entry of what a run has shown: an effect, or an error that nothing caught. -/
 inductive Entry where
-  | effect (e : Host.Effect) (cause : Host.CauseId)
-  | error (kind : Host.ErrorKind) (name message : String) (cause : Host.CauseId)
+  | effect (e : Host.Effect)
+  | error (kind : Host.ErrorKind) (name message : String)
 deriving DecidableEq
 
-/-- The effect of an entry that is one, with its cause. -/
-def Entry.effect? : Entry → Option (Host.Effect × Host.CauseId)
-  | .effect e c => some (e, c)
+/-- The effect of an entry that is one. -/
+def Entry.effect? : Entry → Option Host.Effect
+  | .effect e => some e
   | .error .. => none
 
-/-- An observation without the steps at which the machine logged what is in it (spec 010 FR3). lean-web keeps
-effects and errors in two lists, each with the number of the step it was logged at. Here they are in one, in the
-order of these steps: which came first can be seen from outside, how many steps the machine took can't. -/
+/-- The error of an entry that is one: its kind, its name and its message. -/
+def Entry.error? : Entry → Option (Host.ErrorKind × String × String)
+  | .effect _ => none
+  | .error kind name message => some (kind, name, message)
+
+/-- An observation without the steps at which the machine logged what is in it, and without what led to it (spec 010 FR3). lean-web keeps effects and errors in two lists, each with the
+number of the step it was logged at. Here they are in one, in the order of these steps: which came first can be seen from outside, how many steps the machine took can't. lean-web also
+notes for each entry which event and which promise jobs it goes back to. That can't be seen either. After which event something is shown can be, and the place of an entry says it: runs
+are compared for every list of choices, so also for each beginning of one (`ScriptRun.Ends`). -/
 structure Shown where
   log : List Entry
-  causes : List Host.Cause
   final : String
   exit : Host.Exit
 deriving DecidableEq
 
 /-- What is logged, each with its step, in the order of the steps. -/
 def timeline (o : Host.Observation) : List (Nat × Entry) :=
-  (o.effects.map fun e => (e.step, .effect e.effect e.cause)).merge
-    (o.errors.map fun e => (e.step, .error e.kind e.name e.message e.cause)) fun a b => a.1 ≤ b.1
+  (o.effects.map fun e => (e.step, .effect e.effect)).merge
+    (o.errors.map fun e => (e.step, .error e.kind e.name e.message)) fun a b => a.1 ≤ b.1
 
 /-- What an observation shows. -/
 def shown (o : Host.Observation) : Shown :=
-  { log := (timeline o).map (·.2), causes := o.causes, final := o.final, exit := o.exit }
+  { log := (timeline o).map (·.2), final := o.final, exit := o.exit }
 
 theorem filterMap_merge_left {α β : Type} (f : α → Option β) (le : α → α → Bool) :
     ∀ xs ys : List α, (∀ y ∈ ys, f y = none) → (xs.merge ys le).filterMap f = xs.filterMap f
@@ -57,13 +62,35 @@ theorem filterMap_merge_left {α β : Type} (f : α → Option β) (le : α → 
     · rw [List.filterMap_cons, h y List.mem_cons_self]
       exact filterMap_merge_left f le (x :: xs) ys fun z hz => h z (List.mem_cons_of_mem _ hz)
 
-/-- spec 010 FR3: `shown` keeps every effect, in order and with its cause. -/
-theorem shown_effects (o : Host.Observation) :
-    (shown o).log.filterMap Entry.effect? = o.effects.map fun e => (e.effect, e.cause) := by
+theorem filterMap_merge_right {α β : Type} (f : α → Option β) (le : α → α → Bool) :
+    ∀ xs ys : List α, (∀ x ∈ xs, f x = none) → (xs.merge ys le).filterMap f = ys.filterMap f
+  | [], ys, _ => by simp
+  | x :: xs, [], h => by
+    simp only [List.merge_right, List.filterMap_nil]
+    exact List.filterMap_eq_nil_iff.2 h
+  | x :: xs, y :: ys, h => by
+    rw [List.cons_merge_cons]
+    split
+    · rw [List.filterMap_cons, h x List.mem_cons_self]
+      exact filterMap_merge_right f le xs (y :: ys) fun z hz => h z (List.mem_cons_of_mem _ hz)
+    · rw [List.filterMap_cons, List.filterMap_cons, filterMap_merge_right f le (x :: xs) ys h]
+
+/-- spec 010 FR3: `shown` keeps every effect, in order. -/
+theorem shown_effects (o : Host.Observation) : (shown o).log.filterMap Entry.effect? = o.effects.map (·.effect) := by
   simp only [shown, timeline, List.filterMap_map]
   rw [filterMap_merge_left]
   · rw [List.filterMap_map]
-    exact List.filterMap_eq_map (f := fun e : Host.EffectEntry => (e.effect, e.cause)) ▸ rfl
+    exact List.filterMap_eq_map (f := fun e : Host.EffectEntry => e.effect) ▸ rfl
+  · intro y hy
+    obtain ⟨e, -, rfl⟩ := List.mem_map.1 hy
+    rfl
+
+/-- spec 010 FR3: and every error, in order, with its kind, its name and its message. -/
+theorem shown_errors (o : Host.Observation) : (shown o).log.filterMap Entry.error? = o.errors.map fun e => (e.kind, e.name, e.message) := by
+  simp only [shown, timeline, List.filterMap_map]
+  rw [filterMap_merge_right]
+  · rw [List.filterMap_map]
+    exact List.filterMap_eq_map (f := fun e : Host.ErrorReport => (e.kind, e.name, e.message)) ▸ rfl
   · intro y hy
     obtain ⟨e, -, rfl⟩ := List.mem_map.1 hy
     rfl

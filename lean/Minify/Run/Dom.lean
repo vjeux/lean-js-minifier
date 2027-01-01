@@ -1,3 +1,4 @@
+import Facts.Web.Host
 import Minify.Run.Page
 import Run.Interfaces
 
@@ -444,13 +445,17 @@ def theElementThatIsClicked : Host.Op M (Web.State M) := fun _ σ s => match isQ
   | false, _ => .stop (.unsupported n%"something else that can happen while the page waits for its visitor")
   | true, none => .stop (.unsupported n%"a document with too many nodes")
 
+/-- lean-web's host notes which events and jobs led to what runs now, and the table of these only grows. Nobody can see it (spec 010 FR3), so here it begins anew after each operation, and
+a page can come back to a state. -/
+def forget (s : Web.State M) : Web.State M := { s with ledger := { s.ledger with causes := Host.Ledger.start.causes, current := Host.Ledger.start.current } }
+
 /-- The page's host: that of a page of lean-web's, and the visitor. `agent` is the page's agent. -/
 @[reducible] def hostOps (M : Model) (S : Web.Bindings.Source) (agent : Ref) : HostOps M where
   State := Web.State M
   Choice := Host.Choice
   op alg args step σ s := match Nat.beq alg n%"Dom.TheElementThatIsClicked" with
     | true => theElementThatIsClicked step σ s
-    | false => (Web.environment M (Web.Bindings.bindings S agent)).toOps.op alg args step σ s
+    | false => Facts.answerInside forget ((Web.environment M (Web.Bindings.bindings S agent)).toOps.op alg args step σ s)
 
 end
 

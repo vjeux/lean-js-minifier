@@ -49,10 +49,8 @@ structure Watch (p : EcmaEngine.Profile) where
   op : Knowledge sorts → (agent : Ref) → AlgId → List (Val sorts) → Nat → EcmaEngine.Store → Kept → HostAnswer (Page.M p) Kept Event
   /-- Whether the addresses that it keeps are below a number. -/
   inside : Knowledge sorts → (agent : Ref) → Nat → Kept → Bool
-  /-- What it has logged, -/
+  /-- What it has logged. -/
   said : Kept → List (Said sorts)
-  /-- and the causes that there are. -/
-  causes : Kept → Host.Causes
   /-- The page has logged these entries, and then what the run with unknowns has. What both hosts keep goes together under a filling, after so many steps of each run. -/
   Beside : List Entry → (agent : Ref) → Filling sorts → Nat → Nat → Kept → page.H.State → Prop
   /-- Which event a choice of the page is, when the unknowns are these. -/
@@ -81,7 +79,7 @@ structure Watch (p : EcmaEngine.Profile) where
   total : ∀ ch, ∃ x, ∀ u, isEvent u ch x
   no_other : ∀ {K agent a args k σ s f}, op K agent a args k σ s = .choose f → ∀ x, x ∉ events a args σ s → f x = none
   shown : ∀ {K F}, Filling.Knows (M := Page.M p) F K → ∀ {es agent k σ s x} {c : Config (Page.M p) page.H}, Exact.Filled F σ c.store → Beside es agent F k c.steps s c.host →
-    said s = [] → sight K σ s = some x → Minify.shown (page.observe c) = view (causes s) es (text F.unknown x)
+    said s = [] → sight K σ s = some x → Minify.shown (page.observe c) = view es (text F.unknown x)
   fits_sound : ∀ {T b w}, fits T b w = true → ∀ {es agent agent' G k k' t}, T.addr agent' = agent → Beside es agent G k k' w t →
     Beside (es ++ (said w).map (Said.entry (M := Page.M p) G.unknown)) agent' (G.comp T) 0 k' b t
   begins_sound : ∀ {agent T b t k es}, begins agent T b t k = some es → Beside es agent T 0 k b t
@@ -368,7 +366,6 @@ def turns (ground : Exact.Ground) (budget : Nat) (places : Array W.Place) (x : W
   let K := knownIn p x.unknowns
   let happening := x.events.map (·.1)
   above ground x.unknowns && x.one.closed ground K && x.two.closed ground K && (W.said x.one.host).isEmpty && (W.said x.two.host).isEmpty &&
-    decide (W.causes x.one.host = W.causes x.two.host) &&
     (match W.sight K x.one.store x.one.host, W.sight K x.two.store x.two.host with | some s, some t => decide (s = t) | _, _ => false) &&
     covers K x.one happening && covers K x.two happening &&
     x.events.all fun (e, cases) => newTo x.unknowns cases.terms x.one && newTo x.unknowns cases.terms x.two &&
@@ -426,12 +423,12 @@ theorem turns_sound {ground : Exact.Ground} {budget : Nat} {places : Array W.Pla
     (h : ∀ (i : Nat) (x : W.Place), places[i]? = some x → turns ground budget places x = true) :
     W.page.InStep fun c d => ∃ w v, Comes W.page.P W.page.H c w ∧ Comes W.page.P W.page.H d v ∧ Both places w v := by
   have whole {x : W.Place} (hx : turns ground budget places x = true) : above ground x.unknowns = true ∧ x.one.closed ground (knownIn p x.unknowns) = true ∧
-      x.two.closed ground (knownIn p x.unknowns) = true ∧ W.said x.one.host = [] ∧ W.said x.two.host = [] ∧ W.causes x.one.host = W.causes x.two.host := by
-    simp only [turns, Bool.and_eq_true, decide_eq_true_eq, List.isEmpty_iff] at hx
-    exact ⟨hx.1.1.1.1.1.1.1.1.1, hx.1.1.1.1.1.1.1.1.2, hx.1.1.1.1.1.1.1.2, hx.1.1.1.1.1.1.2, hx.1.1.1.1.1.2, hx.1.1.1.1.2⟩
+      x.two.closed ground (knownIn p x.unknowns) = true ∧ W.said x.one.host = [] ∧ W.said x.two.host = [] := by
+    simp only [turns, Bool.and_eq_true, List.isEmpty_iff] at hx
+    exact ⟨hx.1.1.1.1.1.1.1.1, hx.1.1.1.1.1.1.1.2, hx.1.1.1.1.1.1.2, hx.1.1.1.1.1.2, hx.1.1.1.1.2⟩
   rintro c d ⟨w, v, hc, hd, i, x, es, xs, hi, ⟨fit, F₁, hF₁, is₁⟩, ⟨-, F₂, hF₂, is₂⟩⟩
   have hx := h i x hi
-  obtain ⟨above_, closed₁, closed₂, silent₁, silent₂, causes⟩ := whole hx
+  obtain ⟨above_, closed₁, closed₂, silent₁, silent₂⟩ := whole hx
   simp only [turns, Bool.and_eq_true] at hx
   obtain ⟨⟨⟨⟨-, seen⟩, covers₁⟩, covers₂⟩, each⟩ := hx
   have knows₁ : Filling.Knows (M := Page.M p) F₁ (knownIn p x.unknowns) := free_knows (M := Page.M p) hF₁ fit is₁.both is₁.says
@@ -444,7 +441,7 @@ theorem turns_sound {ground : Exact.Ground} {budget : Nat} {places : Array W.Pla
   · split at seen
     · next s t hs ht =>
       obtain rfl := of_decide_eq_true seen
-      rw [W.shown knows₁ is₁.store is₁.host silent₁ hs, W.shown knows₂ is₂.store is₂.host silent₂ ht, causes, hu]
+      rw [W.shown knows₁ is₁.store is₁.host silent₁ hs, W.shown knows₂ is₂.store is₂.host silent₂ ht, hu]
     · cases seen
   · obtain ⟨e, he⟩ := W.total ch
     by_cases hm : e ∈ x.events.map (·.1)
@@ -470,7 +467,7 @@ theorem turns_sound {ground : Exact.Ground} {budget : Nat} {places : Array W.Pla
       obtain ⟨g', d', v', G₂, hg', hd', hdv, ⟨hG₂, says₂⟩, hGK₂, under₂⟩ := at₂.goes k₂ closed hv₁ (he _)
       obtain rfl : f = f' := by rw [hf] at hf'; cases hf'; rfl
       obtain rfl : g = g' := by rw [hg] at hg'; cases hg'; rfl
-      obtain ⟨above', closed₁', closed₂', silent₁', silent₂', -⟩ := whole (h _ _ hy)
+      obtain ⟨above', closed₁', closed₂', silent₁', silent₂'⟩ := whole (h _ _ hy)
       have hG : G₁.unknown = G₂.unknown := hG₁.trans (hunknown.trans hG₂.symm)
       have hvalues := values_same (M := Page.M p) hGK₁ hG hv
       have p₂ := lands_sound lands₂ closed₂' above' silent₂' hGK₂ (hG₂ ▸ ground₂) says₂ under₂

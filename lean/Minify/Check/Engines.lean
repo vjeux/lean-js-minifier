@@ -58,7 +58,7 @@ def linesOf (shown : Shown) : List String :=
     | e@(.effect ..) => ((Search.lineOf e).getD "?").splitOn "\n"
     | .error .. => []
   let thrown := shown.log.filterMap fun
-    | .error _ name _ _ => some (if errorNames.contains name then s!"throws {name}" else "throws something else")
+    | .error _ name _ => some (if errorNames.contains name then s!"throws {name}" else "throws something else")
     | _ => none
   printed ++ thrown.take 1
 

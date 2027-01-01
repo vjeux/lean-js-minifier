@@ -28,7 +28,7 @@ The sizes of the programs in `tests/samples` and `tests/shapes`, in bytes. "Prin
 | `matrix.js`, loops and callbacks | 1,334 | 319 | 466, UglifyJS |
 | `paths.js`, Maps and Sets | 1,647 | 214, printed | 765, Closure Compiler |
 | `primes.js`, a sieve | 786 | 192 | 257, Closure Compiler |
-| `promises.js`, async functions | 999 | 465 | 501, UglifyJS |
+| `promises.js`, async functions | 999 | 145, printed | 501, UglifyJS |
 | `shop-without-private.js`, `shop.js` without these | 1,283 | 51, printed | 514, Closure Compiler |
 | `shop.js`, a class with private fields | 1,308 | 51, printed | 723, Terser |
 | `streams.js`, generators | 757 | 66, printed | 285, Closure Compiler |

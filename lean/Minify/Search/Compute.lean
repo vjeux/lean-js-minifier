@@ -42,7 +42,7 @@ def literal (s : String) : List Nat :=
 
 /-- The line that an entry is, when it is one that `print` writes. -/
 def lineOf : Entry → Option String
-  | .effect (.write .stdout bytes) _ => (String.fromUTF8? bytes).map fun s => (s.dropEnd 1).toString
+  | .effect (.write .stdout bytes) => (String.fromUTF8? bytes).map fun s => (s.dropEnd 1).toString
   | _ => none
 
 /-- The lines that a run has shown, if `print` can show them. -/
