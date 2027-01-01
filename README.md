@@ -93,12 +93,13 @@ The page is written by hand and knows `document.getElementById("button")`, `addE
 
 The check doesn't ask who wrote the second script, or how. `lake exe minify-check click before.js after.js` says whether two scripts show the same on the page with a button, however often the visitor clicks, and `theorem Minify.Pages.compare_sound` says what a yes means. Nothing is taken for granted of the scripts.
 
-So it can say whether a compiler has broken a page. Here are four small apps, each in one file with a small React, as they are written and with their components compiled by [React Compiler](https://react.dev/learn/react-compiler) 1.0.0 and by [lean-react-compiler](https://github.com/vjeux/lean-react-compiler):
+So it can say whether a compiler has broken a page. Here are five small apps, each in one file with a small React, as they are written and with their components compiled by [React Compiler](https://react.dev/learn/react-compiler) 1.0.0 and by [lean-react-compiler](https://github.com/vjeux/lean-react-compiler):
 
 | | React Compiler 1.0.0 | lean-react-compiler |
 |---|---|---|
 | `react-tea.js`, a list whose current step moves with each click | the same | the same |
 | `react-pushes.js`, which changes an array after it was a prop, against the Rules of React | **not the same** | **not the same** |
+| `react-first.js`, which shows the first value of a Map: `const [first] = users.values()` | **not the same** | the same |
 | `react-zero.js`, which tells *0* and *-0* apart | **not the same** | the same |
 | `react-caught.js`, with an assignment that throws and is caught | **not the same** | the same |
 
