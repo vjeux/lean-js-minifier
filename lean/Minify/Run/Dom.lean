@@ -188,14 +188,16 @@ def runTheScript : Alg := operation n%"Dom.RunTheScript" [n%"realm", n%"sourceTe
   .set 7 Run.Interfaces.runningTask null,
   .return_ 8 unused]
 
-/-- `Dom.Click ( _target_ )`: a task of the user interaction task source, in which an element hears that it was clicked, and then the microtasks (HTML §8.1.7.3). -/
-def click : Alg := operation n%"Dom.Click" [n%"target"] [
-  .set 1 Run.Interfaces.runningTask Run.Interfaces.newTask,
-  .perform 2 (.call n%"FireAnEvent" [str u%"click", v n%"target", .call n%"TheInterface" [str u%"PointerEvent"],
+/-- `Dom.Click ( )`: the page waits until the visitor clicks an element. Then a task of the user interaction task source in which that element hears of it, and then the microtasks
+(HTML §8.1.7.3). What belongs to one click is in the steps of this one, so nothing of the last click is there while the page waits for the next. -/
+def click : Alg := operation n%"Dom.Click" [] [
+  .let_ 1 n%"target" (.call n%"Dom.TheElementThatIsClicked" []),
+  .set 2 Run.Interfaces.runningTask Run.Interfaces.newTask,
+  .perform 3 (.call n%"FireAnEvent" [str u%"click", v n%"target", .call n%"TheInterface" [str u%"PointerEvent"],
     .record n%"Record" [n%"bubbles", n%"cancelable", n%"composed"] [yes, yes, yes]]),
-  .set 3 Run.Interfaces.runningTask null,
-  .perform 4 (.call n%"PerformAMicrotaskCheckpoint" []),
-  .return_ 5 unused]
+  .set 4 Run.Interfaces.runningTask null,
+  .perform 5 (.call n%"PerformAMicrotaskCheckpoint" []),
+  .return_ 6 unused]
 
 /-- `Dom.Main ( _sourceText_ )`: the page is made, loads its script, and then the visitor clicks. -/
 def mainAlg : Alg := operation n%"Dom.Main" [n%"sourceText"] [
@@ -210,9 +212,7 @@ def mainAlg : Alg := operation n%"Dom.Main" [n%"sourceText"] [
   .perform 9 (.call n%"Dom.Guard" [v n%"realm"]),
   .act 10 .removeContext [v n%"context"],
   .perform 11 (.call n%"Dom.RunTheScript" [v n%"realm", v n%"sourceText"]),
-  .repeat_ 12 [
-    .let_ 0x0C01 n%"target" (.call n%"Dom.TheElementThatIsClicked" []),
-    .perform 0x0C02 (.call n%"Dom.Click" [v n%"target"])]]
+  .repeat_ 12 [.perform 0x0C01 (.call n%"Dom.Click" [])]]
 
 /-! ## The program -/
 
