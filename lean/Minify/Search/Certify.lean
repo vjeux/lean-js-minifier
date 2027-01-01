@@ -112,17 +112,21 @@ def Setting.two (S : Setting W) (here : S.ground.Place) (K : Knowledge sorts) (a
   let two := copy S.copies here b
   { one, two, content := (({} : Content).addCopy S.copies S.ground (isString K) one).addCopy S.copies S.ground (isString K) two }
 
+/-- A run from where an event has just happened in a state, on its own, while others go on. -/
+def runFrom (S : Setting W) (K : Knowledge sorts) (a : W.State) (x : W.Event) : Task (Option (Halt W K a.agent)) := Task.spawn fun _ => (begun K a x).map (runUntil S.budget)
+
 /-- The cases of an event in the states `a` and `b` of the two scripts, with the states that it leads to and what is known there. `first` is where the first script came to, when it is
 the second one's turn. `n` is the number of the next term, and `depth` how many more questions there can be. With an answer both scripts begin again, since what they made before it can look
-another way with it: where the answer says that a count is 3, its text is "3". The check goes the same way, with all answers from the beginning. -/
-partial def casesOf (S : Setting W) (a b : W.State) (x : W.Event) (K : Knowledge sorts) (n depth : Nat) (first : Option (W.State × List (Said sorts))) {agent : Ref}
-    (c : W.Small K agent) : Except Failure (Cases sorts (Two W × Knowledge sorts)) := do
-  match runUntil S.budget c with
+another way with it: where the answer says that a count is 3, its text is "3". The check goes the same way, with all answers from the beginning. `second` is a run of the second script
+that began together with the first one. It counts when the first one comes to its end with what is known at the beginning. -/
+partial def casesOf (S : Setting W) (a b : W.State) (x : W.Event) (K : Knowledge sorts) (n depth : Nat) (first : Option (W.State × List (Said sorts)))
+    (second : Option (Task (Option (Halt W K b.agent)))) {agent : Ref} (run : Halt W K agent) : Except Failure (Cases sorts (Two W × Knowledge sorts)) := do
+  match run with
   | .fails why => throw (.stopped why)
   | .waits w => match first with
     | none =>
-      let some c := begun K b x | throw (.stopped "the second script doesn't wait")
-      casesOf S a b x K n depth (some (ofSmall w, W.said w.host)) c
+      let some run := (second.getD (runFrom S K b x)).get | throw (.stopped "the second script doesn't wait")
+      casesOf S a b x K n depth (some (ofSmall w, W.said w.host)) none run
     | some (one, said) =>
       if said ≠ W.said w.host then throw (.different "log")
       return .leaf (S.two S.ground.itself K one (ofSmall w), K)
@@ -133,14 +137,15 @@ partial def casesOf (S : Setting W) (a b : W.State) (x : W.Event) (K : Knowledge
       let branch := fun (answer : Bool) => do
         let K' := Knowledge.assume (M := Page.M p) K op args answer
         let some c := begun K' a x | throw (.stopped "the first script doesn't wait")
-        casesOf S a b x K' n (depth - 1) none c
+        let second := runFrom S K' b x
+        casesOf S a b x K' n (depth - 1) none (some second) (runUntil S.budget c)
       return .ask op args (← branch true) (← branch false)
     else match op.shape shapes with
       | none => throw (.stopped s!"nothing is known of {repr op}")
       | some shape =>
         let t : Term sorts := ⟨termBase + n, op, args, shape⟩
         let K' := Knowledge.also (M := Page.M p) K t
-        return .term t (← casesOf S a b x K' (n + 1) depth first (knowing K' c))
+        return .term t (← casesOf S a b x K' (n + 1) depth first none (runUntil S.budget (knowing K' c)))
 
 /-! ## States with unknowns -/
 
@@ -300,12 +305,20 @@ def tryAll (S : Setting W) (d : Draft W) : Except Failure (Tried W) := do
   match W.sight K d.one.store d.one.host, W.sight K d.two.store d.two.host with
   | some s, some s' => if s ≠ s' then throw (.different "document")
   | _, _ => throw (.stopped "nobody knows what one sees")
-  (happening K d.one).mapM fun x => do
-    let some c := begun K d.one x | throw (.stopped "the first script doesn't wait")
-    return (x, ← casesOf S d.one d.two x K 0 mostQuestions none c)
+  let tried := (happening K d.one).map fun x => (x, Task.spawn fun _ =>
+    let second := runFrom S K d.two x
+    match begun K d.one x with
+    | some c => casesOf S d.one d.two x K 0 mostQuestions none (some second) (runUntil S.budget c)
+    | none => throw (.stopped "the first script doesn't wait"))
+  tried.mapM fun (x, cases) => return (x, ← cases.get)
 
-/-- What was tried until now. -/
-abbrev Cache (W : Watch p) := Array (Draft W × Except Failure (Tried W))
+/-- What was tried until now, or is being tried. -/
+abbrev Cache (W : Watch p) := Array (Draft W × Task (Except Failure (Tried W)))
+
+/-- Begins to try some states, those that nobody has tried yet, side by side. -/
+def begins (S : Setting W) (ds : List (Draft W)) : StateM (Cache W) Unit := do
+  for d in ds do
+    unless (← get).any fun e => d.isSame e.1 do modify (·.push (d, Task.spawn fun _ => tryAll S d))
 
 def lifted {ε σ α : Type} : Except ε α → ExceptT ε (StateM σ) α
   | .ok a => return a
@@ -319,12 +332,8 @@ def close (S : Setting W) (way : Way) (most : Nat) (opened : Opened) (t : Two W)
   let mut places : Array W.Place := #[]
   for i in [0:most] do
     let some d := list[i]? | break
-    let tried ← match (← get).find? fun e => d.isSame e.1 with
-      | some e => pure e.2
-      | none =>
-        let tried := tryAll S d
-        modify (·.push (d, tried))
-        pure tried
+    begins S (list.toList.drop i |>.take (most - i))
+    let tried := (((← get).find? fun e => d.isSame e.1).map fun e => e.2.get).getD (tryAll S d)
     let mut events := []
     for (x, cases) in ← lifted (tried.mapError .failed) do
       let (cases, list') ← lifted ((mapCases (settle S.ground opened way) cases).run list)
