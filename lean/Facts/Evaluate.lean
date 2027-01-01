@@ -46,14 +46,21 @@ def Knowledge.concat (K : Knowledge M.toSorts) (vs : List (Value M)) (σ : M.Sto
     | _, _ => .fail unknownFault σ
   | none => .fail unknownFault σ
 
-/-- A primitive of evaluated arguments. It has to have a proof, and what that asks for is checked first (`Knowledge.canRun`). -/
+/-- A primitive of evaluated arguments: what stands for it in a run with unknowns (`carried`). Texts that aren't all known still have a string-concatenation. -/
 def Knowledge.runPrim (K : Knowledge M.toSorts) (p : Notation.Prim) (E : Env M) : Res M (List (Value M)) → Res M (Value M)
-  | .ok vs σ => match K.clears vs, p with
-    | true, _ => match K.canRun p E vs σ with
-      | true => Prim.run p E vs σ
-      | false => .fail unknownFault σ
-    | false, .stringConcat => K.concat vs σ
-    | false, _ => .fail unknownFault σ
+  | .ok vs σ => match p, K.clears vs with
+    | .stringConcat, false => K.concat vs σ
+    | _, _ => (carried M p).run K E vs σ
+  | .fail why σ => .fail why σ
+
+/-- Whether the Numbers among the arguments of a primitive count by their value (`Prim.runByValue`). -/
+def countsByValue (p : Notation.Prim) (vs : List (Value M)) : Bool := isOfMathematicalValues p || isArithmetic p && vs.any isMathematical
+
+/-- A primitive of evaluated arguments, by value. What an unknown counts for depends on which one it is. -/
+def Knowledge.runPrimByValue (K : Knowledge M.toSorts) (p : Notation.Prim) (E : Env M) : Res M (List (Value M)) → Res M (Value M)
+  | .ok vs σ => match K.clears vs || !countsByValue p vs with
+    | true => K.runPrim p E (.ok (operands p vs) σ)
+    | false => .fail unknownFault σ
   | .fail why σ => .fail why σ
 
 /-- The type of the language that a value has (§6.1), as a number. -/
@@ -100,7 +107,8 @@ def Knowledge.eval (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : Exp �
   | .childNodes es, σ => childNodesOf (K.evalArgs E L es σ)
   | .asCompletion e, σ => toCompletion (K.eval E L e σ)
   | .same how a b, σ => K.compareTwo how (andThen (fun σ => andThen (.ok []) (K.eval E L b σ)) (K.eval E L a σ))
-  | .parse _ _, σ | .earlyErrors _, σ | .byValue _ _, σ => .fail unknownFault σ
+  | .byValue p es, σ => K.runPrimByValue p E (K.evalArgs E L es σ)
+  | .parse _ _, σ | .earlyErrors _, σ => .fail unknownFault σ
 /-- The values of expressions, from left to right. -/
 def Knowledge.evalAll (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : List Exp → M.Store → Res M (List (Value M))
   | [], σ => .ok [] σ
@@ -122,6 +130,18 @@ def Knowledge.listHas (K : Knowledge M.toSorts) (vs : List (Value M)) (σ : M.St
 def Knowledge.firstIsAmong (K : Knowledge M.toSorts) (vs : List (Value M)) (_ : M.Store) : Except Fault Bool :=
   match vs with
   | v :: ws => orRefuse (K.among v ws)
+  | _ => badTest
+
+/-- "`xs` contains `x`", by value. -/
+def Knowledge.listHasByValue (K : Knowledge M.toSorts) (vs : List (Value M)) (σ : M.Store) : Except Fault Bool :=
+  match vs with
+  | [.list r, v] => orRefuse (K.amongIn true v (M.elems σ r))
+  | vs => K.listHas vs σ
+
+/-- "`a` is one of" the others, by value. -/
+def Knowledge.firstIsAmongByValue (K : Knowledge M.toSorts) (vs : List (Value M)) (_ : M.Store) : Except Fault Bool :=
+  match vs with
+  | v :: ws => orRefuse (K.amongIn true v ws)
   | _ => badTest
 
 /-- "`a` is `b`" -/
@@ -148,7 +168,10 @@ def Knowledge.test (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : Test �
   | .contains xs x, σ => aboutAll K.listHas (K.evalAll E L [xs, x] σ)
   | .isInstanceOf e alts, σ => about (isOneOfAlts alts) (K.eval E L e σ)
   | .pred p es, σ => aboutAll (fun vs σ => K.asks E σ p vs) (K.evalAll E L es σ)
-  | .isByValue _ _, σ | .isAByValue _ _, σ | .compareByValue _ _ _, σ | .containsByValue _ _, σ => .fail unknownFault σ
+  | .isByValue a bs, σ => aboutAll K.firstIsAmongByValue (K.evalAll E L (a :: bs) σ)
+  | .isAByValue e t, σ => about (fun v σ => orRefuse (K.isAIn true E σ t v)) (K.eval E L e σ)
+  | .compareByValue op a b, σ => aboutAll (Machine.compareTwoByValue op) (K.evalAll E L [a, b] σ)
+  | .containsByValue xs x, σ => aboutAll K.listHasByValue (K.evalAll E L [xs, x] σ)
 /-- Whether all the conditions hold. -/
 def Knowledge.testAll (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : List Test → M.Store → Res M Bool
   | [], σ => .ok true σ
@@ -409,11 +432,38 @@ theorem runPrim_alike (h : Fills M F R) (hF : F.Knows K) {p : Notation.Prim} {x 
   | @ok vs σ τ hR =>
     simp only [Knowledge.runPrim]
     split
-    · next hc =>
-      split
-      · next hp => exact carries_of hp h hF hR hc
-      · exact .fail
     · exact concat_alike h hF hR vs (F.env E)
+    · exact (carried M _).proof h hF hR vs
+
+theorem countsByValue_eq (hF : F.Knows K) (p : Notation.Prim) (vs : List (Value M)) : countsByValue p (vs.map F.val) = countsByValue p vs := by
+  have : (vs.map F.val).any isMathematical = vs.any isMathematical := by
+    rw [List.any_map]; exact congrArg vs.any (funext fun v => isMathematical_eq hF v)
+  simp only [countsByValue, this]
+
+theorem quantities_eq (hF : F.Knows K) : ∀ {vs : List (Value M)}, K.clears vs = true → (vs.map F.val).map asQuantity = (vs.map asQuantity).map F.val
+  | [], _ => rfl
+  | v :: vs, h => by
+    have h := K.clears_cons h
+    simp only [List.map_cons, asQuantity_eq hF (of_clear h.1), quantities_eq hF h.2]
+
+theorem runPrimByValue_alike (h : Fills M F R) (hF : F.Knows K) {p : Notation.Prim} {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
+    Alike F R F.val (K.runPrimByValue p E x) (Machine.runPrimByValue p (F.env E) y) := by
+  cases hx with
+  | fail => exact .fail
+  | @ok vs σ τ hR =>
+    simp only [Knowledge.runPrimByValue]
+    split
+    · next hc =>
+      have ho : operands p (vs.map F.val) = (operands p vs).map F.val := by
+        show (match countsByValue p (vs.map F.val) with | true => (vs.map F.val).map asQuantity | false => vs.map F.val) =
+          (match countsByValue p vs with | true => vs.map asQuantity | false => vs).map F.val
+        rw [countsByValue_eq hF]
+        cases hb : countsByValue p vs with
+        | true => rw [hb, Bool.not_true, Bool.or_false] at hc; exact quantities_eq hF hc
+        | false => rfl
+      show Alike F R F.val _ (Machine.runPrim p (F.env E) (.ok (operands p (vs.map F.val)) τ))
+      rw [ho]
+      exact runPrim_alike h hF (.ok hR)
     · exact .fail
 
 /-! ## Comparisons of §7.2 -/
@@ -504,7 +554,8 @@ theorem eval_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (e : Exp) {σ τ : M
   | .same how a b, _, _, hR => by
     simp only [Knowledge.eval, Machine.eval]
     exact compareTwo_alike hF how (andThen_alike (eval_alike h hF a hR) fun hR => andThen_alike (eval_alike h hF b hR) fun hR => Alike.ok (a := []) hR)
-  | .parse _ _, _, _, _ | .earlyErrors _, _, _, _ | .byValue _ _, _, _, _ => by simp only [Knowledge.eval]; exact .fail
+  | .byValue p es, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact runPrimByValue_alike h hF (evalArgs_alike h hF es hR)
+  | .parse _ _, _, _, _ | .earlyErrors _, _, _, _ => by simp only [Knowledge.eval]; exact .fail
 theorem evalAll_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (es : List Exp) {σ τ : M.Store}, R σ τ →
     Alike F R (List.map F.val) (K.evalAll E L es σ) (Machine.evalAll (F.env E) (F.locals L) es τ)
   | [], _, _, hR => by simp only [Knowledge.evalAll, Machine.evalAll]; exact Alike.ok (a := []) hR
@@ -617,34 +668,6 @@ theorem isOneOfAlts_says (hF : F.Knows K) (alts : List AltPattern) : Says F R F.
   refine Eq.trans ?_ hb
   by_value v hF
 
-/-- A List of characters has no unknowns in it. -/
-theorem natsOf_sound : ∀ {vs : List (Value M)} {us : List Nat}, natsOf vs = some us → natsOf (vs.map F.val) = some us
-  | [], _, h => h
-  | v :: vs, us, h => by
-    cases v with
-    | math a => cases a with
-      | int n => cases n with
-        | ofNat n =>
-          simp only [natsOf] at h
-          simp only [List.map_cons, Filling.val, natsOf]
-          cases hs : natsOf vs with
-          | none => rw [hs] at h; cases h
-          | some ws => rw [hs] at h; rw [natsOf_sound hs]; exact h
-        | negSucc n => cases h
-      | _ => cases h
-    | _ => cases h
-
-theorem charSetElement_sound (h : Fills M F R) (hR : R σ τ) {v : Value M} {us : List Nat} (hv : Prim.charSetElement σ v = some us) :
-    Prim.charSetElement τ (F.val v) = some us := by
-  cases v with
-  | list r =>
-    show natsOf (M.elems τ (F.addr r)) = some us
-    rw [h.elems r hR]; exact natsOf_sound hv
-  | math a => cases a with
-    | int n => cases n <;> first | exact hv | (cases hv; done)
-    | _ => cases hv
-  | _ => cases hv
-
 theorem listHas_says (h : Fills M F R) (hF : F.Knows K) : Says F R (List.map F.val) K.listHas Machine.listHas := by
   intro vs σ τ b hR hb
   unfold Knowledge.listHas at hb
@@ -660,13 +683,56 @@ theorem listHas_says (h : Fills M F R) (hF : F.Knows K) : Says F R (List.map F.v
       split at hb
       · next s hs =>
         show (match Prim.charSetElement τ (F.val v) with | some s => .ok (A.contains s) | none => badTest : Except Fault Bool) = _
-        rw [charSetElement_sound h hR hs]; exact hb
+        rw [charSetElement_eq h hR, hs]; exact hb
       · cases hb
     · exact hb
     · exact hb
     · exact hb
     · exact hb
     · cases hb
+
+/-! ### By value -/
+
+theorem firstIsAmongByValue_says (hF : F.Knows K) : Says F R (List.map F.val) K.firstIsAmongByValue Machine.firstIsAmongByValue := by
+  intro vs σ τ b _ hb
+  cases vs with
+  | nil => cases hb
+  | cons v vs => exact congrArg Except.ok (Knowledge.amongByValue_sound hF (orRefuse_ok hb))
+
+theorem compareTwoByValue_says (op : Compare) : Says F R (List.map F.val) (Machine.compareTwoByValue op) (Machine.compareTwoByValue op) := by
+  intro vs σ τ b _ hb
+  rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩ <;> first
+    | (cases hb; done)
+    | exact compareByValue_sound hb
+
+/-- A value that isn't in a List is looked for as elsewhere. -/
+theorem listHasByValue_other {vs : List (Value M)} (hn : ∀ r v, vs ≠ [.list r, v]) (σ : M.Store) : Machine.listHasByValue vs σ = Machine.listHas vs σ := by
+  unfold Machine.listHasByValue
+  split
+  · exact absurd rfl (hn _ _)
+  · rfl
+
+/-- No unknown is a List. -/
+theorem list_of_val (hF : F.Knows K) {v : Value M} {r : Ref} (h : F.val v = .list r) : ∃ r', v = .list r' := by
+  cases v <;> first
+    | exact ⟨_, rfl⟩
+    | (cases h; done)
+    | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] at h <;> cases h)
+
+theorem listHasByValue_says (h : Fills M F R) (hF : F.Knows K) : Says F R (List.map F.val) K.listHasByValue Machine.listHasByValue := by
+  intro vs σ τ b hR hb
+  unfold Knowledge.listHasByValue at hb
+  split at hb
+  · next r v =>
+    show Except.ok (isAmongByValue (F.val v) (M.elems τ (F.addr r))) = _
+    rw [h.elems r hR, Knowledge.amongByValue_sound hF (orRefuse_ok hb)]
+  · next hn =>
+    refine (listHasByValue_other (fun r v e => ?_) τ).trans (listHas_says h hF vs hR hb)
+    obtain ⟨w, ws, rfl, hw, e⟩ := List.map_eq_cons_iff.1 e
+    obtain ⟨x, xs, rfl, _, e⟩ := List.map_eq_cons_iff.1 e
+    obtain rfl := List.map_eq_nil_iff.1 e
+    obtain ⟨r', rfl⟩ := list_of_val hF hw
+    exact hn r' x rfl
 
 mutual
 /-- spec 025 FR2: what is said of a condition with unknowns is so with any values in their place. -/
@@ -694,7 +760,15 @@ theorem test_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (c : Test) {σ τ : 
   | .pred p es, _, _, hR => by
     simp only [Knowledge.test, Machine.test]
     exact aboutAll_alike (evalAll_alike h hF es hR) fun vs _ _ _ hR hb => Knowledge.asks_sound h hF hR hb
-  | .isByValue _ _, _, _, _ | .isAByValue _ _, _, _, _ | .compareByValue _ _ _, _, _, _ | .containsByValue _ _, _, _, _ => by simp only [Knowledge.test]; exact .fail
+  | .isByValue a bs, _, _, hR => by
+    simp only [Knowledge.test, Machine.test]; exact aboutAll_alike (evalAll_alike h hF _ hR) (firstIsAmongByValue_says hF)
+  | .isAByValue e t, _, _, hR => by
+    simp only [Knowledge.test, Machine.test]
+    exact about_alike (eval_alike h hF e hR) fun v _ _ _ hR hb => congrArg Except.ok (Knowledge.isAIn_sound h hF hR (orRefuse_ok hb))
+  | .compareByValue op a b, _, _, hR => by
+    simp only [Knowledge.test, Machine.test]; exact aboutAll_alike (evalAll_alike h hF _ hR) (compareTwoByValue_says op)
+  | .containsByValue xs x, _, _, hR => by
+    simp only [Knowledge.test, Machine.test]; exact aboutAll_alike (evalAll_alike h hF _ hR) (listHasByValue_says h hF)
 theorem testAll_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (cs : List Test) {σ τ : M.Store}, R σ τ →
     Alike F R id (K.testAll E L cs σ) (Machine.testAll (F.env E) (F.locals L) cs τ)
   | [], _, _, hR => by simp only [Knowledge.testAll, Machine.testAll]; exact Alike.ok (a := true) hR

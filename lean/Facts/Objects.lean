@@ -107,52 +107,35 @@ def hasClearName : Check M := fun K _ args σ => match args with
   | [.obj f] => K.clear (M.field σ f n%"InitialName")
   | _ => true
 
-theorem algorithmOf_eq (h : Fills M F R) (hR : R σ τ) (f : Ref) : Prim.algorithmOf τ (F.addr f) = Prim.algorithmOf σ f := by
-  have hc : (match M.field τ (F.addr f) n%"Call" with | .alg a => some a | _ => none) = (match M.field σ f n%"Call" with | .alg a => some a | _ => none : Option Name) := by
-    rw [h.field f _ hR]
-    generalize M.field σ f n%"Call" = v
-    by_kind v
-  unfold Prim.algorithmOf
-  rw [h.field f _ hR]
-  generalize M.field σ f n%"Behaviour" = v
-  cases v with
-  | sym r =>
-    obtain ⟨⟨w, hw⟩, e⟩ := F.val_sym_lang r
-    rw [e]
-    cases w <;> first
-      | (cases hw; done)
-      | exact hc
-  | alg a => rfl
-  | closure a vs => rfl
-  | _ => exact hc
-
 /-! ## Tables -/
 
-/-- Whether it is known of each key in a table if it is the one that is looked for. -/
+/-- Whether it is known of each key in a table if it is the one that is looked for, up to that one. -/
 def tellsKeys : Check M := fun K E args σ => match args with
   | .enum table :: key :: more => match E.prog.tables.find? table with
-    | some rows => rows.all fun row => match Prim.literal E σ row.1 with
-      | .ok k => K.tells (!more.isEmpty) key k
-      | .error _ => true
+    | some rows => K.knowsRows E σ (!more.isEmpty) key rows
     | none => true
   | _ => true
 
-theorem lookUp_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (byValue : Bool) (key : Value M) : ∀ rows : List (Lit × Lit),
-    (∀ row ∈ rows, ∀ k, Prim.literal E σ row.1 = .ok k → K.tells byValue key k = true) →
+theorem lookUp_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {byValue : Bool} {key : Value M} : ∀ {rows : List (Lit × Lit)}, K.knowsRows E σ byValue key rows = true →
     Alike F R F.val (Prim.lookUp E (sameIn byValue key) σ rows) (Prim.lookUp (F.env E) (sameIn byValue (F.val key)) τ rows)
   | [], _ => .fail
-  | (l, m) :: rows, ht => by
+  | (l, m) :: rows, hk => by
+    unfold Knowledge.knowsRows at hk
     simp only [Prim.lookUp, literal_eq h hF hR]
     cases hl : Prim.literal E σ l with
     | error why => exact .fail
     | ok k =>
-      simp only [Except.map, Knowledge.tells_sound hF (ht _ (.head _) k hl)]
-      cases sameIn byValue key k with
-      | true =>
-        cases Prim.literal E σ m with
-        | error why => exact .fail
-        | ok v => exact .ok hR
-      | false => exact lookUp_alike h hF hR byValue key rows fun row hr => ht row (.tail _ hr)
+      rw [hl] at hk
+      cases hs : K.sameIn byValue key k with
+      | none => simp only [hs] at hk; cases hk
+      | some b =>
+        simp only [Except.map, Knowledge.sameIn_sound hF hs, Knowledge.sameIn_here hs]
+        cases b with
+        | true =>
+          cases Prim.literal E σ m with
+          | error why => exact .fail
+          | ok v => exact .ok hR
+        | false => simp only [hs] at hk; exact lookUp_alike h hF hR hk
 
 /-! ## The global object -/
 
@@ -349,7 +332,7 @@ theorem nativeFunctionSource : CarriesIf (M := M) hasClearName Prim.nativeFuncti
   split
   · next f =>
     simp only [hasClearName] at hs
-    simp only [List.map_cons, List.map_nil, Filling.val, algorithmOf_eq h hR, h.field f _ hR]
+    simp only [List.map_cons, List.map_nil, Filling.val, algorithmOf_eq h hF hR, h.field f _ hR]
     revert hs
     generalize M.field σ f n%"InitialName" = v
     intro hs
@@ -377,12 +360,7 @@ theorem tableValue : CarriesIf (M := M) tellsKeys Prim.tableValue := by
   · next table key more =>
     simp only [List.map_cons, Filling.val, List.isEmpty_map, Filling.env_prog]
     split
-    · next rows ht =>
-      refine lookUp_alike h hF hR _ key rows fun row hr k hk => ?_
-      simp only [tellsKeys, ht] at hs
-      have := List.all_eq_true.1 hs row hr
-      rw [hk] at this
-      exact this
+    · next rows ht => simp only [tellsKeys, ht] at hs; exact lookUp_alike h hF hR hs
     · exact .fail
   · exact .fail
 

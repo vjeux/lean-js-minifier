@@ -4,7 +4,7 @@ import Facts.Conditions
 # More primitives on Lists, with unknowns
 
 A search in a List compares its elements with a value, and an element can be an unknown even when that value is none. So a search has a condition: it has to be
-known of each element whether it is the same (spec 020 FR8, spec 025 FR2).
+known of the elements whether they are the same (spec 020 FR8, spec 025 FR2).
 -/
 
 namespace Facts
@@ -15,71 +15,35 @@ variable {M : Model} {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.St
 
 /-! ## Searches -/
 
-/-- The Symbol of an unknown is no value that has no unknown in it. -/
-theorem Knowledge.is_not_clear {r : Ref} {s : Shape} {w : Value M} (hr : K.shape r = some s) (hw : K.clear w = true) :
-    isSame (.sym r) w = false ∧ isSame w (.sym r) = false := by
-  cases w with
-  | sym r' =>
-    have ne : r ≠ r' := fun e => by rw [e, show K.shape r' = none from Option.isNone_iff_eq_none.1 hw] at hr; cases hr
-    exact ⟨Bool.eq_false_iff.2 fun e => ne (Nat.eq_of_beq_eq_true e), Bool.eq_false_iff.2 fun e => ne (Nat.eq_of_beq_eq_true e).symm⟩
-  | prop o k => exact ⟨rfl, isSameFlat_other _ _ _ fun _ _ h => by cases h⟩
-  | _ => exact ⟨rfl, rfl⟩
-
-theorem Knowledge.of_some {v : Value M} {s : Shape} (h : K.of v = some s) : ∃ r, v = .sym r ∧ K.shape r = some s := by
-  cases v <;> first
-    | (cases h; done)
-    | exact ⟨_, rfl, h⟩
-
-/-- What is known of two values is what the machine says of them, with the unknowns as they are. -/
-theorem Knowledge.same_is {v w : Value M} {b : Bool} (h : K.same v w = some b) : isSame v w = b := by
-  unfold Knowledge.same at h
-  split at h
-  · cases h; rfl
-  · split at h
-    · next s hs _ =>
-      split at h
-      · next hd =>
-        cases h
-        obtain ⟨r, rfl, hr⟩ := Knowledge.of_some hs
-        exact (Knowledge.is_not_clear hr (Bool.and_eq_true_iff.1 hd).1).1
-      · cases h
-    · next s _ hs =>
-      split at h
-      · next hd =>
-        cases h
-        obtain ⟨r, rfl, hr⟩ := Knowledge.of_some hs
-        exact (Knowledge.is_not_clear hr (Bool.and_eq_true_iff.1 hd).1).2
-      · cases h
-    · cases h
-
-/-- Whether it is known if two values are the same, whatever the unknowns are. -/
-def Knowledge.tells (K : Knowledge M.toSorts) (byValue : Bool) (v w : Value M) : Bool :=
-  match byValue with
-  | true => K.clear v && K.clear w
-  | false => (K.same v w).isSome
-
-theorem Knowledge.tells_sound (hF : F.Knows K) {byValue : Bool} {v w : Value M} (h : K.tells byValue v w = true) :
-    sameIn byValue (F.val v) (F.val w) = sameIn byValue v w := by
-  cases byValue with
-  | true =>
-    simp only [Knowledge.tells, Bool.and_eq_true] at h
-    exact isSameByValue_eq hF v w h.1 h.2
-  | false =>
-    obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 h
-    exact (Knowledge.same_sound hF hb).trans (Knowledge.same_is hb).symm
-
-/-- Whether it is known of each element of a List if it is the value that a primitive looks for. -/
-def tellsElements : Check M := fun K _ args σ => match args with
-  | .list r :: v :: more => (M.elems σ r).all (K.tells (!more.isEmpty) v)
+/-- Whether it is known of each element of a List if it is the one that is looked for, up to that one. -/
+def tellsFirst : Check M := fun K _ args σ => match args with
+  | .list r :: v :: more => (K.amongIn (!more.isEmpty) v (M.elems σ r)).isSome
   | _ => true
 
-theorem position_eq {f g : Value M → Bool} : ∀ (i : Nat) {vs : List (Value M)}, (∀ v ∈ vs, g (F.val v) = f v) → Prim.position g i (vs.map F.val) = Prim.position f i vs
-  | _, [], _ => rfl
-  | i, v :: vs, h => by simp only [List.map_cons, Prim.position, h v (.head _), position_eq (i + 1) fun w hw => h w (.tail _ hw)]
+/-- The same of all elements. -/
+def tellsElements : Check M := fun K _ args σ => match args with
+  | .list r :: v :: more => (M.elems σ r).all fun w => (K.sameIn (!more.isEmpty) v w).isSome
+  | _ => true
 
-theorem count_eq {f g : Value M → Bool} : ∀ {vs : List (Value M)}, (∀ v ∈ vs, g (F.val v) = f v) → Prim.count g (vs.map F.val) = Prim.count f vs
+theorem position_eq (hF : F.Knows K) {byValue : Bool} {v : Value M} : ∀ {ws : List (Value M)} (i : Nat), (K.amongIn byValue v ws).isSome = true →
+    Prim.position (sameIn byValue (F.val v)) i (ws.map F.val) = Prim.position (sameIn byValue v) i ws
+  | [], _, _ => rfl
+  | w :: ws, i, hk => by
+    unfold Knowledge.amongIn at hk
+    cases hs : K.sameIn byValue v w with
+    | none => simp only [hs] at hk; cases hk
+    | some b =>
+      simp only [List.map_cons, Prim.position, Knowledge.sameIn_sound hF hs, Knowledge.sameIn_here hs]
+      cases b with
+      | true => rfl
+      | false => simp only [hs] at hk; exact position_eq hF (i + 1) hk
+
+theorem count_eq (hF : F.Knows K) {byValue : Bool} {v : Value M} : ∀ {ws : List (Value M)}, (∀ w ∈ ws, (K.sameIn byValue v w).isSome = true) →
+    Prim.count (sameIn byValue (F.val v)) (ws.map F.val) = Prim.count (sameIn byValue v) ws
   | [], _ => rfl
-  | v :: vs, h => by simp only [List.map_cons, Prim.count, h v (.head _), count_eq fun w hw => h w (.tail _ hw)]
+  | w :: ws, hk => by
+    obtain ⟨b, hs⟩ := Option.isSome_iff_exists.1 (hk w (.head _))
+    simp only [List.map_cons, Prim.count, Knowledge.sameIn_sound hF hs, Knowledge.sameIn_here hs, count_eq hF fun w hw => hk w (.tail _ hw)]
 
 /-! ## New Lists, and Lists of numbers -/
 
@@ -162,14 +126,13 @@ theorem pairs_alike (h : Fills M F R) : ∀ (fs : List (Name × Value M)) {σ τ
 
 namespace Prims
 
-/-- spec 025 FR2: "the index of" a value, when it is known of each element whether it is that one. -/
-theorem indexOf : CarriesIf (M := M) tellsElements Prim.indexOf := by
+/-- spec 025 FR2: "the index of" a value, when it is known of each element up to that one whether it is it. -/
+theorem indexOf : CarriesIf (M := M) tellsFirst Prim.indexOf := by
   intro F K R h hF E σ τ hR args hc hs
   unfold Prim.indexOf
   split
   · next r v more =>
-    simp only [List.map_cons, Filling.val, List.isEmpty_map, h.elems r hR]
-    rw [position_eq (f := sameIn (!more.isEmpty) v) 0 fun w hw => Knowledge.tells_sound hF (List.all_eq_true.1 hs w hw)]
+    simp only [List.map_cons, Filling.val, List.isEmpty_map, h.elems r hR, position_eq hF 0 hs]
     split
     · exact .ok hR
     · exact .fail
@@ -180,8 +143,7 @@ theorem occurrences : CarriesIf (M := M) tellsElements Prim.occurrences := by
   unfold Prim.occurrences
   split
   · next r v more =>
-    simp only [List.map_cons, Filling.val, List.isEmpty_map, h.elems r hR]
-    rw [count_eq (f := sameIn (!more.isEmpty) v) fun w hw => Knowledge.tells_sound hF (List.all_eq_true.1 hs w hw)]
+    simp only [List.map_cons, Filling.val, List.isEmpty_map, h.elems r hR, count_eq hF (List.all_eq_true.1 hs)]
     exact .ok hR
   · exact .fail
 

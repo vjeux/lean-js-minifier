@@ -3,9 +3,31 @@ import Facts.Store
 /-!
 # A store that only got more
 
-What an algorithm makes for itself and leaves behind is garbage. `Grows σ τ` says that `τ` has all that `σ` has, unchanged and where it was, and maybe
-more after it (spec 020 FR1).
+What an algorithm makes for itself and leaves behind is garbage. `Adds σ τ` says that `τ` is `σ` after some new Lists were made, in any model. `Grows σ τ` says of the exact
+store that `τ` has all that `σ` has, unchanged and where it was, and maybe more after it (spec 020 FR1, spec 025 FR5).
 -/
+
+namespace Facts
+
+open Ecma Ecma.Machine
+
+variable {M : Model}
+
+/-- The store after new Lists were made, any number of them, and nothing else happened. -/
+inductive Adds (σ : M.Store) : M.Store → Prop where
+  /-- Nothing was made. -/
+  | none : Adds σ σ
+  /-- One more List. -/
+  | more {τ τ' : M.Store} {vs : List (Value M)} {v : Value M} (h : Adds σ τ) (made : Prim.newList vs τ = .ok v τ') : Adds σ τ'
+
+theorem Adds.one {σ τ : M.Store} {vs : List (Value M)} {v : Value M} (made : Prim.newList vs σ = .ok v τ) : Adds σ τ := .more .none made
+
+theorem Adds.trans {σ τ υ : M.Store} (h : Adds σ τ) (h' : Adds τ υ) : Adds σ υ := by
+  induction h' with
+  | none => exact h
+  | more _ made ih => exact .more ih made
+
+end Facts
 
 namespace Facts.Exact
 
@@ -36,5 +58,15 @@ variable (p : Profile) (answers : Answers)
 theorem newList_grows (σ : (withAnswers p answers).Store) (vs : List (Value (withAnswers p answers))) :
     ∃ r τ, Prim.newList vs σ = .ok (.list r) τ ∧ Grows σ τ :=
   ⟨_, _, rfl, (Grows.add σ _).change _ (Nat.le_refl _)⟩
+
+variable {p answers} in
+/-- New Lists change nothing that was there. -/
+theorem _root_.Facts.Adds.grows {σ τ : (withAnswers p answers).Store} (h : Adds σ τ) : Grows σ τ := by
+  induction h with
+  | none => exact .refl σ
+  | @more τ _ vs _ _ made ih =>
+    obtain ⟨_, _, made', grows⟩ := newList_grows p answers τ vs
+    cases made.symm.trans made'
+    exact ih.trans grows
 
 end Facts.Exact

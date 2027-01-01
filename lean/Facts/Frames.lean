@@ -119,19 +119,7 @@ theorem tooMuch_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (cx : List 
 
 /-- "a newly created" error (§5.2.4.2). -/
 theorem newError_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (c : Name) :
-    Alike F R F.val (Machine.Prim.newError E [.enum c] σ) (Machine.Prim.newError (F.env E) [.enum c] τ) := by
-  simp only [Machine.Prim.newError, intrinsic_eq h hF hR]
-  cases Prim.intrinsic E (c * 2 ^ 80 + n%".prototype") σ with
-  | none => exact .fail
-  | some proto =>
-    have hr := h.alloc_ref n%"List" [] hR
-    have hs := h.alloc n%"List" [] hR
-    have := alloc_alike h hs n%"Object" ([(n%"Prototype", proto), (n%"Extensible", .bool true), (n%"ErrorData", .undefined)] ++
-      [(n%"PrivateElements", .list (M.alloc σ n%"List" []).1)]) .obj fun _ => rfl
-    simp only [Option.map_some, Prim.createObject]
-    show Alike F R F.val (.ok (.obj (M.alloc (M.alloc σ n%"List" []).2 n%"Object" _).1) _) (.ok (.obj (M.alloc (M.alloc τ n%"List" []).2 n%"Object" _).1) _)
-    rw [show (M.alloc τ n%"List" []).1 = F.addr (M.alloc σ n%"List" []).1 from hr]
-    exact this
+    Alike F R F.val (Machine.Prim.newError E [.enum c] σ) (Machine.Prim.newError (F.env E) [.enum c] τ) := Prims.newError h hF hR [.enum c] rfl
 
 /-! ## What a call runs -/
 

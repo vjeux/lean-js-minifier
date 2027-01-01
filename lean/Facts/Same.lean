@@ -179,6 +179,38 @@ theorem Knowledge.same_sound (hF : F.Knows K) {v w : Value M} {b : Bool} (h : K.
       · cases h
     · cases h
 
+/-- The Symbol that stands for an unknown is no value that is known. -/
+theorem isSame_unknown {v w : Value M} {s : Shape} (hv : K.of v = some s) (hw : K.clear w = true) : isSame v w = false ∧ isSame w v = false := by
+  cases v <;> first
+    | (cases hv; done)
+    | skip
+  rename_i r
+  cases w with
+  | sym r' =>
+    have hn : r ≠ r' := by
+      rintro rfl
+      rw [Knowledge.clear, show K.shape r = some s from hv] at hw
+      cases hw
+    exact ⟨Bool.eq_false_iff.2 fun h => hn (Nat.eq_of_beq_eq_true h), Bool.eq_false_iff.2 fun h => hn (Nat.eq_of_beq_eq_true h).symm⟩
+  | prop o k => cases k <;> exact ⟨rfl, rfl⟩
+  | _ => exact ⟨rfl, rfl⟩
+
+/-- What is so whatever the unknowns are is also what the machine says of the Symbols that stand for them. -/
+theorem Knowledge.same_here {v w : Value M} {b : Bool} (h : K.same v w = some b) : isSame v w = b := by
+  unfold Knowledge.same at h
+  split at h
+  · cases h; rfl
+  · split at h
+    · next hs _ =>
+      split at h
+      · next hd => cases h; exact (isSame_unknown hs (Bool.and_eq_true_iff.1 hd).1).1
+      · cases h
+    · next hs =>
+      split at h
+      · next hd => cases h; exact (isSame_unknown hs (Bool.and_eq_true_iff.1 hd).1).2
+      · cases h
+    · cases h
+
 /-- Whether a value is one of some, when that is so whatever the unknowns are. -/
 def Knowledge.among (K : Knowledge M.toSorts) (v : Value M) : List (Value M) → Option Bool
   | [] => some false
@@ -230,6 +262,27 @@ def CarriesIf (check : Check M) (p : Env M → List (Value M) → M.Store → Re
 /-- Where nothing else matters, nothing else is checked. -/
 theorem Carries.always {p : Env M → List (Value M) → M.Store → Res M (Value M)} (h : Carries p) : CarriesIf (fun _ _ _ _ => true) p :=
   fun hs hF _ _ _ hR args hc _ => h hs hF hR args hc
+
+/-- What a run with unknowns does in the place of a primitive. -/
+abbrev Stand (M : Model) : Type := Knowledge M.toSorts → Env M → List (Value M) → M.Store → Res M (Value M)
+
+/-- What stands for a primitive in a run with unknowns gives what the primitive gives with any values in their place, or refuses. -/
+def StandsFor (run : Stand M) (p : Env M → List (Value M) → M.Store → Res M (Value M)) : Prop :=
+  ∀ {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.Store → M.Store → Prop} (_ : Fills M F R) (_ : F.Knows K) {E : Env M} {σ τ : M.Store} (_ : R σ τ)
+    (args : List (Value M)), Alike F R F.val (run K E args σ) (p (F.env E) (args.map F.val) τ)
+
+/-- The primitive itself, when no unknown is in its arguments and a check says yes. -/
+def itself (check : Check M) (p : Env M → List (Value M) → M.Store → Res M (Value M)) : Stand M := fun K E args σ =>
+  match K.clears args && check K E args σ with
+  | true => p E args σ
+  | false => .fail unknownFault σ
+
+theorem CarriesIf.stands {check : Check M} {p : Env M → List (Value M) → M.Store → Res M (Value M)} (h : CarriesIf check p) : StandsFor (itself check p) p := by
+  intro F K R hs hF E σ τ hR args
+  unfold itself
+  split
+  · next hc => rw [Bool.and_eq_true] at hc; exact h hs hF hR args hc.1 hc.2
+  · exact .fail
 
 theorem propertyOf_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (o : Ref) {k : Value M} (hk : K.clear k = true) :
     Prim.propertyOf τ (F.addr o) (F.val k) = (Prim.propertyOf σ o k).map F.property := by

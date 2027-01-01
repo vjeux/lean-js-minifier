@@ -58,18 +58,13 @@ theorem askedField_alike (h : Fills M F R) (hR : R σ τ) (record f : Name) : Al
 
 /-! ## Fields by a computed name -/
 
-theorem fieldName_eq {v : Value M} (hv : F.isUnknown v = false) : Prim.fieldName (F.val v) = Prim.fieldName v := by
-  cases v with
-  | sym r => rw [F.val_known hv]; rfl
-  | _ => rfl
-
-theorem fieldNameOf_eq {v n : Value M} (hv : F.isUnknown v = false) (hn : F.isUnknown n = false) :
+theorem fieldNameOf_eq (hF : F.Knows K) {v n : Value M} (hv : K.clear v = true) (hn : K.clear n = true) :
     Prim.fieldNameOf (F.val v) (F.val n) = (Prim.fieldNameOf v n).map fun p => (F.addr p.1, p.2) := by
   unfold Prim.fieldNameOf
-  rw [fieldName_eq hn]
+  rw [fieldName_eq hF hn]
   cases Prim.fieldName n <;> cases v <;> first
     | rfl
-    | (rw [F.val_known hv]; rfl)
+    | (rw [hF.sym (hF.clear_sym hv)]; rfl)
 
 /-! ## Cells of a FinalizationRegistry -/
 
@@ -160,12 +155,13 @@ theorem seenAsCaller : Follows (M := M) Prim.seenAsCaller := by
   · exact .fail
 
 /-- "the field named" by a value, which the Record has, or the implementation has in its place. -/
-theorem fieldNamed : Follows (M := M) Prim.fieldNamed := by
-  intro F R h E σ τ hR args hk
+theorem fieldNamed : Carries (M := M) Prim.fieldNamed := by
+  intro F K R h hF E σ τ hR args hc
   unfold Prim.fieldNamed
   split
   · next v n =>
-    simp only [List.map_cons, List.map_nil, fieldNameOf_eq hk.head hk.tail.head]
+    have hc := K.clears_cons hc
+    simp only [List.map_cons, List.map_nil, fieldNameOf_eq hF hc.1 (K.clears_cons hc.2).1]
     cases Prim.fieldNameOf v n with
     | none => exact .fail
     | some p =>

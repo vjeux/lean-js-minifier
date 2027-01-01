@@ -6,20 +6,20 @@ import Facts.Filling
 
 `Fills F R` says what the proofs about primitives need of a model: a relation `R` between a store with unknowns and one
 where they are filled in, that every operation of the model keeps, and that says what each operation reads. `Filled` is that
-relation for lean-web's exact store, and `fills` the proof.
+relation for lean-web's exact store, and `fills_of` the proof, when what the implementation answers goes along, too (`Facts.Answers`).
 -/
 
 namespace Facts
 
 open Ecma Ecma.Machine
 
-/-- What an implementation answers (`Ops.implementation`) beside what it answers with the unknowns filled in: the value and the store go along, and where there is no answer
-there is none. Where the first one says that something is missing, nothing is said, since the run stops there. -/
+/-- What an implementation answers (`Ops.implementation`) beside what it answers with the unknowns filled in: the value and the store go along, where there is no answer there is
+none, and where something is missing the same is. -/
 inductive AnswerFilled {S : Sorts} {Store : Type} (F : Filling S) (R : Store → Store → Prop) :
     Option (Except Name (Val S × Store)) → Option (Except Name (Val S × Store)) → Prop where
   | none : AnswerFilled F R .none .none
   | ok {v : Val S} {σ τ : Store} (h : R σ τ) : AnswerFilled F R (.some (.ok (v, σ))) (.some (.ok (F.val v, τ)))
-  | error {what : Name} {y : Option (Except Name (Val S × Store))} : AnswerFilled F R (.some (.error what)) y
+  | error {what : Name} : AnswerFilled F R (.some (.error what)) (.some (.error what))
 
 /-- What the operations of a model do with unknowns: `R σ τ` when `τ` is `σ` with its unknowns filled in, each cell at the
 address where it really is. What the implementation is asked goes along, too, when no argument is an unknown. -/
@@ -280,13 +280,14 @@ theorem alloc (h : Filled F σ τ) (k : Name) (fs : List (Name × Val sorts)) : 
 
 end Filled
 
-/-- Answers of an implementation that go along with a filling. -/
-def AnswersFilled (F : Filling sorts) (answers : Answers) : Prop :=
-  ∀ {σ τ : Store} (what : Name) (args : List (Val sorts)), Filled F σ τ → (∀ v ∈ args, F.isUnknown v = false) →
+/-- Answers of an implementation that go along with every filling: they depend neither on where the cells are nor on what the unknowns in them stand for. -/
+class AnswersFilled (answers : Answers) : Prop where
+  filled : ∀ {F : Filling sorts} {σ τ : Store} (what : Name) (args : List (Val sorts)), Filled F σ τ → (∀ v ∈ args, F.isUnknown v = false) →
     AnswerFilled F (Filled F) (answers what args σ) (answers what (args.map F.val) τ)
 
-/-- spec 020 FR8: every operation of the exact store does with unknowns what it does with the values in their place, when the answers of the implementation go along. -/
-theorem fills (p : Profile) (answers : Answers) (F : Filling sorts) (ha : AnswersFilled F (withAnswers p answers).implementation) :
+/-- spec 020 FR8: every operation of the exact store does with unknowns what it does with the values in their place, when the answers of the implementation go along
+(`Exact.fills` in Facts.Answers). -/
+theorem fills_of (p : Profile) (answers : Answers) (F : Filling sorts) (ha : AnswersFilled (withAnswers p answers).implementation) :
     Fills (withAnswers p answers) F (Filled F) where
   kind r h := h.ask r id (fun c => match c with | some c => some c.kind | none => none) (fun c => match c with | some c => some c.kind | none => none)
     rfl fun c d hc => congrArg some hc.kind
@@ -315,7 +316,7 @@ theorem fills (p : Profile) (answers : Answers) (F : Filling sorts) (ha : Answer
   setBinding r n b h := h.setBinding r n b
   removeBinding r n h := h.removeBinding r n
   setSuspended r fs h := h.change r fun c d hc => { hc with suspended := rfl }
-  implementation what args h hk := ha what args h hk
+  implementation what args h hk := ha.filled what args h hk
 
 end Exact
 

@@ -21,10 +21,10 @@ vjeux, Dec 31 2026: "Please write it in a way that we can build a really good li
 | Req | Verification | Level |
 |---|---|---|
 | FR1 | TODO a check of the imports | integration |
-| FR2 | `inductive Facts.Alike`, `theorem Facts.plainStep_goes`; TODO with unknowns | proof |
+| FR2 | `inductive Facts.Alike`, `theorem Facts.eval_alike`, `theorem Facts.test_alike`, `theorem Facts.act_alike`, `theorem Facts.step_goes` | proof |
 | FR3 | `theorem Facts.Shape.isA_sound` | proof |
-| FR4 | TODO `Facts.Term` | proof |
-| FR5 | TODO `Facts.Summary` | proof |
+| FR4 | `theorem Facts.Op.shape_sound`, `theorem Facts.Filling.Knows.withTerms` | proof |
+| FR5 | `theorem Facts.Summary.sum_right`, `theorem Facts.Summary.text_right` (from `theorem Facts.string_of_number`, for every Number), `theorem Facts.Exact.follow_sound` | proof |
 
 ## Decision log
 

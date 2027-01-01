@@ -59,20 +59,6 @@ theorem flagsOf_sound (h : Fills M F R) (hR : R σ τ) {rer : Ref} {fs : Bool ×
 theorem nameOf_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) : Prim.nameOf τ (F.val v) = Prim.nameOf σ v := by
   simp only [Prim.nameOf, codePointsVal_eq h hR hv]
 
-theorem canonicalValue_eq (h : Fills M F R) (hR : R σ τ) {p v : Value M} (hp : F.isUnknown p = false) (hv : F.isUnknown v = false) :
-    Prim.canonicalValue τ (F.val p) (F.val v) = Prim.canonicalValue σ p v := by
-  simp only [Prim.canonicalValue, nameOf_eq h hR hp, nameOf_eq h hR hv]
-
-/-! ## Parse Nodes -/
-
-theorem names_eq : ∀ vs : List (Value M), Prim.names (vs.map F.val) = Prim.names vs
-  | [] => rfl
-  | v :: vs => by
-    cases v with
-    | enum x => simp only [List.map_cons, Filling.val, Prim.names, names_eq vs]
-    | sym r => rw [List.map_cons]; by_unknown
-    | _ => rfl
-
 namespace Prims
 
 theorem charSet : Follows (M := M) Prim.charSet := by

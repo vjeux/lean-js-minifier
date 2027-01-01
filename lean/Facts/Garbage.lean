@@ -3,416 +3,448 @@ import Facts.Lists
 /-!
 # The search for garbage, with unknowns
 
-Garbage is what nothing refers to that a run still uses (§9.9). Which values these are doesn't depend on where they are: the search follows the same references in the same
-order. An unknown that it comes to stops it, since what that stands for may refer to something else (spec 020 FR8).
+What is still in use is found by following the addresses in values (§9.9, `Ecma.Machine.Garbage`). An unknown is a Number or a String, so there is no address in it. The Symbol
+that stands for it has one, and here the same search leaves it out. So it finds what the machine finds with any values in the place of the unknowns: the same things in the same
+order, each where it is there (spec 020 FR8).
 -/
 
 namespace Facts
 
-open Ecma Ecma.Machine
+open Ecma Ecma.Machine Ecma.Notation
 
-variable {M : Model} {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store}
+variable {M : Model} {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store} {E : Env M}
 
-/-! ## What a value refers to -/
-
-/-- Whether none of some addresses is that of an unknown. -/
-def Knowledge.clearRefs {S : Sorts} (K : Knowledge S) (rs : List Ref) : Bool := rs.all fun r => (K.shape r).isNone
-
-theorem Knowledge.clearRefs_iff {rs : List Ref} : K.clearRefs rs = true ↔ ∀ r ∈ rs, K.shape r = none := by
-  simp only [Knowledge.clearRefs, List.all_eq_true, Option.isNone_iff_eq_none]
+/-! ## The addresses in values -/
 
 mutual
-theorem addRefs_map (hF : F.Knows K) : ∀ (v : Value M) (acc : List Ref), (∀ r ∈ v.refs, K.shape r = none) → (F.val v).addRefs (acc.map F.addr) = (v.addRefs acc).map F.addr
-  | .sym r, _, hv => by rw [hF.sym (hv r (.head _))]; rfl
-  | .completion _ v w, acc, hv => by
-    have hv₁ : ∀ r ∈ v.refs, K.shape r = none := fun r hr => hv r (show r ∈ v.addRefs w.refs from Val.mem_addRefs.2 (.inl hr))
-    have hv₂ : ∀ r ∈ w.refs, K.shape r = none := fun r hr => hv r (show r ∈ v.addRefs w.refs from Val.mem_addRefs.2 (.inr hr))
-    simp only [Filling.val, Val.addRefs, addRefs_map hF w acc hv₂, addRefs_map hF v _ hv₁]
-  | .closure _ vs, acc, hv | .rest vs, acc, hv => by simp only [Filling.val, Val.addRefs]; exact addRefsOfList_map hF vs acc hv
-  | .prop o k, acc, hv => by simp only [Filling.val, Val.addRefs, addRefs_map hF k acc fun r hr => hv r (.tail _ hr), List.map_cons]
-  | .undefined, _, _ | .null, _, _ | .bool _, _, _ | .str _, _, _ | .num _, _, _ | .big _, _, _ | .obj _, _, _ | .math _, _, _ | .enum _, _, _ | .list _, _, _
-  | .record _, _, _ | .alg _, _, _ | .node _ _, _, _ | .text _, _, _ | .real _, _, _ | .charSet _, _, _ | .interval _ _ _, _, _ | .absent, _, _ => rfl
-theorem addRefsOfList_map (hF : F.Knows K) : ∀ (vs : List (Value M)) (acc : List Ref), (∀ r ∈ Val.refsOfList vs, K.shape r = none) →
-    Val.addRefsOfList (F.vals vs) (acc.map F.addr) = (Val.addRefsOfList vs acc).map F.addr
-  | [], _, _ => rfl
-  | v :: vs, acc, hv => by
-    simp only [Filling.vals, Val.addRefsOfList, addRefs_map hF v acc fun r hr => hv r (Val.mem_refsOfList.2 ⟨v, .head _, hr⟩)]
-    exact addRefsOfList_map hF vs _ fun r hr => let ⟨w, hw, hr⟩ := Val.mem_refsOfList.1 hr; hv r (Val.mem_refsOfList.2 ⟨w, .tail _ hw, hr⟩)
+/-- The addresses in a value, but those of unknowns, in front of `acc` (`Val.addRefs`). -/
+def Knowledge.addRefs (K : Knowledge M.toSorts) : Value M → (acc : List Ref) → List Ref
+  | .sym r, acc => match K.shape r with
+    | none => r :: acc
+    | some _ => acc
+  | .obj r, acc | .list r, acc | .record r, acc | .node r _, acc => r :: acc
+  | .completion _ v w, acc => K.addRefs v (K.addRefs w acc)
+  | .closure _ vs, acc | .rest vs, acc => K.addRefsOfList vs acc
+  | .prop o k, acc => o :: K.addRefs k acc
+  | _, acc => acc
+/-- The same of some values. -/
+def Knowledge.addRefsOfList (K : Knowledge M.toSorts) : List (Value M) → (acc : List Ref) → List Ref
+  | [], acc => acc
+  | v :: vs, acc => K.addRefsOfList vs (K.addRefs v acc)
 end
 
-theorem refs_map (hF : F.Knows K) {v : Value M} (hv : ∀ r ∈ v.refs, K.shape r = none) : (F.val v).refs = v.refs.map F.addr := addRefs_map hF v [] hv
+/-- The addresses in a value, but those of unknowns (`Val.refs`). -/
+def Knowledge.refs (K : Knowledge M.toSorts) (v : Value M) : List Ref := K.addRefs v []
+/-- The same of some values (`Val.refsOfList`). -/
+def Knowledge.refsOfList (K : Knowledge M.toSorts) (vs : List (Value M)) : List Ref := K.addRefsOfList vs []
 
-theorem refsOfList_map (hF : F.Knows K) {vs : List (Value M)} (hv : ∀ r ∈ Val.refsOfList vs, K.shape r = none) :
-    Val.refsOfList (vs.map F.val) = (Val.refsOfList vs).map F.addr := by
-  rw [← F.vals_eq]; exact addRefsOfList_map hF vs [] hv
+mutual
+theorem addRefs_val (hF : F.Knows K) : ∀ (v : Value M) (acc : List Ref), (F.val v).addRefs (acc.map F.addr) = (K.addRefs v acc).map F.addr
+  | .sym r, acc => by
+    rw [Knowledge.addRefs]
+    split
+    · next h => rw [hF.sym h]; rfl
+    · next s h =>
+      have hv := hF.val_has (v := .sym r) h
+      revert hv
+      generalize F.val (.sym r) = v
+      intro hv
+      cases hv <;> rfl
+  | .completion t v w, acc => by rw [Filling.val, Val.addRefs, addRefs_val hF w acc, addRefs_val hF v, Knowledge.addRefs]
+  | .closure a vs, acc => by rw [Filling.val, Val.addRefs, F.vals_eq, addRefsOfList_val hF vs acc, Knowledge.addRefs]
+  | .rest vs, acc => by rw [Filling.val, Val.addRefs, F.vals_eq, addRefsOfList_val hF vs acc, Knowledge.addRefs]
+  | .prop o k, acc => by rw [Filling.val, Val.addRefs, addRefs_val hF k acc, Knowledge.addRefs]; rfl
+  | .obj _, _ | .list _, _ | .record _, _ | .node _ _, _ | .undefined, _ | .null, _ | .bool _, _ | .str _, _ | .num _, _ | .big _, _ | .math _, _ | .enum _, _ | .alg _, _
+  | .text _, _ | .real _, _ | .charSet _, _ | .interval _ _ _, _ | .absent, _ => by simp only [Filling.val, Val.addRefs, Knowledge.addRefs, List.map_cons]
+theorem addRefsOfList_val (hF : F.Knows K) : ∀ (vs : List (Value M)) (acc : List Ref), Val.addRefsOfList (vs.map F.val) (acc.map F.addr) = (K.addRefsOfList vs acc).map F.addr
+  | [], _ => rfl
+  | v :: vs, acc => by rw [List.map_cons, Val.addRefsOfList, addRefs_val hF v acc, addRefsOfList_val hF vs, Knowledge.addRefsOfList]
+end
 
-/-! ## What a cell keeps -/
+theorem refs_val (hF : F.Knows K) (v : Value M) : (F.val v).refs = (K.refs v).map F.addr := addRefs_val hF v []
+theorem refsOfList_val (hF : F.Knows K) (vs : List (Value M)) : Val.refsOfList (vs.map F.val) = (K.refsOfList vs).map F.addr := addRefsOfList_val hF vs []
 
-theorem addFields_map (hF : F.Knows K) : ∀ (fs : List (Name × Value M)) (acc : List Ref), (∀ f v, (f, v) ∈ fs → Garbage.isWeak f = false → ∀ r ∈ v.refs, K.shape r = none) →
-    Garbage.addFields (F.fields fs) (acc.map F.addr) = (Garbage.addFields fs acc).map F.addr
-  | [], _, _ => rfl
-  | (f, v) :: fs, acc, hv => by
-    have ih (acc : List Ref) := addFields_map hF fs acc fun g w hw => hv g w (.tail _ hw)
-    show Garbage.addFields (F.fields fs) (match Garbage.isWeak f with | true => acc.map F.addr | false => (F.val v).addRefs (acc.map F.addr)) =
-      (Garbage.addFields fs (match Garbage.isWeak f with | true => acc | false => v.addRefs acc)).map F.addr
-    cases hf : Garbage.isWeak f with
-    | true => exact ih acc
-    | false => simp only [addRefs_map hF v acc (hv f v (.head _) hf)]; exact ih _
+/-- Addresses that are found go in front. -/
+theorem append_val (hF : F.Knows K) (v : Value M) (acc : List Ref) : (F.val v).refs ++ acc.map F.addr = (K.addRefs v acc).map F.addr :=
+  (Val.addRefs_eq _ _).symm.trans (addRefs_val hF v acc)
 
-theorem addElems_map (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (r : Ref) : ∀ (n : Nat) (acc : List Ref),
-    (∀ i v, M.elem σ r i = some v → ∀ s ∈ v.refs, K.shape s = none) → Garbage.addElems τ (F.addr r) n (acc.map F.addr) = (Garbage.addElems σ r n acc).map F.addr
-  | 0, _, _ => rfl
-  | n + 1, acc, hv => by
-    have ih (acc : List Ref) := addElems_map h hF hR r n acc hv
-    simp only [Garbage.addElems, h.elem r n hR]
-    cases he : M.elem σ r n with
-    | none => exact ih acc
-    | some v => simp only [Option.map_some, addRefs_map hF v acc (hv n v he)]; exact ih _
+/-! ## What is kept -/
 
-theorem addProps_map (hF : F.Knows K) : ∀ (ps : List (Key M.toSorts × Property M.toSorts)) (acc : List Ref), (∀ k p, (k, p) ∈ ps → ∀ r ∈ p.refs, K.shape r = none) →
-    Garbage.addProps (ps.map fun p => (F.key p.1, F.property p.2)) (acc.map F.addr) = (Garbage.addProps ps acc).map F.addr
-  | [], _, _ => rfl
-  | (k, p) :: ps, acc, hv => by
-    have ih (acc : List Ref) := addProps_map hF ps acc fun j q hq => hv j q (.tail _ hq)
-    have hk (acc : List Ref) : (F.key k).val.addRefs (acc.map F.addr) = (k.val.addRefs acc).map F.addr := by cases k <;> rfl
-    have hp : (F.property p).addRefs (acc.map F.addr) = (p.addRefs acc).map F.addr := by
-      have hv := hv k p (.head _)
+/-- The addresses in some fields that keep their values (`Garbage.addFields`). -/
+def Knowledge.addFields (K : Knowledge M.toSorts) : List (Name × Value M) → (acc : List Ref) → List Ref
+  | [], acc => acc
+  | (f, v) :: fs, acc => K.addFields fs (match Garbage.isWeak f with | true => acc | false => K.addRefs v acc)
+
+/-- The addresses in the first `n` elements at an address (`Garbage.addElems`). -/
+def Knowledge.addElems (K : Knowledge M.toSorts) (σ : M.Store) (r : Ref) : (n : Nat) → (acc : List Ref) → List Ref
+  | 0, acc => acc
+  | n + 1, acc => K.addElems σ r n (match M.elem σ r n with | some v => K.addRefs v acc | none => acc)
+
+/-- The addresses in some properties (`Garbage.addProps`). No key is an unknown. -/
+def Knowledge.addProps (K : Knowledge M.toSorts) : List (Key M.toSorts × Property M.toSorts) → (acc : List Ref) → List Ref
+  | [], acc => acc
+  | (k, p) :: ps, acc => K.addProps ps (k.val.addRefs (match p with | .data v .. => K.addRefs v.val acc | .accessor g s .. => K.addRefs g.val (K.addRefs s.val acc)))
+
+/-- The addresses in some bindings (`Garbage.addBindings`). -/
+def Knowledge.addBindings (K : Knowledge M.toSorts) : List (M.Str × Binding M.toSorts) → (acc : List Ref) → List Ref
+  | [], acc => acc
+  | (_, b) :: bs, acc => K.addBindings bs (match b with | .direct v .. => K.addRefs v.val acc | .uninitialized .. => acc | .indirect m _ => K.addRefs m acc)
+
+/-- The addresses in some activations (`Garbage.addFrames`). -/
+def Knowledge.addFrames (K : Knowledge M.toSorts) : List (Frame M.toSorts) → (acc : List Ref) → List Ref
+  | [], acc => acc
+  | f :: fs, acc => K.addFrames fs (match f with | .alg _ _ L _ => K.addRefsOfList L.toList acc | .resumed c _ => c :: acc)
+
+/-- What is kept alive by what is at an address (`Garbage.kept`). -/
+def Knowledge.kept (K : Knowledge M.toSorts) (home : Name) (σ : M.Store) (r : Ref) (acc : List Ref) : List Ref :=
+  match Garbage.isForeign home σ r with
+  | true => acc
+  | false => K.addFields (M.fields σ r) <| K.addElems σ r (M.length σ r) <| K.addProps (M.props σ r) <| K.addBindings (M.bindings σ r) <| K.addFrames (M.suspended σ r) acc
+
+theorem addFields_val (hF : F.Knows K) : ∀ (fs : List (Name × Value M)) (acc : List Ref), Garbage.addFields (F.fields fs) (acc.map F.addr) = (K.addFields fs acc).map F.addr
+  | [], _ => rfl
+  | (f, v) :: fs, acc => by
+    show Garbage.addFields (F.fields fs) (match Garbage.isWeak f with | true => acc.map F.addr | false => (F.val v).addRefs (acc.map F.addr)) = _
+    unfold Knowledge.addFields
+    cases Garbage.isWeak f with
+    | true => exact addFields_val hF fs acc
+    | false => simp only [addRefs_val hF v acc]; exact addFields_val hF fs _
+
+theorem addElems_val (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (r : Ref) : ∀ (n : Nat) (acc : List Ref),
+    Garbage.addElems τ (F.addr r) n (acc.map F.addr) = (K.addElems σ r n acc).map F.addr
+  | 0, _ => rfl
+  | n + 1, acc => by
+    unfold Garbage.addElems Knowledge.addElems
+    rw [h.elem r n hR]
+    cases M.elem σ r n with
+    | none => exact addElems_val h hF hR r n acc
+    | some v => simp only [Option.map_some, addRefs_val hF v acc]; exact addElems_val h hF hR r n _
+
+theorem keyRefs_val (k : Key M.toSorts) (acc : List Ref) : (F.key k).val.addRefs (acc.map F.addr) = (k.val.addRefs acc).map F.addr := by cases k <;> rfl
+
+theorem addProps_val (hF : F.Knows K) : ∀ (ps : List (Key M.toSorts × Property M.toSorts)) (acc : List Ref),
+    Garbage.addProps (ps.map fun p => (F.key p.1, F.property p.2)) (acc.map F.addr) = (K.addProps ps acc).map F.addr
+  | [], _ => rfl
+  | (k, p) :: ps, acc => by
+    have hp : (F.property p).addRefs (acc.map F.addr) =
+        (match p with | .data v .. => K.addRefs v.val acc | .accessor g s .. => K.addRefs g.val (K.addRefs s.val acc) : List Ref).map F.addr := by
       cases p with
-      | data v w e c => exact addRefs_map hF v.val acc hv
-      | accessor g s e c =>
-        simp only [Filling.property, Property.addRefs, Filling.lang]
-        rw [addRefs_map hF s.val acc fun r hr => hv r (List.mem_append.2 (.inr hr)), addRefs_map hF g.val _ fun r hr => hv r (List.mem_append.2 (.inl hr))]
-    simp only [List.map_cons, Garbage.addProps, hp, hk, ih]
+      | data v w e c => exact addRefs_val hF v.val acc
+      | accessor g s e c => simp only [Filling.property, Property.addRefs, Filling.lang, addRefs_val hF]
+    simp only [List.map_cons, Garbage.addProps, hp, keyRefs_val, addProps_val hF ps, Knowledge.addProps]
 
-theorem addBindings_map (hF : F.Knows K) : ∀ (bs : List (M.Str × Binding M.toSorts)) (acc : List Ref), (∀ n b, (n, b) ∈ bs → ∀ r ∈ b.refs, K.shape r = none) →
-    Garbage.addBindings (bs.map fun p => (p.1, F.binding p.2)) (acc.map F.addr) = (Garbage.addBindings bs acc).map F.addr
-  | [], _, _ => rfl
-  | (n, b) :: bs, acc, hv => by
-    have ih (acc : List Ref) := addBindings_map hF bs acc fun m c hc => hv m c (.tail _ hc)
-    have hb : (F.binding b).refs = b.refs.map F.addr := by
-      have hv := hv n b (.head _)
+theorem addBindings_val (hF : F.Knows K) : ∀ (bs : List (M.Str × Binding M.toSorts)) (acc : List Ref),
+    Garbage.addBindings (bs.map fun p => (p.1, F.binding p.2)) (acc.map F.addr) = (K.addBindings bs acc).map F.addr
+  | [], _ => rfl
+  | (_, b) :: bs, acc => by
+    have hb : (F.binding b).refs ++ acc.map F.addr =
+        (match b with | .direct v .. => K.addRefs v.val acc | .uninitialized .. => acc | .indirect m _ => K.addRefs m acc : List Ref).map F.addr := by
       cases b with
-      | direct v m s d => exact refs_map hF hv
+      | direct v m s d => exact append_val hF v.val acc
       | uninitialized m s d => rfl
-      | indirect m n => exact refs_map hF hv
-    simp only [List.map_cons, Garbage.addBindings, hb, ← List.map_append, ih]
+      | indirect m n => exact append_val hF m acc
+    simp only [List.map_cons, Garbage.addBindings, hb, addBindings_val hF bs, Knowledge.addBindings]
 
-theorem addFrames_map (hF : F.Knows K) : ∀ (fs : List (Frame M.toSorts)) (acc : List Ref), (∀ f ∈ fs, ∀ r ∈ f.refs, K.shape r = none) →
-    Garbage.addFrames (fs.map F.frame) (acc.map F.addr) = (Garbage.addFrames fs acc).map F.addr
-  | [], _, _ => rfl
-  | f :: fs, acc, hv => by
-    have ih (acc : List Ref) := addFrames_map hF fs acc fun g hg => hv g (.tail _ hg)
-    have hf : (F.frame f).refs = f.refs.map F.addr := by
-      have hv := hv f (.head _)
+theorem addFrames_val (hF : F.Knows K) : ∀ (fs : List (Frame M.toSorts)) (acc : List Ref), Garbage.addFrames (fs.map F.frame) (acc.map F.addr) = (K.addFrames fs acc).map F.addr
+  | [], _ => rfl
+  | f :: fs, acc => by
+    have hf : (F.frame f).refs ++ acc.map F.addr = (match f with | .alg _ _ L _ => K.addRefsOfList L.toList acc | .resumed c _ => c :: acc : List Ref).map F.addr := by
       cases f with
-      | alg id pc L d => exact refsOfList_map hF hv
+      | alg id pc L d => exact (Val.addRefsOfList_eq _ _).symm.trans (addRefsOfList_val hF L.toList acc)
       | resumed c d => rfl
-    simp only [List.map_cons, Garbage.addFrames, hf, ← List.map_append, ih]
+    simp only [List.map_cons, Garbage.addFrames, hf, addFrames_val hF fs, Knowledge.addFrames]
 
-theorem isForeign_eq (h : Fills M F R) (hR : R σ τ) (home : Name) (r : Ref) : Garbage.isForeign home τ (F.addr r) = Garbage.isForeign home σ r := by
+theorem isForeign_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) (r : Ref) : Garbage.isForeign home τ (F.addr r) = Garbage.isForeign home σ r := by
   unfold Garbage.isForeign
   rw [h.field r _ hR]
   generalize M.field σ r n%"AgentSignifier" = v
-  by_kind v
+  by_value v hF
 
-/-- When nothing is an unknown that a cell keeps, it keeps the same with the cells elsewhere. -/
-theorem kept_map (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) (r : Ref) (acc : List Ref) (hv : ∀ s ∈ Garbage.kept home σ r [], K.shape s = none) :
-    Garbage.kept home τ (F.addr r) (acc.map F.addr) = (Garbage.kept home σ r acc).map F.addr := by
-  unfold Garbage.kept
-  rw [isForeign_eq h hR]
-  cases hh : Garbage.isForeign home σ r with
+theorem kept_val (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) (r : Ref) (acc : List Ref) :
+    Garbage.kept home τ (F.addr r) (acc.map F.addr) = (K.kept home σ r acc).map F.addr := by
+  unfold Garbage.kept Knowledge.kept
+  rw [isForeign_eq h hF hR]
+  cases Garbage.isForeign home σ r with
   | true => rfl
   | false =>
-    have of {s : Ref} (hs : Garbage.Refers σ r s) : K.shape s = none := hv s (Garbage.mem_kept.2 (.inl ⟨hh, hs⟩))
-    simp only [h.suspended r hR, h.bindings r hR, h.props r hR, h.length r hR, h.fields r hR]
-    rw [addFrames_map hF _ _ fun f hf s hs => of (.frame hf hs), addBindings_map hF _ _ fun n b hb s hs => of (.binding hb hs),
-      addProps_map hF _ _ fun k p hp s hs => of (.prop hp (.inr hs)),
-      addElems_map h hF hR r _ _ fun i v hi s hs => of (.elem (List.mem_of_getElem? ((M.laws.elem_eq σ r i).symm.trans hi)) hs),
-      addFields_map hF _ _ fun f v hf hw s hs => of (.field hf hw hs)]
+    simp only [h.suspended r hR, addFrames_val hF, h.bindings r hR, addBindings_val hF, h.props r hR, addProps_val hF, h.length r hR, addElems_val h hF hR, h.fields r hR,
+      addFields_val hF]
 
-/-! ## Marks -/
+/-! ## Sets of addresses -/
 
-/-- Two sets of addresses that are the same with the cells elsewhere, and in which the same values wait. -/
+/-- The same set of addresses, each where it is with the unknowns filled in, and the same values wait for the others. -/
 structure MarksFilled (F : Filling M.toSorts) (m m' : Garbage.Marks M) : Prop where
   ok : m.Ok
   ok' : m'.Ok
   has : ∀ r, m'.has (F.addr r) = m.has r
   waiting : ∀ r, m'.waiting (F.addr r) = (m.waiting r).map F.val
 
+/-- Whether one of the addresses in a value is in the set (`Garbage.Marks.hasAny`). -/
+def Knowledge.hasAny (K : Knowledge M.toSorts) (m : Garbage.Marks M) (v : Value M) : Bool := (K.refs v).any m.has
+
+theorem addr_eq_iff (r s : Ref) : F.addr r = F.addr s ↔ r = s := ⟨F.addr_inj, congrArg _⟩
+
 namespace MarksFilled
+
 variable {m m' : Garbage.Marks M}
 
-theorem new (σ τ : M.Store) : MarksFilled F (Garbage.Marks.new σ) (Garbage.Marks.new τ) := by
-  obtain ⟨ok, hs⟩ := Garbage.Marks.new_spec σ
-  obtain ⟨ok', ht⟩ := Garbage.Marks.new_spec τ
-  refine ⟨ok, ok', fun r => ?_, fun r => ?_⟩
-  · unfold Garbage.Marks.has; rw [hs, ht]
-  · unfold Garbage.Marks.waiting; rw [hs, ht]; rfl
+theorem new (σ τ : M.Store) : MarksFilled F (.new σ) (.new τ) := by
+  obtain ⟨hok, hat⟩ := Garbage.Marks.new_spec (M := M) σ
+  obtain ⟨hok', hat'⟩ := Garbage.Marks.new_spec (M := M) τ
+  refine ⟨hok, hok', fun r => ?_, fun r => ?_⟩
+  · unfold Garbage.Marks.has; rw [hat, hat']
+  · unfold Garbage.Marks.waiting; rw [hat, hat']; rfl
 
 theorem add (hm : MarksFilled F m m') (r : Ref) : MarksFilled F (m.add r) (m'.add (F.addr r)) := by
-  obtain ⟨ok, hh, hw⟩ := Garbage.Marks.add_spec hm.ok r
-  obtain ⟨ok', hh', hw'⟩ := Garbage.Marks.add_spec hm.ok' (F.addr r)
-  refine ⟨ok, ok', fun s => ?_, fun s => ?_⟩
-  · rw [Bool.eq_iff_iff, hh', hh, hm.has]
-    exact or_congr_left ⟨F.addr_inj, congrArg _⟩
+  obtain ⟨hok, hh, hw⟩ := Garbage.Marks.add_spec hm.ok r
+  obtain ⟨hok', hh', hw'⟩ := Garbage.Marks.add_spec hm.ok' (F.addr r)
+  refine ⟨hok, hok', fun s => ?_, fun s => ?_⟩
+  · rw [Bool.eq_iff_iff, hh', hh, addr_eq_iff, hm.has]
   · rw [hw', hw]
     by_cases hs : s = r
-    · rw [ite_eq_left hs, ite_eq_left (congrArg _ hs)]; rfl
-    · rw [ite_eq_right hs, ite_eq_right fun e => hs (F.addr_inj e), hm.waiting]
+    · rw [ite_eq_left (congrArg _ hs), ite_eq_left hs]; rfl
+    · rw [ite_eq_right (fun e => hs (F.addr_inj e)), ite_eq_right hs]; exact hm.waiting s
 
 theorem wait (hm : MarksFilled F m m') {r : Ref} (hr : m.has r = false) (v : Value M) : MarksFilled F (m.wait r v) (m'.wait (F.addr r) (F.val v)) := by
-  obtain ⟨ok, hh, hw⟩ := Garbage.Marks.wait_spec hm.ok hr v
-  obtain ⟨ok', hh', hw'⟩ := Garbage.Marks.wait_spec hm.ok' ((hm.has r).trans hr) (F.val v)
-  refine ⟨ok, ok', fun s => by rw [hh', hh, hm.has], fun s => ?_⟩
+  obtain ⟨hok, hh, hw⟩ := Garbage.Marks.wait_spec hm.ok hr v
+  obtain ⟨hok', hh', hw'⟩ := Garbage.Marks.wait_spec hm.ok' ((hm.has r).trans hr) (F.val v)
+  refine ⟨hok, hok', fun s => by rw [hh', hh, hm.has], fun s => ?_⟩
   rw [hw', hw]
   by_cases hs : s = r
-  · rw [ite_eq_left hs, ite_eq_left (congrArg _ hs), hm.waiting]; rfl
-  · rw [ite_eq_right hs, ite_eq_right fun e => hs (F.addr_inj e), hm.waiting]
+  · rw [ite_eq_left (congrArg _ hs), ite_eq_left hs, hm.waiting]; rfl
+  · rw [ite_eq_right (fun e => hs (F.addr_inj e)), ite_eq_right hs]; exact hm.waiting s
 
-theorem addAll : ∀ (rs : List Ref) {m m' : Garbage.Marks M}, MarksFilled F m m' → MarksFilled F (Garbage.Marks.addAll rs m) (Garbage.Marks.addAll (rs.map F.addr) m')
+theorem addAll : ∀ (rs : List Ref) {m m' : Garbage.Marks M}, MarksFilled F m m' → MarksFilled F (m.addAll rs) (m'.addAll (rs.map F.addr))
   | [], _, _, hm => hm
   | r :: rs, _, _, hm => addAll rs (hm.add r)
 
+theorem hasAny (hF : F.Knows K) (hm : MarksFilled F m m') (v : Value M) : m'.hasAny (F.val v) = K.hasAny m v := by
+  unfold Garbage.Marks.hasAny Knowledge.hasAny
+  rw [refs_val hF, List.any_map]
+  exact congrArg (List.any _) (funext hm.has)
+
 end MarksFilled
-
-/-! ## What is held weakly -/
-
-/-- An address and a value, with the unknowns filled in. -/
-def Filling.pair (F : Filling M.toSorts) (p : Ref × Value M) : Ref × Value M := (F.addr p.1, F.val p.2)
-
-theorem addPairs_map (hF : F.Knows K) : ∀ (ps : List (Ref × Value M)) {m m' : Garbage.Marks M} (todo : List Ref), MarksFilled F m m' →
-    (∀ p ∈ ps, ∀ r ∈ p.2.refs, K.shape r = none) →
-    MarksFilled F (Garbage.addPairs ps m todo).1 (Garbage.addPairs (ps.map F.pair) m' (todo.map F.addr)).1 ∧
-      (Garbage.addPairs (ps.map F.pair) m' (todo.map F.addr)).2 = (Garbage.addPairs ps m todo).2.map F.addr
-  | [], _, _, _, hm, _ => ⟨hm, rfl⟩
-  | (k, v) :: ps, m, m', todo, hm, hv => by
-    simp only [List.map_cons, Filling.pair, Garbage.addPairs, hm.has]
-    cases hk : m.has k with
-    | true =>
-      simp only [addRefs_map hF v todo (hv _ (.head _))]
-      exact addPairs_map hF ps _ hm fun p hp => hv p (.tail _ hp)
-    | false => exact addPairs_map hF ps todo (hm.wait hk v) fun p hp => hv p (.tail _ hp)
-
-theorem entriesOf_map (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {r : Ref} (hv : ∀ s ∈ Garbage.entriesOf σ r, K.shape s = none) :
-    Garbage.entriesOf τ (F.addr r) = (Garbage.entriesOf σ r).map F.addr := by
-  unfold Garbage.entriesOf at hv ⊢
-  rw [h.field r _ hR]
-  revert hv
-  generalize M.field σ r n%"WeakMapData" = v
-  intro hv
-  cases v with
-  | list es => simp only [Filling.val, h.elems es hR]; exact refsOfList_map hF hv
-  | sym r => by_unknown
-  | _ => rfl
-
-theorem elemsOf_map (h : Fills M F R) (hR : R σ τ) (v : Value M) : Garbage.elemsOf τ (F.val v) = (Garbage.elemsOf σ v).map F.val := by
-  cases v with
-  | list r => exact h.elems r hR
-  | sym r => by_unknown
-  | _ => rfl
-
-theorem isHolder_eq (h : Fills M F R) (hR : R σ τ) (r : Ref) : Garbage.isHolder τ (F.addr r) = Garbage.isHolder σ r := by
-  unfold Garbage.isHolder
-  rw [h.fields r hR]
-  exact List.any_map
-
-/-- The values that something may hold weakly: the target of a WeakRef or of a cell, the members of a WeakSet, and the keys of a WeakMap. -/
-def candidates (σ : M.Store) (r : Ref) : List (Value M) :=
-  M.field σ r n%"WeakRefTarget" :: Garbage.elemsOf σ (M.field σ r n%"WeakSetData") ++ (Garbage.entriesOf σ r).map fun p => M.field σ p n%"Key"
-
-/-- Whether no unknown is among them, and none in the values of a WeakMap. -/
-def Knowledge.holdsClear (K : Knowledge M.toSorts) (σ : M.Store) (r : Ref) : Bool :=
-  K.clearRefs (Garbage.entriesOf σ r) && K.clearRefs (Val.refsOfList (candidates σ r)) &&
-    K.clearRefs (Val.refsOfList ((Garbage.entriesOf σ r).map fun p => M.field σ p n%"Value"))
-
-/-- `Knowledge.holdsClear`, address by address. -/
-structure HoldsClear (K : Knowledge M.toSorts) (σ : M.Store) (r : Ref) : Prop where
-  entries : ∀ p ∈ Garbage.entriesOf σ r, K.shape p = none
-  held : ∀ v ∈ candidates σ r, ∀ s ∈ v.refs, K.shape s = none
-  values : ∀ p ∈ Garbage.entriesOf σ r, ∀ s ∈ (M.field σ p n%"Value").refs, K.shape s = none
-
-theorem Knowledge.holdsClear_iff {r : Ref} (hc : K.holdsClear σ r = true) : HoldsClear K σ r := by
-  simp only [Knowledge.holdsClear, Bool.and_eq_true, Knowledge.clearRefs_iff] at hc
-  exact ⟨hc.1.1, fun v hv s hs => hc.1.2 s (Val.mem_refsOfList.2 ⟨v, hv, hs⟩), fun p hp s hs => hc.2 s (Val.mem_refsOfList.2 ⟨_, List.mem_map.2 ⟨p, hp, rfl⟩, hs⟩)⟩
-
-theorem HoldsClear.keys {r : Ref} (hc : HoldsClear K σ r) : ∀ p ∈ Garbage.entriesOf σ r, ∀ s ∈ (M.field σ p n%"Key").refs, K.shape s = none :=
-  fun p hp => hc.held _ (List.mem_append.2 (.inr (List.mem_map.2 ⟨p, hp, rfl⟩)))
-
-theorem pairsOf_map (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {r : Ref} (hc : HoldsClear K σ r) : Garbage.pairsOf τ (F.addr r) = (Garbage.pairsOf σ r).map F.pair := by
-  have each : ∀ ps : List Ref, (∀ p ∈ ps, ∀ s ∈ (M.field σ p n%"Key").refs, K.shape s = none) →
-      ((ps.map F.addr).flatMap fun p => (M.field τ p n%"Key").refs.map fun k => (k, M.field τ p n%"Value")) =
-        (ps.flatMap fun p => (M.field σ p n%"Key").refs.map fun k => (k, M.field σ p n%"Value")).map F.pair := by
-    intro ps hv
-    induction ps with
-    | nil => rfl
-    | cons p ps ih =>
-      simp only [List.map_cons, List.flatMap_cons, List.map_append, ih fun q hq => hv q (.tail _ hq), h.field p _ hR, refs_map hF (hv p (.head _)), List.map_map]
-      rfl
-  unfold Garbage.pairsOf
-  rw [entriesOf_map h hF hR hc.entries]
-  exact each _ hc.keys
-
-theorem held_map (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {r : Ref} (hc : HoldsClear K σ r) : Garbage.held τ (F.addr r) = (Garbage.held σ r).map F.val := by
-  have hm : candidates τ (F.addr r) = (candidates σ r).map F.val := by
-    simp only [candidates, h.field r _ hR, elemsOf_map h hR, entriesOf_map h hF hR hc.entries, List.map_cons, List.map_append, List.map_map, List.cons_append]
-    refine congrArg (F.val _ :: _ ++ ·) (List.map_congr_left fun p _ => ?_)
-    exact h.field p _ hR
-  show (candidates τ (F.addr r)).filter Garbage.isTarget = ((candidates σ r).filter Garbage.isTarget).map F.val
-  rw [hm, List.filter_map]
-  refine congrArg (List.map F.val) (List.filter_congr fun v hv => ?_)
-  have hv := hc.held v hv
-  cases v with
-  | sym s => show Garbage.isTarget (F.val (.sym s)) = _; rw [hF.sym (hv s (.head _))]; rfl
-  | _ => rfl
-
-theorem others_map (hF : F.Knows K) : ∀ (vs : List (Value M)) {m m' : Garbage.Marks M}, MarksFilled F m m' → (∀ v ∈ vs, ∀ r ∈ v.refs, K.shape r = none) →
-    Garbage.others (vs.map F.val) m' = (Garbage.others vs m).map F.val
-  | [], _, _, _, _ => rfl
-  | v :: vs, m, m', hm, hv => by
-    have hr := refs_map hF (hv v (.head _))
-    have ha : m'.hasAny (F.val v) = m.hasAny v := by
-      unfold Garbage.Marks.hasAny
-      rw [hr, List.any_map]
-      exact congrArg _ (funext hm.has)
-    have rest {m m' : Garbage.Marks M} (hm : MarksFilled F m m') := others_map hF vs hm fun w hw => hv w (.tail _ hw)
-    simp only [List.map_cons, Garbage.others, ha]
-    cases m.hasAny v with
-    | true => exact rest hm
-    | false => simp only [List.map_cons, hr, rest (hm.addAll v.refs)]
 
 /-! ## The search -/
 
-/-- Whether `Garbage.search` comes to no unknown. It goes the same way. -/
-def Knowledge.searchesClear (K : Knowledge M.toSorts) (home : Name) (σ : M.Store) : (fuel : Nat) → (todo : List Ref) → Garbage.Found M → Bool
-  | _, [], _ => true
-  | 0, _ :: _, _ => true
+/-- The Records that are the entries of a WeakMap (`Garbage.entriesOf`). -/
+def Knowledge.entriesOf (K : Knowledge M.toSorts) (σ : M.Store) (map : Ref) : List Ref :=
+  match M.field σ map n%"WeakMapData" with
+  | .list es => K.refsOfList (M.elems σ es)
+  | _ => []
+
+/-- The address of the key and the value of each entry of a WeakMap (`Garbage.pairsOf`). -/
+def Knowledge.pairsOf (K : Knowledge M.toSorts) (σ : M.Store) (map : Ref) : List (Ref × Value M) :=
+  (K.entriesOf σ map).flatMap fun p => (K.refs (M.field σ p n%"Key")).map fun k => (k, M.field σ p n%"Value")
+
+/-- Follows the value of each entry whose key was found, and lets the others wait (`Garbage.addPairs`). -/
+def Knowledge.addPairs (K : Knowledge M.toSorts) : List (Ref × Value M) → Garbage.Marks M → (todo : List Ref) → Garbage.Marks M × List Ref
+  | [], m, todo => (m, todo)
+  | (k, v) :: ps, m, todo => match m.has k with
+    | true => K.addPairs ps m (K.addRefs v todo)
+    | false => K.addPairs ps (m.wait k v) todo
+
+/-- Finds everything that can be reached from `todo` (`Garbage.search`). -/
+def Knowledge.search (K : Knowledge M.toSorts) (home : Name) (σ : M.Store) : (fuel : Nat) → (todo : List Ref) → Garbage.Found M → Option (Garbage.Found M)
+  | _, [], found => some found
+  | 0, _ :: _, _ => none
   | n + 1, r :: todo, { marks, holders } => match marks.has r with
-    | true => K.searchesClear home σ n todo { marks, holders }
-    | false => match K.clearRefs (Garbage.kept home σ r []) && K.clearRefs (Val.refsOfList (marks.waiting r)) with
-      | false => false
-      | true =>
-        let todo := Garbage.kept home σ r (Val.addRefsOfList (marks.waiting r) todo)
-        let marks := marks.add r
-        match Garbage.isHolder σ r with
-        | true => match K.holdsClear σ r with
-          | false => false
-          | true => match Garbage.addPairs (Garbage.pairsOf σ r) marks todo with
-            | (marks, todo) => K.searchesClear home σ n todo { marks, holders := r :: holders }
-        | false => K.searchesClear home σ n todo { marks, holders }
+    | true => K.search home σ n todo { marks, holders }
+    | false =>
+      let todo := K.kept home σ r (K.addRefsOfList (marks.waiting r) todo)
+      let marks := marks.add r
+      match Garbage.isHolder σ r with
+      | true => match K.addPairs (K.pairsOf σ r) marks todo with
+        | (marks, todo) => K.search home σ n todo { marks, holders := r :: holders }
+      | false => K.search home σ n todo { marks, holders }
 
-/-- What a search finds, with the cells elsewhere. -/
-structure FoundFilled (K : Knowledge M.toSorts) (F : Filling M.toSorts) (σ : M.Store) (G G' : Garbage.Found M) : Prop where
-  marks : MarksFilled F G.marks G'.marks
-  holders : G'.holders = G.holders.map F.addr
-  clear : ∀ r ∈ G.holders, HoldsClear K σ r
+/-- Finds everything that is alive (`Garbage.reached`). -/
+def Knowledge.reached (K : Knowledge M.toSorts) (home : Name) (σ : M.Store) (roots : List Ref) : Option (Garbage.Found M) :=
+  K.search home σ 1000000000000 roots { marks := .new σ }
 
-theorem search_map (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) : ∀ (n : Nat) (todo : List Ref) {G G' F₁ : Garbage.Found M}, FoundFilled K F σ G G' →
-    K.searchesClear home σ n todo G = true → Garbage.search home σ n todo G = some F₁ →
-    ∃ F₂, Garbage.search home τ n (todo.map F.addr) G' = some F₂ ∧ FoundFilled K F σ F₁ F₂
-  | n, [], G, G', F₁, hG, _, hs => by
-    obtain rfl : G = F₁ := by cases n <;> simpa [Garbage.search] using hs
-    exact ⟨G', by cases n <;> rfl, hG⟩
-  | 0, _ :: _, _, _, _, _, _, hs => by simp [Garbage.search] at hs
-  | n + 1, r :: todo, ⟨m, hs⟩, ⟨m', hs'⟩, F₁, hG, hc, hf => by
-    have hh : m'.has (F.addr r) = m.has r := hG.marks.has r
-    simp only [Knowledge.searchesClear] at hc
-    simp only [Garbage.search] at hf
-    simp only [List.map_cons, Garbage.search, hh]
+theorem entriesOf_val (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (map : Ref) : Garbage.entriesOf τ (F.addr map) = (K.entriesOf σ map).map F.addr := by
+  unfold Garbage.entriesOf Knowledge.entriesOf
+  rw [h.field map _ hR]
+  cases M.field σ map n%"WeakMapData" with
+  | list es => simp only [Filling.val, h.elems es hR, refsOfList_val hF]
+  | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+  | _ => rfl
+
+/-- The key and the value of an entry, each as it is with the unknowns filled in. -/
+def Filling.pair (F : Filling M.toSorts) (p : Ref × Value M) : Ref × Value M := (F.addr p.1, F.val p.2)
+
+theorem pairsOf_val (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (map : Ref) : Garbage.pairsOf τ (F.addr map) = (K.pairsOf σ map).map F.pair := by
+  unfold Garbage.pairsOf Knowledge.pairsOf
+  rw [entriesOf_val h hF hR, List.flatMap_map, List.map_flatMap]
+  refine congrArg (fun f => List.flatMap f _) (funext fun p => ?_)
+  rw [h.field p _ hR, h.field p _ hR, refs_val hF, List.map_map, List.map_map]
+  rfl
+
+theorem isHolder_eq (h : Fills M F R) (hR : R σ τ) (r : Ref) : Garbage.isHolder τ (F.addr r) = Garbage.isHolder σ r := by
+  unfold Garbage.isHolder
+  rw [h.fields r hR, Filling.fields, List.any_map]
+  rfl
+
+theorem addPairs_filled (hF : F.Knows K) : ∀ (ps : List (Ref × Value M)) (todo : List Ref) {m m' : Garbage.Marks M}, MarksFilled F m m' →
+    MarksFilled F (K.addPairs ps m todo).1 (Garbage.addPairs (ps.map F.pair) m' (todo.map F.addr)).1 ∧
+      (Garbage.addPairs (ps.map F.pair) m' (todo.map F.addr)).2 = (K.addPairs ps m todo).2.map F.addr
+  | [], _, _, _, hm => ⟨hm, rfl⟩
+  | (k, v) :: ps, todo, m, m', hm => by
+    simp only [List.map_cons, Filling.pair, Garbage.addPairs, Knowledge.addPairs, hm.has]
+    cases hk : m.has k with
+    | true => simp only [addRefs_val hF]; exact addPairs_filled hF ps _ hm
+    | false => exact addPairs_filled hF ps todo (hm.wait hk v)
+
+/-- Two searches found the same, each thing where it is. -/
+structure FoundFilled (F : Filling M.toSorts) (f f' : Garbage.Found M) : Prop where
+  marks : MarksFilled F f.marks f'.marks
+  holders : f'.holders = f.holders.map F.addr
+
+theorem search_filled (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) : ∀ (n : Nat) (todo : List Ref) {f f' g : Garbage.Found M}, FoundFilled F f f' →
+    K.search home σ n todo f = some g → ∃ g', Garbage.search home τ n (todo.map F.addr) f' = some g' ∧ FoundFilled F g g'
+  | n, [], f, f', g, hf, hs => by
+    obtain rfl : f = g := by cases n <;> simpa [Knowledge.search] using hs
+    exact ⟨f', by cases n <;> rfl, hf⟩
+  | 0, _ :: _, _, _, _, _, hs => by simp [Knowledge.search] at hs
+  | n + 1, r :: todo, ⟨m, hold⟩, ⟨m', hold'⟩, g, hf, hs => by
+    have hm : MarksFilled F m m' := hf.marks
+    have hh : hold' = hold.map F.addr := hf.holders
+    unfold Knowledge.search at hs
+    rw [List.map_cons]
+    unfold Garbage.search
+    rw [hm.has]
     cases hr : m.has r with
     | true =>
-      rw [hr] at hc hf
-      exact search_map h hF hR home n todo ⟨hG.marks, hG.holders, hG.clear⟩ hc hf
+      rw [hr] at hs
+      exact search_filled h hF hR home n todo hf hs
     | false =>
-      rw [hr] at hc hf
-      simp only at hc hf ⊢
-      split at hc
-      · cases hc
-      · next hk =>
-        rw [Bool.and_eq_true, Knowledge.clearRefs_iff, Knowledge.clearRefs_iff] at hk
-        have ht : Garbage.kept home τ (F.addr r) (Val.addRefsOfList (m'.waiting (F.addr r)) (todo.map F.addr)) =
-            (Garbage.kept home σ r (Val.addRefsOfList (m.waiting r) todo)).map F.addr := by
-          rw [show m'.waiting (F.addr r) = _ from hG.marks.waiting r, ← F.vals_eq, addRefsOfList_map hF _ _ hk.2, kept_map h hF hR home r _ hk.1]
-        rw [ht, isHolder_eq h hR]
-        generalize Garbage.kept home σ r (Val.addRefsOfList (m.waiting r) todo) = todo at hc hf ⊢
-        cases hi : Garbage.isHolder σ r with
-        | false =>
-          rw [hi] at hc hf
-          exact search_map h hF hR home n todo (G := ⟨m.add r, hs⟩) (G' := ⟨m'.add (F.addr r), hs'⟩) ⟨hG.marks.add r, hG.holders, hG.clear⟩ hc hf
-        | true =>
-          rw [hi] at hc hf
-          simp only at hc hf ⊢
-          split at hc
-          · cases hc
-          · next hy =>
-            have hy := Knowledge.holdsClear_iff hy
-            have hp := addPairs_map hF (Garbage.pairsOf σ r) todo (hG.marks.add r) fun p hp s hs => by
-              obtain ⟨e, he, _, hv⟩ := Garbage.mem_pairsOf.1 (show (p.1, p.2) ∈ _ from hp)
-              rw [hv] at hs
-              exact hy.values e he s hs
-            rw [pairsOf_map h hF hR hy]
-            have hn := search_map h hF hR home n (Garbage.addPairs (Garbage.pairsOf σ r) (m.add r) todo).2
-              (G := ⟨(Garbage.addPairs (Garbage.pairsOf σ r) (m.add r) todo).1, r :: hs⟩)
-              (G' := ⟨(Garbage.addPairs ((Garbage.pairsOf σ r).map F.pair) (m'.add (F.addr r)) (todo.map F.addr)).1, F.addr r :: hs'⟩)
-              ⟨hp.1, congrArg (F.addr r :: ·) hG.holders, fun s hs => by
-                rcases List.mem_cons.1 hs with rfl | hs
-                · exact hy
-                · exact hG.clear s hs⟩ hc hf
-            rw [← hp.2] at hn
-            exact hn
+      rw [hr] at hs
+      simp only at hs ⊢
+      rw [hm.waiting, addRefsOfList_val hF, kept_val h hF hR, isHolder_eq h hR, pairsOf_val h hF hR]
+      generalize K.kept home σ r (K.addRefsOfList (m.waiting r) todo) = next at hs ⊢
+      cases hi : Garbage.isHolder σ r with
+      | false =>
+        rw [hi] at hs
+        exact search_filled h hF hR home n next ⟨hm.add r, hh⟩ hs
+      | true =>
+        rw [hi] at hs
+        simp only at hs ⊢
+        obtain ⟨hp, ht⟩ := addPairs_filled hF (K.pairsOf σ r) next (hm.add r)
+        rw [ht]
+        exact search_filled h hF hR home n _ ⟨hp, by rw [hh]; rfl⟩ hs
 
-/-- spec 020 FR8: what is garbage doesn't depend on where the cells are, when the search for it comes to no unknown. -/
-theorem garbage_map (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) (roots : List Ref) {vs : List (Value M)}
-    (hc : K.searchesClear home σ 1000000000000 roots { marks := .new σ } = true) (hv : Garbage.garbage home σ roots = some vs) :
+theorem reached_filled (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) (roots : List Ref) {g : Garbage.Found M} (hs : K.reached home σ roots = some g) :
+    ∃ g', Garbage.reached home τ (roots.map F.addr) = some g' ∧ FoundFilled F g g' := search_filled h hF hR home _ roots ⟨.new σ τ, rfl⟩ hs
+
+/-! ## What is held weakly -/
+
+/-- Whether a value can be held weakly: an object, or a Symbol that is no unknown. -/
+def Knowledge.isTarget (K : Knowledge M.toSorts) : Value M → Bool
+  | .obj _ => true
+  | .sym r => (K.shape r).isNone
+  | _ => false
+
+/-- What an address holds weakly (`Garbage.held`). -/
+def Knowledge.held (K : Knowledge M.toSorts) (σ : M.Store) (r : Ref) : List (Value M) :=
+  (M.field σ r n%"WeakRefTarget" :: Garbage.elemsOf σ (M.field σ r n%"WeakSetData") ++ (K.entriesOf σ r).map fun p => M.field σ p n%"Key").filter K.isTarget
+
+/-- Those of some values that have none of their addresses in a set, each once (`Garbage.others`). -/
+def Knowledge.others (K : Knowledge M.toSorts) : List (Value M) → Garbage.Marks M → List (Value M)
+  | [], _ => []
+  | v :: vs, m => match K.hasAny m v with
+    | true => K.others vs m
+    | false => v :: K.others vs (m.addAll (K.refs v))
+
+/-- What something alive holds weakly and is not alive (`Garbage.garbage`). -/
+def Knowledge.garbage (K : Knowledge M.toSorts) (home : Name) (σ : M.Store) (roots : List Ref) : Option (List (Value M)) :=
+  (K.reached home σ roots).map fun f => K.others (f.holders.reverse.flatMap (K.held σ)) f.marks
+
+theorem isTarget_eq (hF : F.Knows K) (v : Value M) : Garbage.isTarget (F.val v) = K.isTarget v := by
+  cases v with
+  | sym r =>
+    show Garbage.isTarget (F.val (.sym r)) = (K.shape r).isNone
+    cases h : K.shape r with
+    | none => rw [hF.sym h]; rfl
+    | some s =>
+      have hv := hF.val_has (v := .sym r) h
+      revert hv
+      generalize F.val (.sym r) = v
+      intro hv
+      cases hv <;> rfl
+  | _ => rfl
+
+theorem elemsOf_val (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (v : Value M) : Garbage.elemsOf τ (F.val v) = (Garbage.elemsOf σ v).map F.val := by
+  cases v with
+  | list l => exact h.elems l hR
+  | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+  | _ => rfl
+
+theorem held_val (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (r : Ref) : Garbage.held τ (F.addr r) = (K.held σ r).map F.val := by
+  unfold Garbage.held Knowledge.held
+  have key : ((K.entriesOf σ r).map F.addr).map (fun p => M.field τ p n%"Key") = ((K.entriesOf σ r).map fun p => M.field σ p n%"Key").map F.val := by
+    rw [List.map_map, List.map_map]
+    exact congrArg (List.map · _) (funext fun p => h.field p _ hR)
+  rw [h.field r _ hR, h.field r _ hR, elemsOf_val h hF hR, entriesOf_val h hF hR, key, ← List.map_cons, ← List.map_append, List.filter_map]
+  refine congrArg (List.map F.val) (congrArg (List.filter · _) (funext fun v => ?_))
+  exact isTarget_eq hF v
+
+theorem others_val (hF : F.Knows K) : ∀ (vs : List (Value M)) {m m' : Garbage.Marks M}, MarksFilled F m m' → Garbage.others (vs.map F.val) m' = (K.others vs m).map F.val
+  | [], _, _, _ => rfl
+  | v :: vs, m, m', hm => by
+    simp only [List.map_cons, Garbage.others, Knowledge.others, hm.hasAny hF, refs_val hF]
+    cases K.hasAny m v with
+    | true => exact others_val hF vs hm
+    | false => simp only [List.map_cons, others_val hF vs (hm.addAll (K.refs v))]
+
+theorem garbage_filled (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) (roots : List Ref) {vs : List (Value M)} (hs : K.garbage home σ roots = some vs) :
     Garbage.garbage home τ (roots.map F.addr) = some (vs.map F.val) := by
-  obtain ⟨G, hG, rfl⟩ := Option.map_eq_some_iff.1 hv
-  obtain ⟨G', hG', hf⟩ := search_map h hF hR home _ roots (G' := { marks := .new τ }) ⟨.new σ τ, rfl, fun _ h => by cases h⟩ hc hG
-  refine Option.map_eq_some_iff.2 ⟨G', hG', ?_⟩
-  have held : ∀ rs : List Ref, (∀ r ∈ rs, HoldsClear K σ r) → (rs.map F.addr).flatMap (Garbage.held τ) = (rs.flatMap (Garbage.held σ)).map F.val := by
-    intro rs hr
-    induction rs with
-    | nil => rfl
-    | cons r rs ih => rw [List.map_cons, List.flatMap_cons, List.flatMap_cons, List.map_append, held_map h hF hR (hr r (.head _)), ih fun s hs => hr s (.tail _ hs)]
-  have hs : ∀ r ∈ G.holders.reverse, HoldsClear K σ r := fun r hr => hf.clear r (List.mem_reverse.1 hr)
-  rw [hf.holders, ← List.map_reverse, held _ hs]
-  refine others_map hF _ hf.marks fun v hv => ?_
-  obtain ⟨r, hr, hv⟩ := List.mem_flatMap.1 hv
-  exact (hs r hr).held v (List.mem_filter.1 hv).1
+  unfold Knowledge.garbage at hs
+  unfold Garbage.garbage
+  cases hg : K.reached home σ roots with
+  | none => rw [hg] at hs; cases hs
+  | some g =>
+    rw [hg] at hs
+    cases hs
+    obtain ⟨g', hg', hm, hh⟩ := reached_filled h hF hR home roots hg
+    rw [hg', Option.map_some, hh, ← List.map_reverse, List.flatMap_map, ← others_val hF _ hm, List.map_flatMap]
+    exact congrArg (fun f => some (Garbage.others (List.flatMap f _) _)) (funext fun r => held_val h hF hR r)
 
-theorem roots_map (hF : F.Knows K) {callers : List (Frame M.toSorts)} {context : List Ref} {agent : Ref} (hc : ∀ r ∈ Garbage.roots callers context agent, K.shape r = none) :
-    Garbage.roots (callers.map F.frame) (context.map F.addr) (F.addr agent) = (Garbage.roots callers context agent).map F.addr := by
-  unfold Garbage.roots at hc ⊢
-  rw [List.map_append, List.map_cons]
-  refine congrArg (F.addr agent :: context.map F.addr ++ ·) (addFrames_map hF callers [] fun f hf r hr => hc r ?_)
-  exact List.mem_append.2 (.inr (Garbage.mem_addFrames.2 (.inl ⟨f, hf, hr⟩)))
+/-! ## The primitive -/
 
-/-- Whether neither what a run still uses nor what can be reached from there has an unknown in it. -/
-def reachesClear : Check M := fun K E args σ => match args with
-  | [.list held] => match M.field σ E.agent n%"Signifier" with
-    | .enum home =>
-      let roots := Garbage.roots E.callers E.context E.agent ++ Val.refsOfList (M.elems σ held)
-      K.clearRefs roots && K.searchesClear home σ 1000000000000 roots { marks := .new σ }
-    | _ => true
-  | _ => true
+/-- What a run uses (`Garbage.roots`). -/
+def Knowledge.roots (K : Knowledge M.toSorts) (callers : List (Frame M.toSorts)) (context : List Ref) (agent : Ref) : List Ref :=
+  agent :: context ++ K.addFrames callers []
 
-theorem Prims.garbage : CarriesIf (M := M) reachesClear Prim.garbage := by
-  intro F K R h hF E σ τ hR args hc hs
-  unfold Prim.garbage
+theorem roots_val (hF : F.Knows K) (callers : List (Frame M.toSorts)) (context : List Ref) (agent : Ref) :
+    Garbage.roots (callers.map F.frame) (context.map F.addr) (F.addr agent) = (K.roots callers context agent).map F.addr := by
+  have := addFrames_val hF callers []
+  rw [List.map_nil] at this
+  unfold Garbage.roots Knowledge.roots
+  rw [this, List.map_append, List.map_cons]
+
+/-- The garbage in a new List, where some values are not known (the primitive `garbage`). -/
+def Knowledge.listGarbage (K : Knowledge M.toSorts) (E : Env M) (vs : List (Value M)) (σ : M.Store) : Res M (Value M) :=
+  match vs, M.field σ E.agent n%"Signifier" with
+  | [.list held], .enum home => match K.garbage home σ (K.roots E.callers E.context E.agent ++ K.refsOfList (M.elems σ held)) with
+    | some vs => Prim.newList vs σ
+    | none => .fail unknownFault σ
+  | _, _ => .fail unknownFault σ
+
+/-- spec 020 FR8: the garbage with unknowns is the garbage with any values in their place. -/
+theorem Prims.garbage : StandsFor (M := M) Knowledge.listGarbage Prim.garbage := by
+  intro F K R h hF E σ τ hR vs
+  unfold Knowledge.listGarbage
   split
-  · next held =>
-    simp only [reachesClear] at hs
-    simp only [List.map_cons, List.map_nil, Filling.val, Filling.env, h.field E.agent _ hR, h.elems held hR]
-    revert hs
-    generalize M.field σ E.agent n%"Signifier" = v
-    intro hs
-    cases v with
-    | enum home =>
-      simp only [Bool.and_eq_true, Knowledge.clearRefs_iff] at hs
-      simp only [Filling.val]
-      rw [roots_map hF fun r hr => hs.1 r (List.mem_append.2 (.inl hr)), refsOfList_map hF fun r hr => hs.1 r (List.mem_append.2 (.inr hr)), ← List.map_append]
-      cases hg : Garbage.garbage home σ (Garbage.roots E.callers E.context E.agent ++ Val.refsOfList (M.elems σ held)) with
-      | none => exact .fail
-      | some vs => rw [garbage_map h hF hR home _ hs.2 hg]; exact newList_alike h hR vs
-    | _ => exact .fail
+  · next held home hs =>
+    split
+    · next found hg =>
+      have hg' := garbage_filled h hF hR home _ hg
+      rw [List.map_append, ← refsOfList_val hF, ← roots_val hF, ← h.elems held hR] at hg'
+      have hs' : M.field τ (F.env E).agent n%"Signifier" = .enum home := (h.field _ _ hR).trans (by rw [hs]; rfl)
+      simp only [List.map_cons, List.map_nil, Filling.val, Machine.Prim.garbage, hs']
+      rw [show Garbage.garbage home τ (Garbage.roots (F.env E).callers (F.env E).context (F.env E).agent ++ Val.refsOfList (M.elems τ (F.addr held))) = _ from hg']
+      exact newList_alike h hR found
+    · exact .fail
   · exact .fail
 
 end Facts

@@ -118,9 +118,7 @@ def refuse (σ : M.Store) : StepResult M H := .stop (.unsupported n%"#unknown") 
 
 /-- `act` -/
 def Knowledge.actOn (a : Action) (E : Env M) : Res M (List (Value M)) → StepResult M H
-  | .ok vs σ => match K.acts a vs with
-    | true => acted alg pc L dst fs cx ag h k p (Act.run a E vs σ cx)
-    | false => refuse alg pc L dst fs cx ag h k σ
+  | .ok vs σ => acted alg pc L dst fs cx ag h k p (K.act a E vs σ cx)
   | .fail _ σ => refuse alg pc L dst fs cx ag h k σ
 
 /-- Run the target of a call. What something stands for in place of its steps is refused. -/
@@ -313,12 +311,358 @@ theorem nextOf_goes (hF : F.Knows K) (hR : R σ τ) (hh : HR k k' h h') (x r ski
     Goes to F R HR (nextOf alg pc L dst fs cx ag h k p x r skip σ v)
       (nextOf alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p x r skip τ (F.val v)) := by
   unfold nextOf
-  rw [hF.visit]
-  rcases v.visit with _ | _ | ⟨v, rest⟩
+  split
+  · next w rest hv =>
+    rw [hF.visit hv]
+    simp only [Option.map_some, F.setLocal_locals]
+    exact goOnWith_goes alg pc (setLocal L r rest) dst fs cx ag k k' hR hh x w
+  · next hv => rw [hF.visit hv]; exact next_goes ⟨rfl, rfl, rfl, hR, hh⟩
   · exact stop_goes
-  · exact next_goes ⟨rfl, rfl, rfl, hR, hh⟩
-  · simp only [Option.map_some, F.setLocal_locals]
-    exact goOnWith_goes alg pc (setLocal L r rest) dst fs cx ag k k' hR hh x v
+
+theorem acted_goes (hh : HR k k' h h') {x y : Acted M} (hx : AlikeA F R x y) :
+    Goes to F R HR (acted alg pc L dst fs cx ag h k p x) (acted alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p y) := by
+  cases hx with
+  | ok hR => exact goOn_goes alg pc L dst fs _ ag k k' hR hh
+  | fail => exact stop_goes
+
+theorem actOn_goes (hs : Fills M F R) (hF : F.Knows K) (hh : HR k k' h h') {a : Action} {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
+    Goes to F R HR (K.actOn alg pc L dst fs cx ag h k p a E x)
+      (Machine.actOn alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p a (F.env E) y) := by
+  cases hx with
+  | ok hR => exact acted_goes alg pc L dst fs cx ag k k' p hh (act_alike hs hF hR a _ cx)
+  | fail => exact stop_goes
+
+theorem seekNext_alike (hs : Fills M F R) (hF : F.Knows K) (c : Test) (x r : Nat) : ∀ (most : Nat) (L : Locals M) {σ τ : M.Store}, R σ τ →
+    Alike F R (fun q : Sought × Locals M => (q.1, F.locals q.2)) (K.seekNext E c x r most L σ) (Machine.seekNext (F.env E) c x r most (F.locals L) τ)
+  | 0, L, _, _, hR => Alike.ok (a := (Sought.more, L)) hR
+  | most + 1, L, σ, τ, hR => by
+    unfold Knowledge.seekNext Machine.seekNext
+    rw [F.local?_locals]
+    split
+    · next v rest hv =>
+      rw [hF.visit hv]
+      simp only [Option.map_some, F.setLocal_locals]
+      have ht := test_alike (E := E) (L := setLocal (setLocal L r rest) x v) hs hF c hR
+      revert ht
+      generalize K.test E (setLocal (setLocal L r rest) x v) c σ = a, Machine.test (F.env E) (F.locals (setLocal (setLocal L r rest) x v)) c τ = b
+      intro ht
+      cases ht with
+      | fail => exact .fail
+      | ok hR =>
+        rename_i b _ _
+        cases b with
+        | true => exact Alike.ok (a := (Sought.found, setLocal (setLocal L r rest) x v)) hR
+        | false => exact seekNext_alike hs hF c x r most _ hR
+    · next hv => rw [hF.visit hv]; exact Alike.ok (a := (Sought.nothing, L)) hR
+    · exact .fail
+
+theorem nextFound_goes (hh : HR k k' h h') (skip : Nat) {x y : Res M (Sought × Locals M)}
+    (hx : Alike F R (fun q : Sought × Locals M => (q.1, F.locals q.2)) x y) :
+    Goes to F R HR (nextFound alg pc L dst fs cx ag h k p skip x) (nextFound alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p skip y) := by
+  cases hx with
+  | fail => exact stop_goes
+  | ok hR =>
+    rename_i q _ _
+    obtain ⟨s, L'⟩ := q
+    cases s <;> exact next_goes ⟨rfl, rfl, rfl, hR, hh⟩
+
+theorem firstFound_goes (hh : HR k k' h h') (skip : Nat) {x y : Res M (Bool × Locals M)}
+    (hx : Alike F R (fun q : Bool × Locals M => (q.1, F.locals q.2)) x y) :
+    Goes to F R HR (firstFound alg pc L dst fs cx ag h k p skip x) (firstFound alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p skip y) := by
+  cases hx with
+  | fail => exact stop_goes
+  | ok hR =>
+    rename_i q _ _
+    obtain ⟨s, L'⟩ := q
+    cases s <;> exact next_goes ⟨rfl, rfl, rfl, hR, hh⟩
+
+/-! ### Searches -/
+
+theorem integers_map (down : Bool) : ∀ (n : Nat) (a : Int), (Val.integers down a n : List (Value M)).map F.val = Val.integers down a n
+  | 0, _ => rfl
+  | n + 1, a => congrArg (_ :: ·) (integers_map down n _)
+
+theorem allElements_alike {x y : Res M (Value M)} (hx : Alike F R F.val x y) : Alike F R (List.map F.val) (allElements x) (allElements y) := by
+  cases hx with
+  | fail => exact .fail
+  | @ok v σ τ hR => cases v with
+    | rest vs => simp only [Filling.val, allElements, F.vals_eq]; exact .ok hR
+    | interval a n d =>
+      simp only [Filling.val, allElements]
+      split
+      · have := Alike.ok (F := F) (to := List.map F.val) (a := (Val.integers d a n : List (Value M))) hR
+        rwa [integers_map] at this
+      · exact .fail
+    | _ => exact .fail
+
+section
+variable (hs : Fills M F R) (hF : F.Knows K)
+include hs hF
+
+theorem seek_alike (c : Test) (x : Nat) (wanted : Bool) : ∀ (vs : List (Value M)) (L : Locals M) {σ τ : M.Store}, R σ τ →
+    Alike F R (Option.map F.val) (K.seek E c x wanted vs L σ) (Machine.seek (F.env E) c x wanted (vs.map F.val) (F.locals L) τ)
+  | [], _, _, _, hR => Alike.ok (a := none) hR
+  | v :: vs, L, σ, τ, hR => by
+    simp only [List.map_cons, Knowledge.seek, Machine.seek, F.setLocal_locals]
+    have ht := test_alike (E := E) (L := setLocal L x v) hs hF c hR
+    revert ht
+    generalize K.test E (setLocal L x v) c σ = a, Machine.test (F.env E) (F.locals (setLocal L x v)) c τ = b
+    intro ht
+    cases ht with
+    | fail => exact .fail
+    | ok hR =>
+      rename_i b _ _
+      cases b <;> cases wanted <;> first
+        | exact Alike.ok (a := some v) hR
+        | exact seek_alike c x _ vs _ hR
+
+theorem seekOne_alike (c : Test) (x : Nat) : ∀ (vs : List (Value M)) (found : Option (Value M)) (L : Locals M) {σ τ : M.Store}, R σ τ →
+    Alike F R (Option.map F.val) (K.seekOne E c x vs found L σ) (Machine.seekOne (F.env E) c x (vs.map F.val) (found.map F.val) (F.locals L) τ)
+  | [], found, _, _, _, hR => Alike.ok (a := found) hR
+  | v :: vs, found, L, σ, τ, hR => by
+    simp only [List.map_cons, Knowledge.seekOne, Machine.seekOne, F.setLocal_locals]
+    have ht := test_alike (E := E) (L := setLocal L x v) hs hF c hR
+    revert ht
+    generalize K.test E (setLocal L x v) c σ = a, Machine.test (F.env E) (F.locals (setLocal L x v)) c τ = b
+    intro ht
+    cases ht with
+    | fail => exact .fail
+    | ok hR =>
+      rename_i b _ _
+      cases b with
+      | true => cases found with
+        | none => exact seekOne_alike c x vs (some v) _ hR
+        | some w => exact Alike.ok (a := none) hR
+      | false => exact seekOne_alike c x vs found _ hR
+
+theorem seekFirst_alike (c : Test) (x : Nat) : ∀ (vs : List (Value M)) (L : Locals M) {σ τ : M.Store}, R σ τ →
+    Alike F R (fun q : Bool × Locals M => (q.1, F.locals q.2)) (K.seekFirst E c x vs L σ) (Machine.seekFirst (F.env E) c x (vs.map F.val) (F.locals L) τ)
+  | [], L, _, _, hR => Alike.ok (a := (false, L)) hR
+  | v :: vs, L, σ, τ, hR => by
+    simp only [List.map_cons, Knowledge.seekFirst, Machine.seekFirst, F.setLocal_locals]
+    have ht := test_alike (E := E) (L := setLocal L x v) hs hF c hR
+    revert ht
+    generalize K.test E (setLocal L x v) c σ = a, Machine.test (F.env E) (F.locals (setLocal L x v)) c τ = b
+    intro ht
+    cases ht with
+    | fail => exact .fail
+    | ok hR =>
+      rename_i b _ _
+      cases b with
+      | true => exact Alike.ok (a := (true, setLocal L x v)) hR
+      | false => exact seekFirst_alike c x vs _ hR
+
+theorem lookFor_alike (what : Search) (x : Nat) (xs : Exp) (c : Test) (L : Locals M) (hR : R σ τ) :
+    Alike F R (Option.map F.val) (K.lookFor E L what x xs c σ) (Machine.lookFor (F.env E) (F.locals L) what x xs c τ) := by
+  have he := allElements_alike (eval_alike (K := K) (E := E) (L := L) hs hF (.elements xs) hR)
+  unfold Knowledge.lookFor Machine.lookFor Machine.find
+  revert he
+  generalize allElements (K.eval E L (.elements xs) σ) = a, allElements (Machine.eval (F.env E) (F.locals L) (.elements xs) τ) = b
+  intro he
+  cases he with
+  | fail => exact .fail
+  | ok hR =>
+    cases what with
+    | any => exact seek_alike hs hF c x true _ L hR
+    | the => exact seek_alike hs hF c x true _ L hR
+    | all => exact seek_alike hs hF c x false _ L hR
+    | one => exact seekOne_alike hs hF c x _ none L hR
+
+theorem lookForFirst_alike (x rest : Nat) (xs : Exp) (c : Test) (L : Locals M) (hR : R σ τ) :
+    Alike F R (fun q : Bool × Locals M => (q.1, F.locals q.2)) (K.lookForFirst E L x rest xs c σ) (Machine.lookForFirst (F.env E) (F.locals L) x rest xs c τ) := by
+  have he := eval_alike (K := K) (E := E) (L := L) hs hF (.elements xs) hR
+  unfold Knowledge.lookForFirst Machine.lookForFirst goToFirst
+  revert he
+  generalize K.eval E L (.elements xs) σ = a, Machine.eval (F.env E) (F.locals L) (.elements xs) τ = b
+  intro he
+  have left {vs : List (Value M)} {l : Value M} {σ τ : M.Store} (hR : R σ τ) :
+      Alike F R (fun q : Bool × Locals M => (q.1, F.locals q.2)) (withLeft rest l (K.seekFirst E c x vs L σ))
+        (withLeft rest (F.val l) (Machine.seekFirst (F.env E) c x (vs.map F.val) (F.locals L) τ)) := by
+    have hf := seekFirst_alike (E := E) hs hF c x vs L hR
+    revert hf
+    generalize K.seekFirst E c x vs L σ = a, Machine.seekFirst (F.env E) c x (vs.map F.val) (F.locals L) τ = b
+    intro hf
+    cases hf with
+    | fail => exact .fail
+    | ok hR =>
+      rename_i q _ _
+      have := Alike.ok (F := F) (to := fun q : Bool × Locals M => (q.1, F.locals q.2)) (a := (q.1, setLocal q.2 rest l)) hR
+      simp only [← F.setLocal_locals] at this
+      exact this
+  cases he with
+  | fail => exact .fail
+  | @ok v σ τ hR => cases v with
+    | rest vs =>
+      show Alike F R _ (withLeft rest (.rest []) (K.seekFirst E c x vs L σ)) (withLeft rest (.rest []) (Machine.seekFirst (F.env E) c x (F.vals vs) (F.locals L) τ))
+      rw [F.vals_eq]; exact left (l := .rest []) hR
+    | interval a n d =>
+      have := left (vs := Val.integers d a n) (l := .interval (match d with | true => a - n | false => a + n) 0 d) hR
+      rw [integers_map] at this
+      exact this
+    | _ => exact .fail
+
+end
+
+/-! ### Calls -/
+
+theorem searched_goes (hh : HR k k' h h') (what : Search) (d x : Nat) {a : Res M (Option (Value M))} {b : Res M (Option (Value M))} (hx : Alike F R (Option.map F.val) a b) :
+    Goes to F R HR (searched alg pc L dst fs cx ag h k p what d x a) (searched alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p what d x b) := by
+  cases hx with
+  | fail => exact stop_goes
+  | ok hR =>
+    rename_i found _ _
+    have ha : what.answer (found.map F.val) = (what.answer found).map F.val := by cases what <;> cases found <;> rfl
+    have hl : setFound (F.locals L) x (found.map F.val) = F.locals (setFound L x found) := by
+      cases found with
+      | none => rfl
+      | some v => exact F.setLocal_locals L x v
+    simp only [searched, ha, hl]
+    cases what.answer found with
+    | none => exact stop_goes
+    | some v => exact goOnWith_goes alg pc (setFound L x found) dst fs cx ag k k' hR hh d v
+
+theorem callError_alike (hs : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (which : Name) :
+    Alike F R F.val (callError E which alg σ) (callError (F.env E) which alg τ) := by
+  unfold callError
+  cases M.limits.error? which alg with
+  | none => exact .fail
+  | some e => exact newError_alike hs hF hR e
+
+theorem refused_goes (hh : HR k k' h h') (which : Name) (d : Nat) {x y : Res M (Value M)} (hx : Alike F R F.val x y) :
+    Goes to F R HR (refused alg pc L dst fs cx ag h k p which d x) (refused alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p which d y) := by
+  cases hx with
+  | fail => exact stop_goes
+  | ok hR => exact goOnWith_goes alg pc L dst fs cx ag k k' hR hh d (thrownAt which _)
+
+theorem answered_goes (hs : Fills M F R) {P : Machine.Program} (d : Nat) (σ₀ τ₀ : M.Store) (h₀ : H.State) (h₀' : H'.State) {x : HostAnswer M H.State H.Choice}
+    {y : HostAnswer M H'.State H'.Choice} (hx : AnswersAlike to F R (HR k k') x y) :
+    Goes to F R HR (answered alg pc L dst fs cx ag k p P d σ₀ h₀ x)
+      (answered alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) k' p P d τ₀ h₀' y) := by
+  cases hx with
+  | value hR hh => exact goOnWith_goes alg pc L dst fs cx ag k k' hR hh d _
+  | @call a args σ τ s t hR hh =>
+    simp only [answered]
+    cases P.def? a with
+    | none => exact stop_goes
+    | some df => cases df with
+      | host => exact stop_goes
+      | proc q => exact started_goes alg pc L dst fs cx ag k k' p hh q d (bindArgs_alike hs false q.params args hR)
+  | stop => exact stop_goes
+  | @choose f g hc =>
+    refine .mk (fun _ h => by cases h) (fun c q h => ?_) (fun _ _ h => by cases h)
+    simp only [answered, StepResult.needs.injEq] at h
+    obtain ⟨-, rfl⟩ := h
+    refine ⟨_, _, rfl, fun ch => ?_⟩
+    rcases hc ch with ⟨h₁, h₂⟩ | ⟨v, σ, τ, s, t, h₁, h₂, hR, hh⟩
+    · exact .inl ⟨by simp only [h₁], by simp only [h₂]⟩
+    · refine .inr ⟨⟨.alg alg (pc + 1) (setLocal L d v) dst :: fs, cx, ag, σ, s, k⟩,
+        ⟨.alg alg (pc + 1) (setLocal (F.locals L) d (F.val v)) dst :: fs.map F.frame, cx.map F.addr, F.addr ag, τ, t, k'⟩,
+        by simp only [h₁], by simp only [h₂], ?_⟩
+      exact ⟨by simp only [List.map_cons, Filling.frame, F.setLocal_locals], rfl, rfl, hR, hh⟩
+
+theorem enter_goes (hs : Fills M F R) {P : Machine.Program} (hH : HostGoes H H' to F R HR) (hk : Lasts HR) (hR : R σ τ) (hh : HR k k' h h') (d : Nat) (σ₀ τ₀ : M.Store)
+    (t : Target M) : Goes to F R HR (Knowledge.enter alg pc L dst fs cx ag (k + 1) p P H h d σ₀ σ t)
+      (Machine.enter alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) (k' + 1) p P H' h' d τ₀ τ (.ok (F.target t))) := by
+  simp only [Knowledge.enter, Machine.enter, Filling.target]
+  split
+  · next q hq =>
+    split
+    · next hn =>
+      have ha := bindArgs_alike hs t.lenient q.params t.args hR
+      simp only [hq]
+      have plain (x : Res M (List (Value M))) : Machine.asked alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' (k' + 1) p P q d x =
+          started alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' (k' + 1) p q d x := by
+        cases x with
+        | ok vs σ => simp only [Machine.asked, Proc.known, hn]
+        | fail => rfl
+      rw [plain]
+      exact started_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p (hk 0 hh) q d ha
+    · exact stop_goes
+  · next hq =>
+    simp only [hq]
+    exact answered_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hs d σ₀ τ₀ h h' (hH k k' hR hh)
+  · exact stop_goes
+
+theorem callWith_goes (hs : Fills M F R) (hF : F.Knows K) (hH : HostGoes H H' to F R HR) (hk : Lasts HR) (hh : HR k k' h h') (d : Nat) (f : Callee) (σ₀ τ₀ : M.Store)
+    {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
+    Goes to F R HR (Knowledge.callWith alg pc L dst fs cx ag (k + 1) p E H h d f σ₀ x)
+      (Machine.callWith alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) (k' + 1) p (F.env E) H' h' d f τ₀ y) := by
+  cases hx with
+  | fail => exact stop_goes
+  | ok hR =>
+    rename_i vs σ τ
+    simp only [Knowledge.callWith, Machine.callWith, tooMuch_eq hs hF hR]
+    cases tooMuch σ cx f vs with
+    | some which => exact refused_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p (hk 0 hh) which d (callError_alike alg hs hF hR which)
+    | none =>
+      simp only
+      split
+      · next t ht =>
+        rw [resolve_sound hs hF hR ht]
+        exact enter_goes alg pc L dst fs cx ag k k' p hs hH hk hR hh d σ₀ τ₀ t
+      · exact stop_goes
+
+/-! ### All of them -/
+
+theorem exec_goes (hs : Fills M F R) (hF : F.Knows K) (hH : HostGoes H H' to F R HR) (hk : Lasts HR) (hR : R σ τ) (h₀ : HR k k' h h') (i : Instr) :
+    Goes to F R HR (K.exec alg pc L dst fs cx ag (k + 1) p H h E σ i)
+      (Machine.exec alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) (k' + 1) p H' h' (F.env E) τ i) := by
+  have hh := hk 0 h₀
+  cases i with
+  | eval d e => exact putIn_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh d (eval_alike hs hF e hR)
+  | ret e => exact returned_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh (eval_alike hs hF e hR)
+  | returnIfAbrupt d e => exact unwrapped_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh d (eval_alike hs hF e hR)
+  | mustBeNormal d e => exact normalOnly_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh d (eval_alike hs hF e hR)
+  | setField r f e => exact putInField_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hs hh f (evalAll_alike hs hF _ hR)
+  | setElem l i e => exact putInList_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hs hF hh (evalAll_alike hs hF _ hR)
+  | act a args => exact actOn_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hs hF hh (evalArgs_alike hs hF args hR)
+  | call d f args => exact callWith_goes alg pc L dst fs cx ag k k' p hs hF hH hk h₀ d f σ τ (evalArgs_alike hs hF args hR)
+  | jump skip => exact next_goes ⟨rfl, rfl, rfl, hR, hh⟩
+  | loop back => exact next_goes ⟨rfl, rfl, rfl, hR, hh⟩
+  | next x r skip =>
+    simp only [Knowledge.exec, Machine.exec, F.local?_locals]
+    exact nextOf_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hF hR hh x r skip _
+  | nextSuch x r c skip => exact nextFound_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh skip (seekNext_alike hs hF c x r _ L hR)
+  | first x r xs c skip => exact firstFound_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh skip (lookForFirst_alike hs hF x r xs c L hR)
+  | search what d x xs c => exact searched_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh what d x (lookFor_alike hs hF what x xs c L hR)
+  | branch t skip => exact branchOn_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh skip (test_alike hs hF t hR)
+  | assert t => exact assertThat_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh (test_alike hs hF t hR)
+  | resume => exact stop_goes
+  | suspend => exact stop_goes
+  | unsupported => exact stop_goes
+
+end
+
+/-! ## The step of the machine -/
+
+section
+variable {H H' : HostOps M} {to : H'.Choice → H.Choice} {HR : Nat → Nat → H.State → H'.State → Prop}
+
+/-- A stop is no going on, so what a program sees of a limit changes nothing here. -/
+theorem Goes.seen {P : Machine.Program} {n : Nat} {x : StepResult M H} {y : StepResult M H'} (hg : Goes to F R HR x y) : Goes to F R HR x (seenByProgram P n y) where
+  next c hc := by obtain ⟨d, rfl, hu⟩ := hg.next c hc; exact ⟨d, rfl, hu⟩
+  needs c f hc := by obtain ⟨d, g, rfl, hu⟩ := hg.needs c f hc; exact ⟨d, g, rfl, hu⟩
+  done v c hc := by obtain ⟨d, rfl, hu⟩ := hg.done v c hc; exact ⟨d, rfl, hu⟩
+
+/-- spec 025 FR2: where a step with unknowns goes on, ends or asks, the machine does so alike from every configuration that has values in their place, wherever its
+cells are. -/
+theorem step_goes (P : Machine.Program) (hs : Fills M F R) (hF : F.Knows K) (hH : HostGoes H H' to F R HR) (hk : Lasts HR) {c : Config M H} {d : Config M H'}
+    (hu : Under F R HR c d) : Goes to F R HR (K.step P H c) (Machine.step P H' d) := by
+  obtain ⟨fs, cx, ag, σ, h, k⟩ := c
+  obtain ⟨gs, dx, bg, τ, h', k'⟩ := d
+  obtain ⟨hf, hc, ha, hR, hh⟩ := hu
+  simp only at hf hc ha hR hh
+  subst hf hc ha
+  rcases fs with _ | ⟨f, fs⟩
+  · exact stop_goes
+  · cases f with
+    | resumed => exact stop_goes
+    | alg alg pc L dst =>
+      simp only [Knowledge.step]
+      show Goes to F R HR _ (runLine P H' alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) τ h' k' (fetch P alg pc))
+      split
+      · next p i hl => rw [hl]; exact (exec_goes alg pc L dst fs cx ag k k' p hs hF hH hk hR hh i).seen
+      · exact stop_goes
 
 end
 

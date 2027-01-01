@@ -192,6 +192,67 @@ theorem sameIn_eq (hF : F.Knows K) (b : Bool) (v w : Value M) (hv : K.clear v = 
   · exact isSame_eq hF v w hv hw
   · exact isSameByValue_eq hF v w hv hw
 
+/-- By value makes a difference only where a mathematical value is. -/
+theorem isSameByValue_other {v w : Value M} (hv : isMathematical v = false) (hw : isMathematical w = false) : isSameByValue v w = isSame v w := by
+  cases v <;> first
+    | (cases hv; done)
+    | rfl
+    | (cases w <;> first
+        | (cases hw; done)
+        | rfl)
+
+/-- Whether two values are the same, by value if `byValue`, when that is so whatever the unknowns are. An unknown Number can have any mathematical value. -/
+def Knowledge.sameIn (K : Knowledge M.toSorts) (byValue : Bool) (v w : Value M) : Option Bool :=
+  match K.clear v && K.clear w, byValue && (isMathematical v || isMathematical w) with
+  | true, _ => some (Machine.sameIn byValue v w)
+  | false, false => K.same v w
+  | false, true => none
+
+theorem Knowledge.sameIn_sound (hF : F.Knows K) {byValue : Bool} {v w : Value M} {b : Bool} (h : K.sameIn byValue v w = some b) :
+    Machine.sameIn byValue (F.val v) (F.val w) = b := by
+  unfold Knowledge.sameIn at h
+  split at h
+  · next hc => rw [Bool.and_eq_true] at hc; cases h; exact sameIn_eq hF byValue v w hc.1 hc.2
+  · next hm =>
+    cases byValue with
+    | false => exact Knowledge.same_sound hF h
+    | true =>
+      obtain ⟨hv, hw⟩ := Bool.or_eq_false_iff.1 hm
+      exact (isSameByValue_other ((isMathematical_eq hF v).trans hv) ((isMathematical_eq hF w).trans hw)).trans (Knowledge.same_sound hF h)
+  · cases h
+
+/-- The machine says the same of the Symbols that stand for the unknowns. -/
+theorem Knowledge.sameIn_here {byValue : Bool} {v w : Value M} {b : Bool} (h : K.sameIn byValue v w = some b) : Machine.sameIn byValue v w = b := by
+  unfold Knowledge.sameIn at h
+  split at h
+  · cases h; rfl
+  · next hm =>
+    cases byValue with
+    | false => exact Knowledge.same_here h
+    | true =>
+      obtain ⟨hv, hw⟩ := Bool.or_eq_false_iff.1 hm
+      exact (isSameByValue_other hv hw).trans (Knowledge.same_here h)
+  · cases h
+
+/-- Whether a value is one of some, by value if `byValue`, when that is so whatever the unknowns are. -/
+def Knowledge.amongIn (K : Knowledge M.toSorts) (byValue : Bool) (v : Value M) : List (Value M) → Option Bool
+  | [] => some false
+  | w :: ws => match K.sameIn byValue v w with
+    | some true => some true
+    | some false => K.amongIn byValue v ws
+    | none => none
+
+theorem Knowledge.amongByValue_sound (hF : F.Knows K) {v : Value M} : ∀ {ws : List (Value M)} {b : Bool}, K.amongIn true v ws = some b →
+    isAmongByValue (F.val v) (ws.map F.val) = b
+  | [], _, h => by cases h; rfl
+  | w :: ws, b, h => by
+    unfold Knowledge.amongIn at h
+    have hs {c : Bool} (h : K.sameIn true v w = some c) : isSameByValue (F.val v) (F.val w) = c := Knowledge.sameIn_sound hF h
+    split at h
+    · next h' => cases h; simp only [List.map_cons, isAmongByValue, hs h']
+    · next h' => simp only [List.map_cons, isAmongByValue, hs h']; exact Knowledge.amongByValue_sound hF h
+    · cases h
+
 theorem intervalLe_eq (hF : F.Knows K) {v w : Value M} (hv : K.of v = none) (hw : K.of w = none) : intervalLe (F.val v) (F.val w) = intervalLe v w := by
   cases v <;> first
     | (rw [hF.sym hv] <;> rfl)
@@ -229,61 +290,75 @@ theorem everyOne_some {α β : Type} {f : α → Option Bool} {g : β → Bool} 
       | true => exact absurd h (hn · )
       | false => simp only [List.map_cons, List.all_cons, hf _ _ h, Bool.false_and]
 
+/-- Whether a value is between two others, the ends of an interval: by its mathematical value if `byValue` and the interval has them. -/
+def isBetween (byValue : Bool) (lo v hi : Value M) : Bool :=
+  match byValue && isMathematical lo with
+  | true => intervalLe lo (asQuantity v) && intervalLe (asQuantity v) hi
+  | false => intervalLe lo v && intervalLe v hi
+
+theorem isBetween_eq (hF : F.Knows K) (byValue : Bool) {lo v hi : Value M} (hl : K.of lo = none) (hv : K.of v = none) (hh : K.of hi = none) :
+    isBetween byValue (F.val lo) (F.val v) (F.val hi) = isBetween byValue lo v hi := by
+  simp only [isBetween, isMathematical_eq hF, asQuantity_eq hF hv, intervalLe_eq hF hl hv, intervalLe_eq hF hv hh, intervalLe_eq hF hl (of_quantity hv),
+    intervalLe_eq hF (of_quantity hv) hh]
+
 mutual
-/-- Whether a value is of a type, when that is so whatever the unknowns are. -/
-def Knowledge.isA (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) : Ty → Value M → Option Bool
+/-- Whether a value is of a type (`isAIn`), when that is so whatever the unknowns are. By value, whether an unknown is an integer depends on which one it is. -/
+def Knowledge.isAIn (K : Knowledge M.toSorts) (byValue : Bool) (E : Env M) (σ : M.Store) : Ty → Value M → Option Bool
   | .lit l, v => match Prim.literal E σ l with
-    | .ok w => K.same v w
+    | .ok w => K.sameIn byValue v w
     | .error _ => some false
   | .recordWith fs ts, v => match v with
-    | .record r => K.fieldsAre E σ r fs ts
+    | .record r => K.fieldsAreIn byValue E σ r fs ts
     | _ => some false
   | .listOf t, v => match v with
-    | .list r => everyOne (fun w => K.isA E σ t w) (M.elems σ r)
+    | .list r => everyOne (fun w => K.isAIn byValue E σ t w) (M.elems σ r)
     | _ => some false
   | .nonEmptyListOf t, v => match v with
     | .list r => match M.elems σ r with
       | [] => some false
-      | ws => everyOne (fun w => K.isA E σ t w) ws
+      | ws => everyOne (fun w => K.isAIn byValue E σ t w) ws
     | _ => some false
   | .completion k t, v => match v with
     | .completion c w _ => match isCompletionKind c k with
-      | true => K.isA E σ t w
+      | true => K.isAIn byValue E σ t w
       | false => some false
     | _ => some false
-  | .either ts, v => K.isAnyOf E σ ts v
-  | .butNot t u, v => both (fun a b => a && !b) (K.isA E σ t v) (K.isA E σ u v)
+  | .either ts, v => K.isAnyOfIn byValue E σ ts v
+  | .butNot t u, v => both (fun a b => a && !b) (K.isAIn byValue E σ t v) (K.isAIn byValue E σ u v)
   | .interval t lo hi, v => match K.of v, Prim.literal E σ lo, Prim.literal E σ hi with
     | none, .ok a, .ok b => match (K.of a).isNone && (K.of b).isNone with
-      | true => both (· && ·) (K.isA E σ t v) (some (intervalLe a v && intervalLe v b))
+      | true => both (· && ·) (K.isAIn byValue E σ t v) (some (isBetween byValue a v b))
       | false => none
-    | none, _, _ => both (· && ·) (K.isA E σ t v) (some false)
+    | none, _, _ => both (· && ·) (K.isAIn byValue E σ t v) (some false)
     | some _, _, _ => none
   | .any, _ => some true
-  | .undefined, v => K.byShape .undefined v (isAIn false E σ .undefined v)
-  | .null, v => K.byShape .null v (isAIn false E σ .null v)
-  | .boolean, v => K.byShape .boolean v (isAIn false E σ .boolean v)
-  | .string, v => K.byShape .string v (isAIn false E σ .string v)
-  | .symbol, v => K.byShape .symbol v (isAIn false E σ .symbol v)
-  | .number, v => K.byShape .number v (isAIn false E σ .number v)
-  | .bigint, v => K.byShape .bigint v (isAIn false E σ .bigint v)
-  | .object, v => K.byShape .object v (isAIn false E σ .object v)
-  | .kind k, v => K.byShape (.kind k) v (isKind E σ v k)
+  | .undefined, v => K.byShape .undefined v (Machine.isA E σ .undefined v)
+  | .null, v => K.byShape .null v (Machine.isA E σ .null v)
+  | .boolean, v => K.byShape .boolean v (Machine.isA E σ .boolean v)
+  | .string, v => K.byShape .string v (Machine.isA E σ .string v)
+  | .symbol, v => K.byShape .symbol v (Machine.isA E σ .symbol v)
+  | .number, v => K.byShape .number v (Machine.isA E σ .number v)
+  | .bigint, v => K.byShape .bigint v (Machine.isA E σ .bigint v)
+  | .object, v => K.byShape .object v (Machine.isA E σ .object v)
+  | .kind k, v => match byValue && isOfQuantity k, K.of v with
+    | false, _ => K.byShape (.kind k) v (isKind E σ v k)
+    | true, none => some (isKind E σ v k || isKind E σ (asQuantity v) k)
+    | true, some _ => none
   | .record s, v => K.byShape (.record s) v (isRecordOf E σ s v)
-  | .node nt, v => K.byShape (.node nt) v (isAIn false E σ (.node nt) v)
+  | .node nt, v => K.byShape (.node nt) v (Machine.isA E σ (.node nt) v)
   | .errorObject t, v => K.byShape (.errorObject t) v (hasSlot σ n%"ErrorData" v)
   | .withSlot f, v => K.byShape (.withSlot f) v (hasSlot σ f v)
 /-- The same for one of some types. -/
-def Knowledge.isAnyOf (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) : List Ty → Value M → Option Bool
+def Knowledge.isAnyOfIn (K : Knowledge M.toSorts) (byValue : Bool) (E : Env M) (σ : M.Store) : List Ty → Value M → Option Bool
   | [], _ => some false
-  | t :: ts, v => match K.isA E σ t v with
-    | some false => K.isAnyOf E σ ts v
+  | t :: ts, v => match K.isAIn byValue E σ t v with
+    | some false => K.isAnyOfIn byValue E σ ts v
     | r => r
 /-- The same for the fields of a Record. -/
-def Knowledge.fieldsAre (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (r : Ref) : List Name → List Ty → Option Bool
-  | f :: fs, t :: ts => match (M.field σ r f).isAbsent, K.isA E σ t (M.field σ r f) with
+def Knowledge.fieldsAreIn (K : Knowledge M.toSorts) (byValue : Bool) (E : Env M) (σ : M.Store) (r : Ref) : List Name → List Ty → Option Bool
+  | f :: fs, t :: ts => match (M.field σ r f).isAbsent, K.isAIn byValue E σ t (M.field σ r f) with
     | true, _ => some false
-    | false, some true => K.fieldsAre E σ r fs ts
+    | false, some true => K.fieldsAreIn byValue E σ r fs ts
     | false, r => r
   | [], [] => some true
   | _, _ => some false
@@ -294,8 +369,14 @@ def Knowledge.byShape (K : Knowledge M.toSorts) (t : Ty) (v : Value M) (known : 
   | none => some known
 end
 
-theorem byShape_sound (hF : F.Knows K) {t : Ty} {v : Value M} {known b : Bool} (h : K.byShape t v known = some b)
-    (hk : K.of v = none → isAIn false (F.env E) τ t (F.val v) = known) : isAIn false (F.env E) τ t (F.val v) = b := by
+/-- The same where a Number is no mathematical value (`Machine.isA`). -/
+abbrev Knowledge.isA (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (t : Ty) (v : Value M) : Option Bool := K.isAIn false E σ t v
+
+/-- A type that doesn't ask for a quantity. -/
+theorem byShape_sound (hF : F.Knows K) {byValue : Bool} {t : Ty} {v : Value M} {known b : Bool} (h : K.byShape t v known = some b)
+    (ht : ∀ v, isAIn byValue (F.env E) τ t v = isAIn false (F.env E) τ t v) (hk : K.of v = none → isAIn false (F.env E) τ t (F.val v) = known) :
+    isAIn byValue (F.env E) τ t (F.val v) = b := by
+  rw [ht]
   unfold Knowledge.byShape at h
   split at h
   · next s hs => exact Shape.isA_sound (hF.val_has hs) _ _ h
@@ -309,33 +390,40 @@ theorem of_language (hF : F.Knows K) {v : Value M} (hv : K.of v = none) (t : Ty)
   · exact other fun r e => hs ⟨r, e⟩
 
 mutual
-/-- spec 025 FR2: what `Knowledge.isA` says is so, whatever the unknowns are and wherever the cells are. -/
-theorem Knowledge.isA_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ {t : Ty} {v : Value M} {b : Bool}, K.isA E σ t v = some b →
-    isAIn false (F.env E) τ t (F.val v) = b
-  | .any, _, _, hb => by simp only [Knowledge.isA] at hb; cases hb; rfl
+/-- spec 025 FR2: what `Knowledge.isAIn` says is so, whatever the unknowns are and wherever the cells are. -/
+theorem Knowledge.isAIn_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {byValue : Bool} : ∀ {t : Ty} {v : Value M} {b : Bool},
+    K.isAIn byValue E σ t v = some b → Machine.isAIn byValue (F.env E) τ t (F.val v) = b
+  | .any, _, _, hb => by simp only [Knowledge.isAIn] at hb; cases hb; rfl
   | .undefined, v, _, hb | .null, v, _, hb | .boolean, v, _, hb | .string, v, _, hb | .symbol, v, _, hb | .number, v, _, hb | .bigint, v, _, hb
   | .object, v, _, hb | .node _, v, _, hb => by
-    simp only [Knowledge.isA] at hb
-    exact byShape_sound hF hb fun hv => of_language hF hv _ (fun _ => rfl) fun hs => by cases v <;> first | rfl | exact absurd rfl (hs _)
-  | .kind k, v, _, hb => by
-    simp only [Knowledge.isA] at hb
-    exact byShape_sound hF hb fun hv => by simp only [isAIn, Bool.false_and]; exact isKind_eq h hF hR hv k
-  | .record s, v, _, hb => by
-    simp only [Knowledge.isA] at hb
-    exact byShape_sound hF hb fun hv => isRecordOf_eq h hF hR s v
-  | .errorObject _, v, _, hb | .withSlot _, v, _, hb => by
-    simp only [Knowledge.isA] at hb
-    exact byShape_sound hF hb fun hv => hasSlot_eq h hF hR _ v
-  | .lit l, v, b, hb => by
-    simp only [Knowledge.isA] at hb
-    simp only [isAIn, literal_eq h hF hR]
+    simp only [Knowledge.isAIn] at hb
+    exact byShape_sound hF hb (fun _ => rfl) fun hv => of_language hF hv _ (fun _ => rfl) fun hs => by cases v <;> first | rfl | exact absurd rfl (hs _)
+  | .kind k, v, b, hb => by
+    simp only [Knowledge.isAIn] at hb
     split at hb
-    · next w hw => rw [hw]; exact Knowledge.same_sound hF hb
+    · next hq =>
+      exact byShape_sound hF hb (fun _ => by simp only [Machine.isAIn, hq, Bool.false_and]) fun hv => by
+        simp only [Machine.isAIn, Bool.false_and]; exact isKind_eq h hF hR hv k
+    · next hq hv =>
+      cases hb
+      simp only [Machine.isAIn, hq, asQuantity_eq hF hv, isKind_eq h hF hR hv k, isKind_eq h hF hR (of_quantity hv) k]
+    · cases hb
+  | .record s, v, _, hb => by
+    simp only [Knowledge.isAIn] at hb
+    exact byShape_sound hF hb (fun _ => rfl) fun hv => isRecordOf_eq h hF hR s v
+  | .errorObject _, v, _, hb | .withSlot _, v, _, hb => by
+    simp only [Knowledge.isAIn] at hb
+    exact byShape_sound hF hb (fun _ => rfl) fun hv => hasSlot_eq h hF hR _ v
+  | .lit l, v, b, hb => by
+    simp only [Knowledge.isAIn] at hb
+    simp only [Machine.isAIn, literal_eq h hF hR]
+    split at hb
+    · next w hw => rw [hw]; exact Knowledge.sameIn_sound hF hb
     · next hw => rw [hw]; cases hb; rfl
   | .recordWith fs ts, v, b, hb => by
-    simp only [Knowledge.isA] at hb
+    simp only [Knowledge.isAIn] at hb
     split at hb
-    · next r => exact Knowledge.fieldsAre_sound h hF hR r hb
+    · next r => exact Knowledge.fieldsAreIn_sound h hF hR r hb
     · next hv =>
       cases hb
       cases v <;> first
@@ -343,11 +431,11 @@ theorem Knowledge.isA_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : 
         | rfl
         | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl)
   | .listOf t, v, b, hb => by
-    simp only [Knowledge.isA] at hb
+    simp only [Knowledge.isAIn] at hb
     split at hb
     · next r =>
-      simp only [Filling.val, isAIn, h.elems r hR]
-      exact everyOne_some (g := fun w => isAIn false (F.env E) τ t w) (fun w b hw => Knowledge.isA_sound h hF hR hw) hb
+      simp only [Filling.val, Machine.isAIn, h.elems r hR]
+      exact everyOne_some (g := fun w => Machine.isAIn byValue (F.env E) τ t w) (fun w b hw => Knowledge.isAIn_sound h hF hR hw) hb
     · next hv =>
       cases hb
       cases v <;> first
@@ -355,14 +443,14 @@ theorem Knowledge.isA_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : 
         | rfl
         | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl)
   | .nonEmptyListOf t, v, b, hb => by
-    simp only [Knowledge.isA] at hb
+    simp only [Knowledge.isAIn] at hb
     split at hb
     · next r =>
-      simp only [Filling.val, isAIn, h.elems r hR]
+      simp only [Filling.val, Machine.isAIn, h.elems r hR]
       split at hb
       · next he => cases hb; rw [he]; rfl
       · next ws he =>
-        have := everyOne_some (g := fun w => isAIn false (F.env E) τ t w) (to := F.val) (fun w b hw => Knowledge.isA_sound h hF hR hw) hb
+        have := everyOne_some (g := fun w => Machine.isAIn byValue (F.env E) τ t w) (to := F.val) (fun w b hw => Knowledge.isAIn_sound h hF hR hw) hb
         revert this he
         cases M.elems σ r with
         | nil => intro he; exact absurd rfl he
@@ -374,12 +462,12 @@ theorem Knowledge.isA_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : 
         | rfl
         | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl)
   | .completion k t, v, b, hb => by
-    simp only [Knowledge.isA] at hb
+    simp only [Knowledge.isAIn] at hb
     split at hb
     · next c w x =>
-      simp only [Filling.val, isAIn]
+      simp only [Filling.val, Machine.isAIn]
       split at hb
-      · next hc => rw [hc, Bool.true_and]; exact Knowledge.isA_sound h hF hR hb
+      · next hc => rw [hc, Bool.true_and]; exact Knowledge.isAIn_sound h hF hR hb
       · next hc => cases hb; rw [hc, Bool.false_and]
     · next hv =>
       cases hb
@@ -387,14 +475,14 @@ theorem Knowledge.isA_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : 
         | exact absurd rfl (hv _ _ _)
         | rfl
         | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl)
-  | .either ts, v, b, hb => by simp only [Knowledge.isA] at hb; simp only [isAIn]; exact Knowledge.isAnyOf_sound h hF hR hb
+  | .either ts, v, b, hb => by simp only [Knowledge.isAIn] at hb; simp only [Machine.isAIn]; exact Knowledge.isAnyOfIn_sound h hF hR hb
   | .butNot t u, v, b, hb => by
-    simp only [Knowledge.isA] at hb
+    simp only [Knowledge.isAIn] at hb
     obtain ⟨x, y, hx, hy, rfl⟩ := both_some hb
-    simp only [isAIn, Knowledge.isA_sound h hF hR hx, Knowledge.isA_sound h hF hR hy]
+    simp only [Machine.isAIn, Knowledge.isAIn_sound h hF hR hx, Knowledge.isAIn_sound h hF hR hy]
   | .interval t lo hi, v, b, hb => by
-    simp only [Knowledge.isA] at hb
-    simp only [isAIn, literal_eq h hF hR]
+    simp only [Knowledge.isAIn] at hb
+    simp only [Machine.isAIn, literal_eq h hF hR]
     split at hb
     · next a c hv ha hc =>
       rw [ha, hc]
@@ -403,12 +491,13 @@ theorem Knowledge.isA_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : 
         rw [Bool.and_eq_true, Option.isNone_iff_eq_none, Option.isNone_iff_eq_none] at hn
         obtain ⟨x, y, hx, hy, rfl⟩ := both_some hb
         cases hy
-        simp only [Except.map, Bool.false_and, Knowledge.isA_sound h hF hR hx, intervalLe_eq hF hn.1 hv, intervalLe_eq hF hv hn.2]
+        rw [Knowledge.isAIn_sound h hF hR hx, ← isBetween_eq hF byValue hn.1 hv hn.2]
+        rfl
       · cases hb
     · next hn _ hne =>
       obtain ⟨x, y, hx, hy, rfl⟩ := both_some hb
       cases hy
-      rw [Knowledge.isA_sound h hF hR hx]
+      rw [Knowledge.isAIn_sound h hF hR hx]
       refine congrArg (x && ·) ?_
       cases ha : Prim.literal E σ lo with
       | error => rfl
@@ -416,41 +505,45 @@ theorem Knowledge.isA_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : 
         | error => rfl
         | ok c => exact absurd hc (hne a c ha)
     · cases hb
-theorem Knowledge.isAnyOf_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ {ts : List Ty} {v : Value M} {b : Bool}, K.isAnyOf E σ ts v = some b →
-    isAnyOfIn false (F.env E) τ ts (F.val v) = b
-  | [], _, _, hb => by simp only [Knowledge.isAnyOf] at hb; cases hb; rfl
+theorem Knowledge.isAnyOfIn_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {byValue : Bool} : ∀ {ts : List Ty} {v : Value M} {b : Bool},
+    K.isAnyOfIn byValue E σ ts v = some b → Machine.isAnyOfIn byValue (F.env E) τ ts (F.val v) = b
+  | [], _, _, hb => by simp only [Knowledge.isAnyOfIn] at hb; cases hb; rfl
   | t :: ts, v, b, hb => by
-    simp only [Knowledge.isAnyOf] at hb
-    simp only [isAnyOfIn]
+    simp only [Knowledge.isAnyOfIn] at hb
+    simp only [Machine.isAnyOfIn]
     split at hb
-    · next ht => rw [Knowledge.isA_sound h hF hR ht]; exact Knowledge.isAnyOf_sound h hF hR hb
+    · next ht => rw [Knowledge.isAIn_sound h hF hR ht]; exact Knowledge.isAnyOfIn_sound h hF hR hb
     · next hn =>
       cases b with
-      | true => rw [Knowledge.isA_sound h hF hR hb]
+      | true => rw [Knowledge.isAIn_sound h hF hR hb]
       | false => exact absurd hb hn
-theorem Knowledge.fieldsAre_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (r : Ref) : ∀ {fs : List Name} {ts : List Ty} {b : Bool},
-    K.fieldsAre E σ r fs ts = some b → fieldsAreIn false (F.env E) τ (F.addr r) fs ts = b
-  | [], [], _, hb => by simp only [Knowledge.fieldsAre] at hb; cases hb; rfl
-  | [], _ :: _, _, hb => by simp only [Knowledge.fieldsAre] at hb; cases hb; rfl
-  | _ :: _, [], _, hb => by simp only [Knowledge.fieldsAre] at hb; cases hb; rfl
+theorem Knowledge.fieldsAreIn_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {byValue : Bool} (r : Ref) : ∀ {fs : List Name} {ts : List Ty} {b : Bool},
+    K.fieldsAreIn byValue E σ r fs ts = some b → Machine.fieldsAreIn byValue (F.env E) τ (F.addr r) fs ts = b
+  | [], [], _, hb => by simp only [Knowledge.fieldsAreIn] at hb; cases hb; rfl
+  | [], _ :: _, _, hb => by simp only [Knowledge.fieldsAreIn] at hb; cases hb; rfl
+  | _ :: _, [], _, hb => by simp only [Knowledge.fieldsAreIn] at hb; cases hb; rfl
   | f :: fs, t :: ts, b, hb => by
-    have cons (E : Env M) (σ : M.Store) (r : Ref) : fieldsAreIn false E σ r (f :: fs) (t :: ts) =
-        (!(M.field σ r f).isAbsent && (isAIn false E σ t (M.field σ r f) && fieldsAreIn false E σ r fs ts)) := by
-      rw [fieldsAreIn]
+    have cons (E : Env M) (σ : M.Store) (r : Ref) : Machine.fieldsAreIn byValue E σ r (f :: fs) (t :: ts) =
+        (!(M.field σ r f).isAbsent && (Machine.isAIn byValue E σ t (M.field σ r f) && Machine.fieldsAreIn byValue E σ r fs ts)) := by
+      rw [Machine.fieldsAreIn]
       generalize M.field σ r f = v
       cases v <;> first
         | rfl
         | (simp only [Val.isAbsent, Bool.not_false, Bool.true_and]
            split <;> simp only [*, Bool.true_and, Bool.false_and])
-    simp only [Knowledge.fieldsAre] at hb
+    simp only [Knowledge.fieldsAreIn] at hb
     rw [cons, h.field r f hR, F.isAbsent_val]
     split at hb
     · next ha => cases hb; rw [ha]; rfl
-    · next ha ht => rw [ha, Knowledge.isA_sound h hF hR ht, Knowledge.fieldsAre_sound h hF hR r hb]; rfl
+    · next ha ht => rw [ha, Knowledge.isAIn_sound h hF hR ht, Knowledge.fieldsAreIn_sound h hF hR r hb]; rfl
     · next ha hn =>
       cases b with
       | true => exact absurd hb hn
-      | false => rw [ha, Knowledge.isA_sound h hF hR hb]; rfl
+      | false => rw [ha, Knowledge.isAIn_sound h hF hR hb]; rfl
 end
+
+/-- spec 025 FR2: the same where a Number is no mathematical value. -/
+theorem Knowledge.isA_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {t : Ty} {v : Value M} {b : Bool} (hb : K.isA E σ t v = some b) :
+    Machine.isA (F.env E) τ t (F.val v) = b := Knowledge.isAIn_sound h hF hR hb
 
 end Facts
