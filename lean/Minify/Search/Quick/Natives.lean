@@ -119,7 +119,10 @@ def sortedBy (f : Value) (es : Array Value) : M σ (Array Value) := do
       pure ((keyed.toList.mergeSort fun a b => !(b.2 < a.2)).toArray.map (·.1))
     else do
       let vs ← r.sorted (fun a b => do return !((← r.toNumber (← r.call f .undef #[a, b])) > 0)) vs
+      -- The machine doesn't look at all pairs.
+      let before ← r.work.get
       r.checkOrder f vs
+      r.work.set before
       pure vs
   return vs ++ undefs ++ holes
 
@@ -949,6 +952,7 @@ def stringMethods : List Native := htmlMethods ++ [
     let t ← r.toStr (arg args 0)
     let parts ← if s.isEmpty && t.isEmpty then pure [] else Rt.splitText s t
     let parts ← if isUndef (arg args 1) then pure parts else do pure (parts.take (toUint32 (← r.num (arg args 1))).toNat)
+    r.spend (250 * parts.length)
     r.array (parts.toArray.map .str), none⟩,
   ⟨"String.prototype.trim", onText fun s => .ofList (trimRight (trimLeft s.toList)), none⟩,
   ⟨"String.prototype.trimStart", onText fun s => .ofList (trimLeft s.toList), none⟩,

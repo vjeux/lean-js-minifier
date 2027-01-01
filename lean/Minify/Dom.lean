@@ -20,6 +20,8 @@ def pages : Pages where
       rest := fun s => mixHash (mixHash (hash s.clock) (hash s.made)) (mixHash (hash s.ledger.causes) (hash s.ledger.current))
       taken := fun s => { s with ledger := { s.ledger with effects := [], errors := [] } } }
   quick := .button 8
+  -- On one of the two elements after the other.
+  event _ _ i := .userEvent (.click (toString (i % 2)))
 
 /-- Two scripts can stand for each other on this page: in the engine of each browser, whatever the visitor clicks and however often, the document looks the same and the same errors
 are reported, and no run of either ends because the model gives up. -/
@@ -27,9 +29,9 @@ def Same (src out : Source) : Prop :=
   ∀ p ∈ Page.browsers, (scriptRun (made p)).Interchangeable ((scriptRun (made p)).start src) ((scriptRun (made p)).start out)
 
 /-- The minifier for this page. -/
-def minify (src : Source) : Source := pages.minify src
+def minify (src : Source) (work : Search.Work := {}) : Source := pages.minify src work
 
 /-- spec 001 FR2: the script comes out as it is, or as one that can stand for it on this page, whatever the visitor clicks and however often. -/
-theorem minify_correct (src : Source) : minify src = src ∨ Same src (minify src) := pages.minify_correct src
+theorem minify_correct (src : Source) (work : Search.Work := {}) : minify src work = src ∨ Same src (minify src work) := pages.minify_correct src work
 
 end Minify.Dom

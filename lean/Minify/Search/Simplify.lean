@@ -32,6 +32,8 @@ structure Liberties where
   jobs : Bool := true
   /-- Nobody looks at the variables of the script as properties of the global object, or deletes one. So an assignment makes them as well as a declaration does. -/
   loose : Bool := false
+  /-- The script itself may run a loop that is in a function. That is shorter, and its own variables take more work than those of a function. -/
+  loops : Bool := true
 deriving BEq, Hashable, Repr, Inhabited
 
 /-- What kind of value an expression has, when that is known. -/
@@ -47,6 +49,8 @@ structure Ctx where
   called : Std.HashMap String Nat := {}
   /-- Those of them whose results nobody uses. -/
   silent : NameSet := {}
+  /-- What is looked at is not in a function. -/
+  isScript : Bool := true
 
 /-! ## Small things -/
 
@@ -876,10 +880,21 @@ where
     | none => e :: es
   size (es : List Expr) : Nat := measured c (if wrapped then .array [.expr (seqOf es)] else seqOf es)
 
+/-- Whether a statement is a loop or has one in it, outside of functions. -/
+partial def hasLoop : Stmt → Bool
+  | .for_ .. | .forIn .. | .forOf .. | .while_ .. | .doWhile .. => true
+  | .if_ _ a b => hasLoop a || (b.map hasLoop).getD false
+  | .block ss => ss.any hasLoop
+  | .labelled _ s => hasLoop s
+  | .try_ b h f => b.any hasLoop || (h.map fun h => h.body.any hasLoop).getD false || (f.map (·.any hasLoop)).getD false
+  | .switch _ cs => cs.any (·.body.any hasLoop)
+  | _ => false
+
 /-- The parameters of a function that is called at once become variables, and its body stands for the call. -/
 def unfolded (c : Ctx) (f : Func) (args : List Item) : Option (List String × List Expr × List Stmt) := do
   guard (!f.async && !f.generator && f.rest.isNone && f.name.isNone && (f.arrow || !usesOwn f))
   let (vars, body) := variablesOf f.body
+  guard (c.lib.loops || !c.isScript || !body.any hasLoop)
   let args ← args.mapM fun | .expr e => some e | _ => none
   guard (!body.any (· matches .directive _))
   let n := f.params.length
@@ -973,6 +988,7 @@ partial def simp (c : Ctx) (e : Expr) : S Expr := do
 
 /-- The inside of a function. `silent`: nobody uses what it gives. `most`: how many arguments it gets, when that is known. -/
 partial def func (c : Ctx) (f : Func) (silent : Bool) (most : Option Nat) : S Func := do
+  let c := { c with isScript := false }
   let outer ← get
   set ([] : List String)
   let params ← (visit c).slots f.params

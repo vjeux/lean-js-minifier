@@ -16,6 +16,8 @@ structure Pages where
   watch : (p : EcmaEngine.Profile) → p ∈ Page.browsers → Watch p
   copies : ∀ p hp, Search.Copies (watch p hp)
   quick : Search.Quick.Page
+  /-- What the visitor does, one after the other, when the work of a script is counted. -/
+  event : ∀ p hp, Nat → (watch p hp).page.H.Choice
 
 /-- How many states a page can have at most when the search lists them. -/
 def mostStates : Nat := 64
@@ -82,19 +84,30 @@ theorem agrees_sound {W : Pages} {src out : Source} (h : agrees (W.loadAll src) 
   | ok n => exact compare_sound hc
   | error => rw [hc] at here; cases here
 
-/-- The minifier for a page. When the page never waits with the script, nothing is tried. -/
-def minify (W : Pages) (src : Source) : Source :=
+/-- How many steps a script takes until the page waits, and after each of so many events, in the engine of the first browser. -/
+def stepsOf (W : Pages) (budget events : Nat) : Source → List Nat :=
+  have h : .v8 ∈ Page.browsers := by decide
+  Search.stepsOf (W.watch .v8 h).page budget (W.event .v8 h) events
+
+/-- The minifier for a page. When the page never waits with the script, nothing is tried. `work` says how much the output may do. -/
+def minify (W : Pages) (src : Source) (work : Search.Work := {}) : Source :=
+  let events := Search.eventsFor W.quick src
+  let given := work.count (W.stepsOf (budgetFor src) events) src
   let loaded := W.loadAll src
   match loaded.all fun l => l.waiting.isSome with
-  | true => (Search.best W.quick (agrees loaded) none src).val
+  | true =>
+    let is (out : Source) : Bool :=
+      let own := work.count (W.stepsOf (budgetFor src) events) out
+      agrees loaded out && work.allows given own
+    (Search.best W.quick is none src work).val
   | false => src
 
 /-- spec 001 FR2: the script comes out as it is, or as one that can stand for it on the page, whatever the visitor does and however often. -/
-theorem minify_correct (W : Pages) (src : Source) : W.minify src = src ∨ W.Same src (W.minify src) := by
+theorem minify_correct (W : Pages) (src : Source) (work : Search.Work := {}) : W.minify src work = src ∨ W.Same src (W.minify src work) := by
   unfold minify
   simp only
   split
-  · exact (Search.best W.quick (agrees (W.loadAll src)) none src).property.imp id agrees_sound
+  · exact (Search.best W.quick _ none src work).property.imp id fun h => agrees_sound (Bool.and_eq_true_iff.1 h).1
   · exact .inl rfl
 
 end Pages

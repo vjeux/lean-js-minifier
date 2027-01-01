@@ -33,6 +33,7 @@ Every way the minifier changes a program, with the facts it needs, the relation 
   - It MUST ask the check a limited number of times, and what it finds MUST depend on the script alone: not on the time, and not on the number of cores.
   - It SHOULD go down many ways and not one (DEC-4), and say no to a proposal where the evaluator doesn't know an answer.
   - It SHOULD propose no script that does more than twice what the given one does (DEC-3), and none that the model takes for the same though real engines differ there: a comparison for `sort` that gives no order, or `print` with several arguments.
+- **FR6 — At most an eighth more work.** The output MUST take at most an eighth more steps of the machine than the input: until the page ends or waits for the first time, and after each event, for as many events as the quick evaluator looks at (`visitFor`). The machine counts, in the engine of the first browser (`Search.stepsOf`). A script that takes more is refused like one that shows something else. The option `--any-work` lifts the limit (DEC-6).
 - **FR5 — Each pass is measured.** `lake exe minify-bench --passes` MUST report, for each file of the corpus, how many bytes, gzipped bytes and brotli bytes each pass removes, and how many of its candidates it left for lack of a fact, by the fact that was missing.
 
 ## Verification plan
@@ -44,6 +45,7 @@ Every way the minifier changes a program, with the facts it needs, the relation 
 | FR3 | TODO spec 060 FR7 | conformance |
 | FR4 | `def Minify.Search.best`, which starts from the simple form of a script (`def Minify.Search.simplify`, with names from `def Minify.Search.named`) and goes through its variants (`def Minify.Search.explore`); `lake exe minify-check quick` (the quick evaluator shows what the machine shows, or says that it doesn't know); TODO the search's output is a value of `Minify.Plan`, read by the guarded passes | unit, conformance |
 | FR5 | TODO `lake exe minify-bench --passes` | integration |
+| FR6 | `lake exe minify-check work tests/click/shapes/three-steps.js tests/click/shapes/three-steps/*.js`: with `let` the short script does less than the input, and with `var` 59% more | conformance |
 
 ## Decision log
 
@@ -64,6 +66,14 @@ The search changes one thing after the other, and where it ends depends on what 
 A file is often made of several programs. The search cuts it where no variable is on both sides, and runs each part alone: when the parts show together what the whole shows, each of them is a search of its own (`Minify.Search.separate`, `pieces`, `byParts`). Then it goes on from all of them together, and the check looks at the whole once. Where a part is shorter as its answers, it only prints these. A file of 13 test programs, 21.7 KB, comes to 3,361 bytes in 44 s that way, and without it to 5,380 in 93 s.
 
 A large part begins with a larger step, too: what never runs goes at once, and what always has the same value becomes that value (`Minify.Search.swept`). A library of 25 KB of which three functions are used comes to 1,120 bytes in 16 s. Written by helper 2, Dec 31 2026.
+
+### DEC-6 — A limit for the work
+
+Shorter scripts can do more at each event: a function in the place of three assignments, a list that is made anew at every click. Of the 16 pages of tests/click that had been minified, three took 18% to 59% more steps per click than the input. An eighth more is the limit now, for loading and for each event, and the coordinator can change the number (`Search.Work`). So a cache that saves work stays, such as the one that React Compiler puts into an app, since the page does more without it.
+
+The limit costs nothing on these pages. Most of the work was for the variables of the script: one that is declared with `var` is a property of the global object and takes some 300 steps to read, and one with `let` a third of that, with the same number of letters. The output has `let` now wherever the page shows the same with it, and 15 of the 16 pages take less than three quarters of the input's steps per click. Two scripts that end got longer: `primes.js` has 218 bytes and would have 192, `matrix.js` 342 and 319.
+
+The search has to know the work of a script before the machine counts it. So the evaluator has a price for each thing that a script does (`Quick/Costs.lean`), measured with the machine. The sum is within a tenth of the machine's count for a click, and mostly within 15% for a script that ends. What is too much counts as length, so that the search finds its way back (`Goal.sizeWith`). Written by helper 2, Jan 1 2027; the limit is the coordinator's decision.
 
 ### DEC-1 — Renamings first
 

@@ -55,11 +55,17 @@ partial def bisect (row : Array Source) (bad good : Nat) : Ask is src Nat := do
   let mid := (bad + good) / 2
   if ← ask row[mid]! then bisect row bad mid else bisect row mid good
 
+/-- How many events the quick evaluator looks at for a script. -/
+def eventsFor (page : Quick.Page) (src : Source) : Nat := match page, viewOfSource src with
+  | .button .., some (_, view) => match visitFor view with | .button n _ => n | .print => 0
+  | _, _ => 0
+
 /-- Searches, asks, and goes on from what passed without the step that didn't. -/
 partial def improve (g : Goal) (naming : Naming) (from_ : Candidate) (isSure : Bool) (banned : List Change) (rounds : Nat) : Ask is src Unit := do
   -- All the ways together save a half at most of what the first one comes to. So they are in vain when something much shorter is there, such as the answers alone.
   let (_, trace) := explore g naming g.limit from_ banned ((← get).best.val.length * 2)
-  let row := trace.toArray
+  -- The machine would refuse what does too much.
+  let row := (trace.filter fun c => c.work ≤ g.mostWork + g.mostWork / 50).toArray
   let some first := row[0]? | return ()
   if first.text.length ≥ (← get).best.val.length then return ()
   if ← ask first.text then return ()
@@ -82,7 +88,7 @@ def firstOf (outs : List Source) : Ask is src Unit := do
 
 /-- The best script for a page that a limited number of questions finds. `shown` is what the given one shows, when the page ends. Without `answers` no script only prints
 that. -/
-def best (page : Quick.Page) (is : Source → Bool) (shown : Option Shown) (src : Source) (answers : Bool := true) : Checked is src :=
+def best (page : Quick.Page) (is : Source → Bool) (shown : Option Shown) (src : Source) (work : Work := {}) (answers : Bool := true) : Checked is src :=
   let printers := if answers then computed shown else []
   let act : Ask is src Unit := do
     firstOf printers
@@ -95,9 +101,9 @@ def best (page : Quick.Page) (is : Source → Bool) (shown : Option Shown) (src 
     let isKnown := (want.ending matches .normal | .threw _) && want.early.isEmpty && (match page with | .print => linesOf shown == some want.shown.toList | .button .. => true)
     if isKnown then
       for lib in liberties do
-        let g : Goal := { page, lib, want, fuel := want.used * 2 + 1000 }
+        let g : Goal := { page, lib, want, fuel := want.used * 2 + 1000, work, length := src.length }
         let naming : Naming := { properties := .only (ownNames g (resolve view).1) }
-        if let some first := g.try_ naming (src.length + 1) view then
+        if let some (g, first) := g.start naming view then
           let before ← get
           let first := if first.size < large then first else swept g naming first
           match byParts g view answers with
@@ -110,7 +116,7 @@ def best (page : Quick.Page) (is : Source → Bool) (shown : Option Shown) (src 
           -- A script that only prints can get shorter, too.
           for out in if isPrinted then printers.take 1 else [] do
             if let some (_, view) := viewOfSource out then
-              if let some first := g.try_ naming (out.length + 1) view then
+              if let some (g, first) := g.start naming view then
                 if first.size < (← get).best.val.length * 5 / 4 then improve g naming first false [] 2
           -- The other liberties are for scripts of which the check wants more.
           let after ← get
