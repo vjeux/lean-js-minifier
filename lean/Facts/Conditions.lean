@@ -32,6 +32,14 @@ theorem compareValues_sound (hF : F.Knows K) {op : Compare} {v w : Value M} {b :
   | real a => cases a <;> cases w <;> first | exact hb | (cases hb; done)
   | _ => cases w <;> first | exact hb | (cases hb; done)
 
+/-- The same, where a Number beside a mathematical value counts by its value. -/
+theorem compareByValue_sound {op : Compare} {v w : Value M} {b : Bool} (hb : compareByValue op v w = .ok b) :
+    compareByValue op (F.val v) (F.val w) = .ok b := by
+  cases v with
+  | math a => cases a <;> cases w <;> first | exact hb | (cases hb; done)
+  | real a => cases a <;> cases w <;> first | exact hb | (cases hb; done)
+  | _ => cases w <;> first | exact hb | (cases hb; done)
+
 /-! ## Questions about bindings, properties and fields -/
 
 theorem bindingIs_sound (h : Fills M F R) (hR : R σ τ) {f : Binding M.toSorts → Bool} (hf : ∀ b, f (F.binding b) = f b) {vs : List (Value M)} {b : Bool}
