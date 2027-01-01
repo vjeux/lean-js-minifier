@@ -14,6 +14,19 @@ namespace Minify.Search
 open Facts.Syntax
 open Facts (Source)
 
+/-- How much the search does. All of it is counted, so what it finds doesn't depend on the time or on the number of cores. -/
+structure Effort where
+  /-- How many ways down are tried at most, and how many at once. Where the first step leads is a matter of luck, and the best end is often one that few ways come to. -/
+  ways : Nat := 128
+  together : Nat := 16
+  /-- When so many ways have come to the best end, there is hardly a better one. -/
+  enough : Nat := 8
+  /-- From how many ends the search goes on. -/
+  ends : Nat := 3
+  /-- How much longer a script can be from which the search goes on, and how many of these it takes. -/
+  slack : Nat := 8
+  width : Nat := 32
+
 /-- What a search is about: the page, and what the given script shows there. -/
 structure Goal where
   page : Quick.Page
@@ -21,9 +34,10 @@ structure Goal where
   want : Quick.Report
   /-- How much a proposal may do. -/
   fuel : Nat
+  effort : Effort := {}
 
 /-- How many variants are looked at: fewer of a script that does more. -/
-def Goal.limit (g : Goal) : Nat := 2000000000 / (g.want.used + 1000)
+def Goal.limit (g : Goal) : Nat := 500000000 / (g.want.used + 1000)
 
 structure Candidate where
   /-- The script with names of their own for all variables. -/
@@ -92,8 +106,6 @@ def known (g : Goal) (c : Ctx) (ss : Script) : List Variant :=
     guard (measured c e ≤ measured c part)
     return (.part part e, fun _ => (numbered (fun m f => if m == n then e else f) ss).1)
 
-/-- How many variants are looked at together. -/
-def chunk : Nat := 64
 
 /-- The variants of a script, those first that are right most often. -/
 def variantsOf (g : Goal) (ss : Script) (banned : List Change) : Array Variant :=
@@ -116,19 +128,19 @@ def shuffled (seed : Nat) (vs : Array Variant) : Array Variant := Id.run do
   return vs
 
 /-- Goes to shorter variants until there is none, or until `limit` of them were looked at. Gives their number, and the way, the shortest first. Each `seed` is another
-way. -/
-partial def climb (g : Goal) (naming : Naming) (limit : Nat) (best : Candidate) (banned : List Change := []) (seed : Nat := 0) : Nat × List Candidate :=
-  pass best [] 0 0 false (shuffled seed (variantsOf g best.script banned))
+way. The best of `chunk` variants is taken each time. While there is none, more and more of them are looked at together, so that they don't wait for each other. -/
+partial def climb (g : Goal) (naming : Naming) (limit : Nat) (best : Candidate) (banned : List Change := []) (seed : Nat := 0) (chunk : Nat := 64) : Nat × List Candidate :=
+  pass best [] 0 0 chunk false (shuffled seed (variantsOf g best.script banned))
 where
-  pass (best : Candidate) (trace : List Candidate) (seen i : Nat) (found : Bool) (vs : Array Variant) : Nat × List Candidate :=
+  pass (best : Candidate) (trace : List Candidate) (seen i size : Nat) (found : Bool) (vs : Array Variant) : Nat × List Candidate :=
     if seen > limit then (seen, best :: trace)
     else if i ≥ vs.size then
-      if found then pass best trace seen 0 false vs else (seen, best :: trace)
+      if found then pass best trace seen 0 size false vs else (seen, best :: trace)
     else
-      let part := (vs.extract i (i + chunk)).toList
+      let part := (vs.extract i (i + size)).toList
       match bestOf g naming best.size part with
-      | some c => pass c (best :: trace) (seen + part.length) i true (shuffled seed (variantsOf g c.script banned))
-      | none => pass best trace (seen + part.length) (i + chunk) found vs
+      | some c => pass c (best :: trace) (seen + part.length) i chunk true (shuffled seed (variantsOf g c.script banned))
+      | none => pass best trace (seen + part.length) (i + size) (min 512 (size * 2)) found vs
 
 /-- The variants of a script that show the same and aren't longer than `most`, the shortest first, each text once. -/
 def neighbors (g : Goal) (naming : Naming) (most : Nat) (banned : List Change) (from_ : Candidate) : Nat × List Candidate :=
@@ -142,38 +154,48 @@ def neighbors (g : Goal) (naming : Naming) (most : Nat) (banned : List Change) (
   let (_, out) := all.foldl (fun (seen, out) c => let k := Source.toText c.text; if seen.contains k then (seen, out) else (seen.insert k, c :: out)) (({} : NameSet), [])
   (vs.size, out.reverse)
 
-/-- How much longer a script can be from which the search goes on, and how many of these it takes. -/
-def slack : Nat := 8
-def width : Nat := 32
 
-/-- How many ways down are tried at first. -/
-def ways : Nat := 8
-
-/-- Climbs in some ways, and when the best of them comes to an end, climbs again from scripts nearby that are a bit longer. When the first way ends with more than `most`, that is all. -/
+/-- Climbs in many ways, and from the best ends climbs again from scripts nearby that are a bit longer, until there is nothing better. When the first way ends with more
+than `most`, that is all. -/
 partial def explore (g : Goal) (naming : Naming) (limit : Nat) (first : Candidate) (banned : List Change := []) (most : Nat := 1000000000) : Nat × List Candidate :=
   let (seen, trace) := climb g naming limit first banned
-  if (trace.headD first).size > most then (seen, trace) else
-  -- The other ways only when they can come to their ends.
-  let each := (limit - seen) / (2 * ways)
-  let others := if each < seen then [] else
-    ((List.range (ways - 1)).map fun i => Task.spawn fun _ => climb g naming each first banned (i + 1)).map Task.get
-  let best := others.foldl (fun (a : List Candidate) r => if (r.2.headD first).size < (a.headD first).size then r.2 else a) trace
-  go (seen + (others.map (·.1)).sum) best
+  if sizeOf trace > most then (seen, trace) else
+  let (seen, traces) := more 1 seen [trace]
+  let sorted := traces.mergeSort fun a b => sizeOf a ≤ sizeOf b
+  let (_, starts) := sorted.foldl (fun (texts, out) t => let text := (t.headD first).text; if texts.contains text then (texts, out) else (text :: texts, t :: out)) (([] : List Source), [])
+  let starts := starts.reverse.take (max 1 g.effort.ends)
+  -- What one way takes.
+  let each := seen / traces.length + 1
+  starts.zipIdx.foldl (fun (seen, best) (t, i) =>
+    let (n, t) := go each (seen + (limit - seen) / (starts.length - i)) seen t
+    (n, if sizeOf t < sizeOf best then t else best)) (seen, starts.headD trace)
 where
-  go (seen : Nat) (trace : List Candidate) : Nat × List Candidate :=
+  sizeOf (t : List Candidate) : Nat := (t.headD first).size
+  /-- A way takes fewer variants when it looks at a few at once, and some 64 at once keep all cores busy. -/
+  chunkFor (ways : Nat) : Nat := max 16 (64 / (ways + 1))
+  /-- More ways, until the best end was found often enough. They use up half of the variants at most. -/
+  more (n seen : Nat) (traces : List (List Candidate)) : Nat × List (List Candidate) :=
+    let best := traces.foldl (fun m t => min m (sizeOf t)) (sizeOf (traces.headD []))
+    let next := min g.effort.together ((limit / 2 - seen) / (seen / n + 1))
+    if n > g.effort.ways || next == 0 || traces.countP (sizeOf · == best) ≥ g.effort.enough then (seen, traces) else
+    let found := ((List.range next).map fun i => Task.spawn fun _ => climb g naming (limit / g.effort.together) first banned (n + i) (chunkFor next)).map Task.get
+    more (n + next) (seen + (found.map (·.1)).sum) (traces ++ found.map (·.2))
+  /-- Goes on from the scripts near the best one. A way from there takes half of a whole one. -/
+  go (each limit seen : Nat) (trace : List Candidate) : Nat × List Candidate :=
     match trace with
     | [] => (seen, trace)
     | best :: _ =>
-      if seen > limit then (seen, trace) else
-      let (n, near) := neighbors g naming (best.size + slack) banned best
-      let tasks := (near.take width).map fun c => Task.spawn fun _ => climb g naming (limit / width) c banned
+      let width := min g.effort.width ((limit - seen) * 2 / each - 1)
+      if width == 0 then (seen, trace) else
+      let (n, near) := neighbors g naming (best.size + g.effort.slack) banned best
+      let tasks := (near.take width).map fun c => Task.spawn fun _ => climb g naming (limit / g.effort.width) c banned 0 (chunkFor width)
       let found := tasks.map Task.get
       let seen := found.foldl (fun n r => n + r.1) (seen + n)
       let better := found.foldl (fun (b : Option (List Candidate)) r =>
         let size (t : List Candidate) : Nat := (t.headD best).size
         if size r.2 < (b.map size).getD best.size then some r.2 else b) none
       match better with
-      | some t => go seen (t ++ trace)
+      | some t => go each limit seen (t ++ trace)
       | none => (seen, trace)
 
 end Minify.Search

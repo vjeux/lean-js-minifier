@@ -517,7 +517,8 @@ def propertyNames (ps : Properties) (variables : Names) (choice : Properties.Cho
   let standard := standardNames
   let isKept (x : String) : Bool := match choice with
     | .own => standard.contains x || ps.quoted.contains x || !ps.defined.contains x
-    | .only names => !names.contains x
+    -- A name that the search has made is for nobody else.
+    | .only names => !names.contains x && !x.startsWith "%"
     | _ => standard.contains x || ps.quoted.contains x
   let mut taken : NameSet := standard.insertMany (ps.order.toList.filter isKept)
   let mut wishes : Std.HashMap String (List String) := {}

@@ -859,7 +859,16 @@ where
       | none => r.fail .rangeErrorProto
     | args => r.array args
 
-def stringMethods : List Native := [
+/-- The methods of Annex B that put a text into an element of HTML, each with the element and its attribute. -/
+def htmlMethods : List Native :=
+  [("anchor", "a", "name"), ("big", "big", ""), ("blink", "blink", ""), ("bold", "b", ""), ("fixed", "tt", ""), ("fontcolor", "font", "color"), ("fontsize", "font", "size"),
+    ("italics", "i", ""), ("link", "a", "href"), ("small", "small", ""), ("strike", "strike", ""), ("sub", "sub", ""), ("sup", "sup", "")].map fun (name, tag, named) =>
+  ⟨"String.prototype." ++ name, fun _ r this args => do
+    let s ← r.text this
+    let given ← if named == "" then pure "" else do pure s!" {named}=\"{(← r.toStr (arg args 0)).replace "\"" "&quot;"}\""
+    return .str s!"<{tag}{given}>{s}</{tag}>", none⟩
+
+def stringMethods : List Native := htmlMethods ++ [
   ⟨"String.prototype.toString", fun _ r this _ => r.unboxed this, none⟩,
   ⟨"String.prototype.valueOf", fun _ r this _ => r.unboxed this, none⟩,
   ⟨"String.prototype.charAt", fun _ r this args => do
