@@ -345,7 +345,10 @@ partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
     let rest := es.zip ts.tail
     return fun env => do
       let mut out := first
-      for (e, t) in rest do out := out ++ (← r.toStr (← e env)) ++ t
+      for (e, t) in rest do
+        let s ← r.toStr (← e env)
+        r.burnCopy s.utf8ByteSize
+        out := out ++ s ++ t
       return .str out
   | .tagged f ts es =>
     let es ← es.mapM (expr p)

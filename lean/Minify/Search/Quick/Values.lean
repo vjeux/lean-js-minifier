@@ -270,6 +270,12 @@ def burn (n : Nat := 1) : M σ Unit := do
   if left < n then throw .fuel
   r.fuel.set (left - n)
 
+/-- Going through so many characters or elements costs something when they are many. A proposal can make a text longer and longer, and read all of it in each round. -/
+def burnFor (n : Nat) : M σ Unit := if n ≥ 256 then r.burn (n / 32) else return ()
+
+/-- The same for what only copies them. -/
+def burnCopy (n : Nat) : M σ Unit := if n ≥ 8192 then r.burn (n / 4096) else return ()
+
 end Rt
 
 /-! ## Numbers and Strings -/
@@ -603,6 +609,7 @@ partial def setWith (toElement : ElementType → Value → M σ Element) (v : Va
         let .num n := x | unknown "the length of an array"
         let some n := indexOfNumber n | r.fail .rangeErrorProto
         if n > 1000000 then unknown "a long array"
+        r.burnFor n
         r.setElements i (if n ≤ es.size then es.extract 0 n else es ++ Array.replicate (n - es.size) Value.none)
         return
     if let .view t b start n := o.kind then
@@ -704,7 +711,7 @@ def toNumeric (v : Value) : M σ Value := do
   | .undef | .none => return .num (0.0 / 0.0)
   | .null => return .num 0
   | .bool b => return .num (if b then 1 else 0)
-  | .str s => return .num (textToNumber s)
+  | .str s => r.burnFor s.utf8ByteSize; return .num (textToNumber s)
   | .sym _ => r.typeError
   | .obj _ => match ← r.toPrimitive v .number with
     | .num x => return .num x
@@ -769,8 +776,7 @@ partial def looseEq (a b : Value) : M σ Bool := do
   match a, b with
   | .undef, .null | .null, .undef | .undef, .undef | .null, .null => return true
   | .undef, _ | .null, _ | _, .undef | _, .null => return false
-  | .num x, .str s => return x == textToNumber s
-  | .str s, .num x => return x == textToNumber s
+  | .num x, .str s | .str s, .num x => r.burnFor s.utf8ByteSize; return x == textToNumber s
   | .bool x, _ => looseEq (.num (if x then 1 else 0)) b
   | _, .bool x => looseEq a (.num (if x then 1 else 0))
   | .obj i, .obj j => return i == j
@@ -806,14 +812,14 @@ where
 def add (a b : Value) : M σ Value := do
   match a, b with
   | .num x, .num y => return .num (x + y)
-  | .str s, .str t => return .str (s ++ t)
-  | .str s, .num y => return .str (s ++ numberToString y)
+  | .str s, .str t => r.burnCopy (s.utf8ByteSize + t.utf8ByteSize); return .str (s ++ t)
+  | .str s, .num y => r.burnCopy s.utf8ByteSize; return .str (s ++ numberToString y)
   | _, _ =>
     let a ← r.toPrimitive a
     let b ← r.toPrimitive b
     match a, b with
-    | .str s, _ => return .str (s ++ (← r.toStr b))
-    | _, .str t => return .str ((← r.toStr a) ++ t)
+    | .str s, _ => r.burnCopy s.utf8ByteSize; return .str (s ++ (← r.toStr b))
+    | _, .str t => r.burnCopy t.utf8ByteSize; return .str ((← r.toStr a) ++ t)
     | _, _ => match ← r.toNumeric a, ← r.toNumeric b with
       | .num x, .num y => return .num (x + y)
       | .big x, .big y => return .big (x + y)
@@ -963,9 +969,9 @@ def nextOf : Iterator → M σ (Option Value)
 /-- All values of something that can be gone through. -/
 partial def listOf (v : Value) : M σ (Array Value) := do
   match ← r.elements? v with
-  | some es => return es.map fun | .none => .undef | v => v
+  | some es => r.burnFor es.size; return es.map fun | .none => .undef | v => v
   | none =>
-    if let .str s := v then return s.toList.toArray.map fun c => .str (String.singleton c)
+    if let .str s := v then r.burnFor s.utf8ByteSize; return s.toList.toArray.map fun c => .str (String.singleton c)
     let it ← r.iteratorOf v
     let mut out := #[]
     repeat
