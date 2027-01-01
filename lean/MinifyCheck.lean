@@ -25,8 +25,9 @@ on the page that prints.
 
 `lake exe minify-check browser <file.js>…` asks whether the run of each script stops, as it has to where a browser may have something that the page doesn't know (spec 010 FR9).
 
-`lake exe minify-check engines [--long] <folder> <prelude.js>` holds the page that prints against what real engines print for lean-web's collection of programs: the folder is
-`tests/profiles` of lean-web, and the prelude `crates/differential/src/prelude.js`. The page has to say what the engine says, or stop.
+`lake exe minify-check engines [--long] <known.md> <folder> <prelude.js>` holds the page that prints against what real engines print for lean-web's collection of programs: the folder
+is `tests/profiles` of lean-web, and the prelude `crates/differential/src/prelude.js`. The page has to say what the engine says, or stop, but for the ones in the table of a file
+(`tests/engines.md`).
 -/
 
 open Minify Facts.Syntax
@@ -183,12 +184,12 @@ def main (args : List String) : IO UInt32 := do
   | ["trees", n] => checkTrees (n.toNat?.getD 1000)
   | "browser" :: files => Engines.checkBrowser budget files
   | "page" :: first :: others => Engines.checkPage budget first others
-  | ["engines", folder, prelude] => Engines.check folder prelude budget false
-  | ["engines", "--long", folder, prelude] => Engines.check folder prelude budget true
+  | ["engines", table, folder, prelude] => Engines.check table folder prelude budget false
+  | ["engines", "--long", table, folder, prelude] => Engines.check table folder prelude budget true
   | "click" :: "--page" :: "dom" :: first :: others => checkClicks Dom.pages first others
   | "click" :: "--page" :: "button" :: first :: others | "click" :: first :: others => checkClicks Click.pages first others
   | _ =>
     IO.eprintln <| "usage: minify-check text <file.js>…\n       minify-check view <file.js>…\n       minify-check quick <file.js>…\n       minify-check trees <how many>\n" ++
       "       minify-check click [--page button|dom] <script.js> <other.js>…\n       minify-check page <script.js> <other.js>…\n       minify-check browser <file.js>…\n" ++
-      "       minify-check engines [--long] <folder> <prelude.js>"
+      "       minify-check engines [--long] <known.md> <folder> <prelude.js>"
     return 2
