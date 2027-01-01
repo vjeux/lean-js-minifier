@@ -5885,10 +5885,40 @@ A.finished.finally(function(){document.__reactViewTransition===A&&(document.__re
   var import_react_dom_server_legacy_browser_production = __toESM(require_react_dom_server_legacy_browser_production());
 
   // runtime.js
-  var entities = { '"': "&quot;", "&": "&amp;", "'": "&#x27;", "<": "&lt;", ">": "&gt;" };
-  var escape = (value) => {
-    const text2 = typeof value === "string" ? value : "" + value;
-    return /["'&<>]/.test(text2) ? text2.replace(/["'&<>]/g, (c) => entities[c]) : text2;
+  var isSpecial = /["'&<>]/;
+  var escape = (text2) => {
+    if (typeof text2 === "boolean" || typeof text2 === "number" || typeof text2 === "bigint") return "" + text2;
+    text2 = "" + text2;
+    const first = isSpecial.exec(text2);
+    if (first) {
+      let html = "", index, lastIndex = 0, entity;
+      for (index = first.index; index < text2.length; index++) {
+        switch (text2.charCodeAt(index)) {
+          case 34:
+            entity = "&quot;";
+            break;
+          case 38:
+            entity = "&amp;";
+            break;
+          case 39:
+            entity = "&#x27;";
+            break;
+          case 60:
+            entity = "&lt;";
+            break;
+          case 62:
+            entity = "&gt;";
+            break;
+          default:
+            continue;
+        }
+        if (lastIndex !== index) html += text2.slice(lastIndex, index);
+        lastIndex = index + 1;
+        html += entity;
+      }
+      text2 = lastIndex !== index ? html + text2.slice(lastIndex, index) : html;
+    }
+    return text2;
   };
   var out = "";
   var lastIsText = false;

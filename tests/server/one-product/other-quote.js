@@ -1,10 +1,40 @@
 ((reportError, __REACT_DEVTOOLS_GLOBAL_HOOK__) => {
 (() => {
   // runtime.js
-  var entities = { '"': "&quot;", "&": "&amp;", "'": "&#39;", "<": "&lt;", ">": "&gt;" };
-  var escape = (value) => {
-    const text2 = typeof value === "string" ? value : "" + value;
-    return /["'&<>]/.test(text2) ? text2.replace(/["'&<>]/g, (c) => entities[c]) : text2;
+  var isSpecial = /["'&<>]/;
+  var escape = (text2) => {
+    if (typeof text2 === "boolean" || typeof text2 === "number" || typeof text2 === "bigint") return "" + text2;
+    text2 = "" + text2;
+    const first = isSpecial.exec(text2);
+    if (first) {
+      let html2 = "", index, lastIndex = 0, entity;
+      for (index = first.index; index < text2.length; index++) {
+        switch (text2.charCodeAt(index)) {
+          case 34:
+            entity = "&quot;";
+            break;
+          case 38:
+            entity = "&amp;";
+            break;
+          case 39:
+            entity = "&#39;";
+            break;
+          case 60:
+            entity = "&lt;";
+            break;
+          case 62:
+            entity = "&gt;";
+            break;
+          default:
+            continue;
+        }
+        if (lastIndex !== index) html2 += text2.slice(lastIndex, index);
+        lastIndex = index + 1;
+        html2 += entity;
+      }
+      text2 = lastIndex !== index ? html2 + text2.slice(lastIndex, index) : html2;
+    }
+    return text2;
   };
   var out = "";
   var lastIsText = false;

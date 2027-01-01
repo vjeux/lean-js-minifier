@@ -1,10 +1,30 @@
 // What compiled components need on a server: a text that grows, and the hooks as they are there.
 // The rules come from react-dom 19.3.1, react-dom-server.node.production.js.
 
-const entities = { '"': "&quot;", "&": "&amp;", "'": "&#x27;", "<": "&lt;", ">": "&gt;" };
-const escape = (value) => {
-  const text = typeof value === "string" ? value : "" + value;
-  return /["'&<>]/.test(text) ? text.replace(/["'&<>]/g, (c) => entities[c]) : text;
+const isSpecial = /["'&<>]/;
+/** React's own function, `escapeTextForBrowser`: both go through a text in the same steps, so that it can be proved that they write the same for every text. */
+const escape = (text) => {
+  if (typeof text === "boolean" || typeof text === "number" || typeof text === "bigint") return "" + text;
+  text = "" + text;
+  const first = isSpecial.exec(text);
+  if (first) {
+    let html = "", index, lastIndex = 0, entity;
+    for (index = first.index; index < text.length; index++) {
+      switch (text.charCodeAt(index)) {
+        case 34: entity = "&quot;"; break;
+        case 38: entity = "&amp;"; break;
+        case 39: entity = "&#x27;"; break;
+        case 60: entity = "&lt;"; break;
+        case 62: entity = "&gt;"; break;
+        default: continue;
+      }
+      if (lastIndex !== index) html += text.slice(lastIndex, index);
+      lastIndex = index + 1;
+      html += entity;
+    }
+    text = lastIndex !== index ? html + text.slice(lastIndex, index) : html;
+  }
+  return text;
 };
 
 let out = ""; // what is written so far
