@@ -4,7 +4,7 @@ import Facts.Types
 # Conditions
 
 What a condition of the machine is made of: comparisons, and the predicates of the text (`Ecma.Notation.Pred`). `Knowledge.asks` answers a predicate as the machine does,
-when no argument is unknown and it has a proof here; otherwise it refuses (spec 025 FR2).
+when no unknown is in its arguments, or in what it looks at besides them; otherwise it refuses (spec 025 FR2).
 -/
 
 namespace Facts
@@ -115,41 +115,41 @@ theorem fieldName_eq (hF : F.Knows K) {n : Value M} (hn : K.clear n = true) : Pr
   | sym r => rw [hF.sym (hF.clear_sym hn)]; rfl
   | _ => rfl
 
-/-- Whether the implementation has some of the fields of a Record (`Prim.askedBy`). -/
-def isAsked (σ : M.Store) (r : Ref) : Bool :=
-  match M.field σ r Prim.askedBy with
-  | .enum _ => true
-  | _ => false
+/-- Whether the implementation has a field that isn't in the Record itself (`Prim.askedBy`). -/
+theorem hasAskedField_same (h : Fills M F R) (hR : R σ τ) (record f : Name) : SameAnswer (Prim.hasAskedField record f σ) (Prim.hasAskedField record f τ) := by
+  have ha : AnswerFilled F R (M.implementation record [.enum f] σ) (M.implementation record [.enum f] τ) :=
+    h.implementation record [.enum f] hR fun v hv => by rw [List.mem_singleton.1 hv]; rfl
+  unfold Prim.hasAskedField
+  revert ha
+  generalize M.implementation record [.enum f] σ = x, M.implementation record [.enum f] τ = y
+  intro ha
+  cases ha with
+  | none | error => exact fun _ h => h
+  | @ok v => cases v with
+    | sym r =>
+      obtain ⟨⟨w, hw⟩, e⟩ := F.val_sym_lang r
+      rw [e]
+      cases w <;> first
+        | (cases hw; done)
+        | exact fun _ h => h
+    | _ => exact fun _ h => h
 
-theorem isAsked_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (r : Ref) : isAsked τ (F.addr r) = isAsked σ r := by
-  unfold isAsked
-  rw [h.field r _ hR]
-  generalize M.field σ r Prim.askedBy = v
-  by_value v hF
-
-/-- Whether the store itself says if a Record has the field that a value names. -/
-def isSaid (σ : M.Store) (r : Ref) (n : Value M) : Bool :=
-  match Prim.fieldName n with
-  | some f => !((M.field σ r f).isAbsent && isAsked σ r)
-  | none => true
-
-theorem hasFieldNamed_of {σ : M.Store} {r : Ref} {n : Value M} (h : isSaid σ r n = true) :
-    Prim.hasFieldNamed σ r n = .ok (match Prim.fieldName n with | some f => !(M.field σ r f).isAbsent | none => false) := by
-  unfold isSaid at h
+theorem hasFieldNamed_same (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (r : Ref) {n : Value M} (hn : K.clear n = true) :
+    SameAnswer (Prim.hasFieldNamed σ r n) (Prim.hasFieldNamed τ (F.addr r) (F.val n)) := by
   unfold Prim.hasFieldNamed
-  cases hf : Prim.fieldName n with
-  | none => rfl
+  rw [fieldName_eq hF hn]
+  cases Prim.fieldName n with
+  | none => exact fun _ h => h
   | some f =>
-    simp only [hf] at h
-    show (match M.field σ r f, M.field σ r Prim.askedBy with | .absent, .enum record => Prim.hasAskedField record f σ | v, _ => .ok (!v.isAbsent)) =
-      Except.ok (!(M.field σ r f).isAbsent)
-    revert h
-    unfold isAsked
+    simp only [h.field r _ hR]
     generalize M.field σ r f = v, M.field σ r Prim.askedBy = w
-    intro h
-    cases v <;> first
-      | rfl
-      | (cases w <;> first | rfl | cases h)
+    cases v with
+    | absent => cases w with
+      | enum record => exact hasAskedField_same h hR record f
+      | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> exact fun _ h => h
+      | _ => exact fun _ h => h
+    | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> exact fun _ h => h
+    | _ => exact fun _ h => h
 
 /-- What a function object is known by. -/
 theorem algorithmOf_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (f : Ref) : Prim.algorithmOf τ (F.addr f) = Prim.algorithmOf σ f := by
@@ -318,12 +318,6 @@ theorem isBeingJoined_eq (hF : F.Knows K) (P : Machine.Program) (o : Ref) (fs : 
 
 /-! ## The predicates of the text -/
 
-/-- The predicates with a proof: all but two about time zones, for which the machine asks the implementation. Its answer can depend on the store. Those that lowering turns
-into code have no answer here either: the machine stops at them. -/
-def asked : Pred → Bool
-  | .hasOnlyUtc | .isPrimaryTimeZone => false
-  | _ => true
-
 /-- Whether it is known of each literal in the first column of a table, up to the one that is the same as a value, whether it is that. -/
 def Knowledge.knowsRows (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (byValue : Bool) (v : Value M) : List (Lit × Lit) → Bool
   | [] => true
@@ -334,18 +328,20 @@ def Knowledge.knowsRows (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (by
       | none => false
     | .error _ => true
 
-/-- Whether no unknown is in what a predicate looks at beside its arguments, and the implementation isn't asked. -/
+/-- Whether no unknown is in what a predicate looks at beside its arguments: in the store, in a table, or in what the implementation answers. -/
 def Knowledge.clearBehind (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) : Pred → List (Value M) → Bool
   | .hasDuplicates, .list r :: _ => K.clears (M.elems σ r)
-  | .hasFieldNamed, [.record r, n] => isSaid σ r n
   | .isInTable, .enum table :: v :: more => match E.prog.tables.find? table with
     | some rows => K.knowsRows E σ (!more.isEmpty) v rows
     | none => true
+  | .isPrimaryTimeZone, [.str s] => match M.implementation n%"primaryTimeZone" [.str s] σ with
+    | some (.ok (v, _)) => K.clear v
+    | _ => true
   | _, _ => true
 
 /-- What a predicate says, when that is so whatever the unknowns are. -/
 def Knowledge.asks (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (p : Pred) (vs : List (Value M)) : Except Fault Bool :=
-  match asked p && K.clears vs && K.clearBehind E σ p vs with
+  match K.clears vs && K.clearBehind E σ p vs with
   | true => predicate E σ p vs
   | false => .error unknownFault
 
@@ -583,15 +579,40 @@ theorem hasOwnProperty (hc : K.clears vs = true) : AsksAlike F E σ τ .hasOwnPr
   | none => rfl
   | some k => exact congrArg Except.ok (show (M.prop τ (F.addr o) (F.key k)).isSome = (M.prop σ o k).isSome by rw [h.prop o k hR, Option.isSome_map])
 
-theorem hasFieldNamed (hc : K.clears vs = true) (hs : K.clearBehind E σ .hasFieldNamed vs = true) : AsksAlike F E σ τ .hasFieldNamed vs := by
+theorem hasFieldNamed (hc : K.clears vs = true) : AsksAlike F E σ τ .hasFieldNamed vs := by
   by_arguments 4
-  next r n =>
-  have hn := fieldName_eq hF (K.clears_cons (K.clears_cons hc).2).1
-  have hs' : isSaid τ (F.addr r) (F.val n) = true := by
-    refine Eq.trans ?_ hs
-    simp only [Knowledge.clearBehind, isSaid, hn, h.field r _ hR, F.isAbsent_val, isAsked_eq h hF hR]
-  refine .of_eq ((hasFieldNamed_of hs').trans (Eq.trans ?_ (hasFieldNamed_of hs).symm))
-  simp only [hn, h.field r _ hR, F.isAbsent_val]
+  next r n => exact hasFieldNamed_same h hF hR r (K.clears_cons (K.clears_cons hc).2).1
+
+theorem hasOnlyUtc : AsksAlike F E σ τ .hasOnlyUtc vs := by
+  by_arguments
+  have ha : AnswerFilled F R (M.implementation n%"hasOnlyUtc" [] σ) (M.implementation n%"hasOnlyUtc" [] τ) := h.implementation _ [] hR fun _ hv => by cases hv
+  refine .of_eq ?_
+  show Except.ok (match M.implementation n%"hasOnlyUtc" [] τ with | some (.ok (.bool b, _)) => b | _ => true) =
+    Except.ok (match M.implementation n%"hasOnlyUtc" [] σ with | some (.ok (.bool b, _)) => b | _ => true)
+  revert ha
+  generalize M.implementation n%"hasOnlyUtc" [] σ = x, M.implementation n%"hasOnlyUtc" [] τ = y
+  intro ha
+  cases ha with
+  | none | error => rfl
+  | @ok v => by_value v hF
+
+theorem isPrimaryTimeZone (hs : K.clearBehind E σ .isPrimaryTimeZone vs = true) : AsksAlike F E σ τ .isPrimaryTimeZone vs := by
+  by_arguments
+  next s =>
+  have ha : AnswerFilled F R (M.implementation n%"primaryTimeZone" [.str s] σ) (M.implementation n%"primaryTimeZone" [.str s] τ) :=
+    h.implementation _ [.str s] hR fun v hv => by rw [List.mem_singleton.1 hv]; rfl
+  refine .of_eq ?_
+  show Except.ok (match M.implementation n%"primaryTimeZone" [.str s] τ with | some (.ok (.str primary, _)) => M.strIs s primary | _ => M.strIs s (M.strLit u%"UTC")) =
+    Except.ok (match M.implementation n%"primaryTimeZone" [.str s] σ with | some (.ok (.str primary, _)) => M.strIs s primary | _ => M.strIs s (M.strLit u%"UTC"))
+  have hs : (match M.implementation n%"primaryTimeZone" [.str s] σ with | some (.ok (v, _)) => K.clear v | _ => true) = true := hs
+  revert ha hs
+  generalize M.implementation n%"primaryTimeZone" [.str s] σ = x, M.implementation n%"primaryTimeZone" [.str s] τ = y
+  intro ha hs
+  cases ha with
+  | none | error => rfl
+  | @ok v => cases v with
+    | sym r => rw [hF.sym (hF.clear_sym hs)]
+    | _ => rfl
 
 theorem isPropertyValue (hc : K.clears vs = true) : AsksAlike F E σ τ .isPropertyValue vs := by
   by_arguments
@@ -642,10 +663,9 @@ theorem Knowledge.asks_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {
   case h_2 => cases hb
   next ha =>
   simp only [Bool.and_eq_true] at ha
-  obtain ⟨⟨hp, hc⟩, hs⟩ := ha
+  obtain ⟨hc, hs⟩ := ha
   suffices same : AsksAlike F E σ τ p vs from same b hb
   cases p with
-  | hasOnlyUtc | isPrimaryTimeZone => cases hp
   -- by the arguments alone
   | isFinite | isEven | isOdd | hasAtMostDigits | sameCodeUnits | isStrictModeCode | productionMatches | hasParameter | isMatchedBy | startsWith | startsWithDigits | isReached | has
   | isDeleteError | startsBefore | hasOnlyCharacters | hasOnlyOneCharacter | canCreateDataBlock | canCreateSharedDataBlock | hasDateTimeString | isSuspended | hostSupports
@@ -683,7 +703,9 @@ theorem Knowledge.asks_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {
   | hasDuplicates => exact Preds.hasDuplicates vs h hR hF hs
   | hasNoFields => exact Preds.hasNoFields vs h hR hF
   | hasOwnProperty => exact Preds.hasOwnProperty vs h hR hF hc
-  | hasFieldNamed => exact Preds.hasFieldNamed vs h hR hF hc hs
+  | hasFieldNamed => exact Preds.hasFieldNamed vs h hR hF hc
+  | hasOnlyUtc => exact Preds.hasOnlyUtc vs h hR hF
+  | isPrimaryTimeZone => exact Preds.isPrimaryTimeZone vs h hR hF hs
   | isPropertyValue => exact Preds.isPropertyValue vs h hR hF hc
   | isInTable => exact Preds.isInTable vs h hR hF hs
   | keepsPrefix => exact Preds.keepsPrefix vs h hR hF

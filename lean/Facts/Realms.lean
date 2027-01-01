@@ -3,9 +3,8 @@ import Facts.Evaluate
 /-!
 # The intrinsic objects of a realm
 
-CreateIntrinsics (§9.3.2) is one step of the machine, and it makes a thousand objects from the tables of a program. `Knowledge.createIntrinsics` does it where some values are not known. It refuses
-where the key of a property is an unknown, where a new Symbol would be the one that stands for an unknown, and where the implementation is asked for a slot: its answer could depend on the
-store (spec 020 FR8).
+CreateIntrinsics (§9.3.2) is one step of the machine, and it makes a thousand objects from the tables of a program. `Knowledge.createIntrinsics` does it where some values are not
+known. It refuses where the key of a property is an unknown, and where a new Symbol would be the one that stands for an unknown (spec 020 FR8).
 -/
 
 namespace Facts
@@ -201,13 +200,15 @@ def Knowledge.tableProperties (K : Knowledge M.toSorts) (S : Realm.Making M) : L
     | none => K.tableProperties S ps made σ
 
 mutual
-/-- The value of an internal slot (`Realm.slotValue`): no slot that the implementation has, and no Symbol that is the one of an unknown. -/
+/-- The value of an internal slot (`Realm.slotValue`), but no Symbol that is the one of an unknown. -/
 def Knowledge.slotValue (K : Knowledge M.toSorts) (S : Realm.Making M) : SlotValue → M.Store → Res M (Value M)
   | .lit l, σ => Realm.tableLiteral S l σ
   | .list vs, σ => Realm.bind Prim.newList (K.slotValues S vs σ)
   | .record fs vs, σ => makeRecord n%"Record" fs (K.slotValues S vs σ)
   | .newSymbol description, σ => K.only (Prim.newSymbol S.env [.str (M.strLit description)] σ)
-  | .implementation _, σ => .fail unknownFault σ
+  | .implementation name, σ => match M.implementation name [] σ with
+    | some (.ok (v, σ)) => .ok v σ
+    | _ => makeRecord n%"Record" [Prim.askedBy] (.ok [.enum name] σ)
 /-- The values of some slots. -/
 def Knowledge.slotValues (K : Knowledge M.toSorts) (S : Realm.Making M) : List SlotValue → M.Store → Res M (List (Value M))
   | [], σ => .ok [] σ
@@ -360,7 +361,15 @@ theorem slotValue_alike (h : Fills M F R) (hF : F.Knows K) (hS : MakingFilled F 
     exact bind_alike (slotValues_alike h hF hS vs hR) fun vs _ _ hR => newList_alike h hR vs
   | .record fs vs, _, _, hR => by simp only [Knowledge.slotValue, Realm.slotValue]; exact makeRecord_alike h hF _ fs (slotValues_alike h hF hS vs hR)
   | .newSymbol d, _, _, hR => by simp only [Knowledge.slotValue, Realm.slotValue, hS.env]; exact newSymbol_alike h hF hR d
-  | .implementation _, _, _, _ => by simp only [Knowledge.slotValue]; exact .fail
+  | .implementation name, σ, τ, hR => by
+    have ha : AnswerFilled F R (M.implementation name [] σ) (M.implementation name [] τ) := h.implementation name [] hR fun _ hv => by cases hv
+    simp only [Knowledge.slotValue, Realm.slotValue]
+    revert ha
+    generalize M.implementation name [] σ = x, M.implementation name [] τ = y
+    intro ha
+    cases ha with
+    | ok hR => exact .ok hR
+    | none | error => exact makeRecord_alike h hF _ [Prim.askedBy] (Alike.ok (to := List.map F.val) (a := [.enum name]) hR)
 theorem slotValues_alike (h : Fills M F R) (hF : F.Knows K) (hS : MakingFilled F S T) : ∀ (vs : List SlotValue) {σ τ : M.Store}, R σ τ →
     Alike F R (List.map F.val) (K.slotValues S vs σ) (Realm.slotValues T vs τ)
   | [], _, _, hR => by simp only [Knowledge.slotValues, Realm.slotValues]; exact Alike.ok (a := []) hR
