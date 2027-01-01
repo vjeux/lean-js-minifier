@@ -101,25 +101,20 @@ def checkTrees (n : Nat) : IO UInt32 := do
   IO.println s!"{n} trees, {all.length} wrong"
   return if all.isEmpty then 0 else 1
 
-/-- What the check says of two scripts in one engine. -/
-def compare (src out : Source) (p : EcmaEngine.Profile) : Bool × String :=
-  let P := (Click.program p).plain
-  let c := Click.start p P src
-  let d := Click.start p P out
-  match Search.certify P budget Click.mostClicks c d with
-  | some cert => match Click.verify P budget c d cert with
-    | true => (true, s!"the same in {cert.places.size} states")
-    | false => (false, s!"not the same in {cert.places.size} states")
-  | none => (false, "no certificate")
+/-- What the check says of a script in one engine, beside the first one. -/
+def answerOf (l : Pages.Loaded) (out : Source) : Bool × String := match l.compare out with
+  | .ok n => (true, s!"the same in {n} states")
+  | .error (.different what) => (false, s!"another {what}")
+  | .error (.stopped why) => (false, s!"no certificate: {why}")
 
 /-- Compare scripts with the first one, in the engine of each browser. -/
 def checkClicks (first : String) (others : List String) : IO UInt32 := do
-  let src := Source.ofString (← IO.FS.readFile first)
+  let loaded := Click.pages.loadAll (Source.ofString (← IO.FS.readFile first))
   let mut bad := 0
   for path in others do
     let out := Source.ofString (← IO.FS.readFile path)
     let expected := ((path.splitOn "/").getLastD path).startsWith "same"
-    let answers ← (Page.browsers.map fun p => Task.spawn fun _ => compare src out p).mapM fun t => IO.wait t
+    let answers ← (loaded.map fun l => Task.spawn fun _ => answerOf l out).mapM fun t => IO.wait t
     let right := answers.all fun a => a.1 == expected
     unless right do bad := bad + 1
     let verdict := if right then "" else "WRONG: "
