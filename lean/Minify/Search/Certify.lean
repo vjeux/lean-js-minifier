@@ -80,49 +80,56 @@ def knowing {K : Knowledge sorts} {agent : Ref} (K' : Knowledge sorts) (c : W.Sm
 
 /-- Copies of the two scripts' states, and what is in both. -/
 structure Two (W : Watch p) where
-  one : W.State
-  two : W.State
-  tableOne : Exact.Table
-  tableTwo : Exact.Table
+  one : Copy W
+  two : Copy W
   content : Content
 
 def isString (K : Knowledge sorts) (r : Ref) : Bool := match K.shape r with
   | some (.string _) => true
   | _ => false
 
-def copies (C : Copies W) (K : Knowledge sorts) (a b : W.State) : Option (Two W) := do
-  let (one, tableOne) ← copy C a
-  let (two, tableTwo) ← copy C b
-  return { one, two, tableOne, tableTwo, content := (({} : Content).addState (isString K) one).addState (isString K) two }
+/-- What the search goes by: how the host's state is copied, what all states have in common, and how many steps a run can have. -/
+structure Setting (W : Watch p) where
+  copies : Copies W
+  ground : Ground
+  budget : Nat
+
+/-- The ground of a page is what there is when its script begins. -/
+def settingOf (C : Copies W) (budget : Nat) (c : W.Conf) : Setting W := { copies := C, budget, ground := groundOf c.store (rootsOf C (ofConf C c)) }
+
+/-- `here` says where the ground is in both states. -/
+def Setting.two (S : Setting W) (here : Place') (K : Knowledge sorts) (a b : W.State) : Two W :=
+  let one := copy S.copies S.ground here a
+  let two := copy S.copies S.ground here b
+  { one, two, content := (({} : Content).addCopy S.copies S.ground (isString K) one).addCopy S.copies S.ground (isString K) two }
 
 /-- The cases of an event, with the states that it leads to and what is known there. `first` is where the first script came to, when it is the second one's turn. `n` is the number
 of the next term, and `depth` how many more questions there can be. -/
-partial def casesOf (C : Copies W) (budget : Nat) (b : W.State) (x : W.Event) (K : Knowledge sorts) (n depth : Nat) (first : Option (W.State × List (Said sorts))) {agent : Ref}
+partial def casesOf (S : Setting W) (b : W.State) (x : W.Event) (K : Knowledge sorts) (n depth : Nat) (first : Option (W.State × List (Said sorts))) {agent : Ref}
     (c : W.Small K agent) : Except Failure (Cases sorts (Two W × Knowledge sorts)) := do
-  match runUntil budget c with
+  match runUntil S.budget c with
   | .fails why => throw (.stopped why)
   | .waits w => match first with
     | none =>
       let some c := begun K b x | throw (.stopped "the second script doesn't wait")
-      casesOf C budget b x K n depth (some (ofSmall w, W.said w.host)) c
+      casesOf S b x K n depth (some (ofSmall w, W.said w.host)) c
     | some (a, said) =>
       if said ≠ W.said w.host then throw (.different "log")
-      let some both := copies C K a (ofSmall w) | throw (.stopped "no copy")
-      return .leaf (both, K)
+      return .leaf (S.two S.ground.inCopy K a (ofSmall w), K)
   | .lacks c op args =>
     let some shapes := Knowledge.shapesOf (M := Page.M p) K args | throw (.stopped "something is unknown that nothing is known of")
     if op.asks shapes then
       if depth = 0 then throw (.stopped "too many questions")
       let branch := fun (b' : Bool) =>
         let K' := Knowledge.assume (M := Page.M p) K op args b'
-        casesOf C budget b x K' n (depth - 1) first (knowing K' c)
+        casesOf S b x K' n (depth - 1) first (knowing K' c)
       return .ask op args (← branch true) (← branch false)
     else match op.shape shapes with
       | none => throw (.stopped s!"nothing is known of {repr op}")
       | some shape =>
         let t : Term sorts := ⟨termBase + n, op, args, shape⟩
         let K' := Knowledge.also (M := Page.M p) K t
-        return .term t (← casesOf C budget b x K' (n + 1) depth first (knowing K' c))
+        return .term t (← casesOf S b x K' (n + 1) depth first (knowing K' c))
 
 /-! ## States with unknowns -/
 
@@ -138,15 +145,19 @@ structure Draft (W : Watch p) where
   two : W.State
   content : Content
 
+/-- Whether two of them are the same. -/
+def Draft.isSame (d e : Draft W) : Bool :=
+  d.content.rest == e.content.rest && decide (d.shapes = e.shapes) && decide (d.content.scalars = e.content.scalars) && decide (d.content.fixed = e.content.fixed)
+
 def Draft.unknowns (d : Draft W) : List (Nat × Shape) := d.shapes.toList.zipIdx.map fun (s, i) => (base + i, s)
 
 /-- A state of the list from one that the page comes to. -/
-def draft (u : Unknown) (t : Two W) : Draft W :=
+def draft (ground : Ground) (u : Unknown) (t : Two W) : Draft W :=
   let g := fun i => u.places[i]?.map fun n => Val.sym (base + n)
-  if u.places.isEmpty then { shapes := #[], one := t.one, two := t.two, content := t.content } else
-    let (one, n) := (putState g t.one).run 0
-    let (two, _) := (putState g t.two).run n
-    { shapes := u.shapes, one, two, content := { t.content with scalars := t.content.scalars.mapIdx fun i v => (g i).getD v } }
+  if u.places.isEmpty then { shapes := #[], one := t.one.state, two := t.two.state, content := t.content } else
+    let (one, n) := (putCopy g ground t.one).run 0
+    let (two, _) := (putCopy g ground t.two).run n
+    { shapes := u.shapes, one := one.state, two := two.state, content := { t.content with scalars := t.content.scalars.mapIdx fun i v => (g i).getD v } }
 
 /-- Whether two states are the same but for their Numbers and Strings. -/
 def alike (a b : Content) : Bool := a.rest == b.rest && a.scalars.size == b.scalars.size && decide (a.fixed = b.fixed)
@@ -224,60 +235,76 @@ def mapCases {m : Type → Type} [Monad m] {α β : Type} (f : α → m β) : Ca
 abbrev Opened := Std.HashMap UInt64 Unknown
 
 /-- Where the page is when it comes to a state: one of the list, or a new one at its end. -/
-def settle (opened : Opened) (limit : Nat) : Two W × Knowledge sorts → StateT (Array (Draft W)) (Except Gap) Watch.Turn := fun (t, K) => do
+def settle (ground : Ground) (opened : Opened) (limit : Nat) : Two W × Knowledge sorts → StateT (Array (Draft W)) (Except Gap) Watch.Turn := fun (t, K) => do
   let list ← get
   for d in list, i in [0:list.size] do
-    if let some values := d.values K t.content then return { next := i, tableOne := t.tableOne, tableTwo := t.tableTwo, values }
+    if let some values := d.values K t.content then return { next := i, tableOne := t.one.table, tableTwo := t.two.table, values }
   let u := opened.getD t.content.rest {}
   if let some u := u.wider (p := p) limit (list.toList.map (·.content)) K t.content then throw (.wider t.content.rest u)
-  let d := draft u t
+  let d := draft ground u t
   let some values := d.values K t.content | throw (.failed (.stopped "a state that isn't itself"))
   set (list.push d)
-  return { next := list.size, tableOne := t.tableOne, tableTwo := t.tableTwo, values }
+  return { next := list.size, tableOne := t.one.table, tableTwo := t.two.table, values }
 
 /-- How many questions there can be after one event. -/
 def mostQuestions : Nat := 8
 
-/-- All states that the page comes to from the first one, if there are `most` at most, and the cases of their events. -/
-def close (C : Copies W) (budget limit most : Nat) (opened : Opened) (t : Two W) : Except Gap (W.Certificate) := do
-  let first := draft (opened.getD t.content.rest {}) t
+/-- What can happen in a state of the list, and where it leads. Nothing of that depends on the other states, so it is done once for each. -/
+abbrev Tried (W : Watch p) := List (W.Event × Cases sorts (Two W × Knowledge sorts))
+
+def tryAll (S : Setting W) (d : Draft W) : Except Failure (Tried W) := do
+  let K := Watch.knownIn p d.unknowns
+  match W.sight K d.one.store d.one.host, W.sight K d.two.store d.two.host with
+  | some s, some s' => if s ≠ s' then throw (.different "document")
+  | _, _ => throw (.stopped "nobody knows what one sees")
+  (happening K d.one).mapM fun x => do
+    let some c := begun K d.one x | throw (.stopped "the first script doesn't wait")
+    return (x, ← casesOf S d.two x K 0 mostQuestions none c)
+
+/-- What was tried until now. -/
+abbrev Cache (W : Watch p) := Array (Draft W × Except Failure (Tried W))
+
+def lifted {ε σ α : Type} : Except ε α → ExceptT ε (StateM σ) α
+  | .ok a => return a
+  | .error e => throw e
+
+/-- All states that the page comes to from the first one, if there are `most` at most, and the cases of their events. What was tried before is kept. -/
+def close (S : Setting W) (limit most : Nat) (opened : Opened) (t : Two W) : ExceptT Gap (StateM (Cache W)) W.Certificate := do
+  let first := draft S.ground (opened.getD t.content.rest {}) t
   let some values := first.values Knowledge.nothing t.content | throw (.failed (.stopped "a first state that isn't itself"))
   let mut list := #[first]
   let mut places : Array W.Place := #[]
   for i in [0:most] do
     let some d := list[i]? | break
-    let K := Watch.knownIn p d.unknowns
-    match W.sight K d.one.store d.one.host, W.sight K d.two.store d.two.host with
-    | some s, some s' => if s ≠ s' then throw (.failed (.different "document"))
-    | _, _ => throw (.failed (.stopped "nobody knows what one sees"))
+    let tried ← match (← get).find? fun e => d.isSame e.1 with
+      | some e => pure e.2
+      | none =>
+        let tried := tryAll S d
+        modify (·.push (d, tried))
+        pure tried
     let mut events := []
-    for x in happening K d.one do
-      let some c := begun K d.one x | throw (.failed (.stopped "the first script doesn't wait"))
-      let cases ← (casesOf C budget d.two x K 0 mostQuestions none c).mapError .failed
-      let (cases, list') ← (mapCases (settle opened limit) cases).run list
+    for (x, cases) in ← lifted (tried.mapError .failed) do
+      let (cases, list') ← lifted ((mapCases (settle S.ground opened limit) cases).run list)
       list := list'
       events := events ++ [(x, cases)]
     places := places.push { unknowns := d.unknowns, one := d.one, two := d.two, events }
   if places.size < list.size then throw (.failed (.stopped s!"more than {most} states"))
-  return { places, first := 0, tableOne := t.tableOne, tableTwo := t.tableTwo, values }
+  return { places, first := 0, tableOne := t.one.table, tableTwo := t.two.table, values }
 
 /-- The same, with as much unknown as it takes. -/
-def closeWith (C : Copies W) (budget limit most : Nat) (t : Two W) : (rounds : Nat) → Opened → Except Failure W.Certificate
+def closeWith (S : Setting W) (limit most : Nat) (t : Two W) : (rounds : Nat) → Opened → ExceptT Failure (StateM (Cache W)) W.Certificate
   | 0, _ => throw (.stopped "there is always more that has to be unknown")
-  | n + 1, opened => match close C budget limit most opened t with
-    | .ok cert => .ok cert
-    | .error (.failed why) => .error why
-    | .error (.wider rest u) => closeWith C budget limit most t n (opened.insert rest u)
+  | n + 1, opened => do
+    match ← (close S limit most opened t).run with
+    | .ok cert => return cert
+    | .error (.failed why) => throw why
+    | .error (.wider rest u) => closeWith S limit most t n (opened.insert rest u)
 
 /-- A certificate for two scripts from where the page waits for the first time. If a Number with few values is taken for any Number, something can look possible that isn't. So the
 search tries again with more of them. -/
-def certify (C : Copies W) (budget most : Nat) (c d : W.Conf) : Except Failure W.Certificate := do
-  let some t := copies C Knowledge.nothing (ofConf C c) (ofConf C d) | throw (.stopped "no copy")
-  let try_ := fun limit => closeWith C budget limit most t 32 {}
-  match try_ 2 with
-  | .ok cert => return cert
-  | .error _ => match try_ 8 with
-    | .ok cert => return cert
-    | .error _ => try_ most
+def certify (S : Setting W) (most : Nat) (c d : W.Conf) : Except Failure W.Certificate :=
+  let t := S.two S.ground.inPage Knowledge.nothing (ofConf S.copies c) (ofConf S.copies d)
+  let try_ := fun limit => closeWith S limit most t 32 {}
+  ((tryCatch (try_ 2) fun _ => tryCatch (try_ 8) fun _ => try_ most).run.run #[]).1
 
 end Minify.Search

@@ -29,12 +29,13 @@ def Same (W : Pages) (src out : Source) : Prop :=
 structure Loaded where
   p : EcmaEngine.Profile
   watch : Watch p
-  copies : Search.Copies watch
+  setting : Search.Setting watch
   waiting : Option watch.Conf
 
 def load (W : Pages) (src : Source) (p : EcmaEngine.Profile) (hp : p ∈ Page.browsers) : Loaded :=
   let w := W.watch p hp
-  ⟨p, w, W.copies p hp, w.comesTo budget (w.page.start src)⟩
+  let c := w.page.start src
+  ⟨p, w, Search.settingOf (W.copies p hp) budget c, w.comesTo budget c⟩
 
 /-- The same in the engine of each browser, side by side. -/
 def loadAll (W : Pages) (src : Source) : List Loaded := (Page.browsers.attach.map fun p => Task.spawn fun _ => W.load src p.1 p.2).map Task.get
@@ -42,7 +43,7 @@ def loadAll (W : Pages) (src : Source) : List Loaded := (Page.browsers.attach.ma
 /-- Whether a certificate is found for another script, and fits. The answer is how many states the page has with both, or why there is none. -/
 def Loaded.compare (l : Loaded) (out : Source) : Except Search.Failure Nat :=
   match l.waiting, l.watch.comesTo budget (l.watch.page.start out) with
-  | some w, some v => match Search.certify l.copies budget mostStates w v with
+  | some w, some v => match Search.certify l.setting mostStates w v with
     | .ok cert => match l.watch.verify budget w v cert with
       | true => .ok cert.places.size
       | false => .error (.stopped "the certificate doesn't fit")

@@ -12,9 +12,10 @@ namespace Minify.Dom
 /-- The page in the engine of each browser. While it waits, what its host keeps has the address of the document in it and no other. -/
 def pages : Pages where
   watch p hp := watch p hp (made p) rfl
-  copies p _ :=
+  copies _ _ :=
     { refs := fun s => s.document.toList
-      moved := fun F s => Facts.Filling.page (M := Page.M p) F s ⟨[], [], [], [], {}⟩
+      moved := fun f s => { s with document := s.document.map f, ledger := { s.ledger with effects := [], errors := [] } }
+      rest := fun s => mixHash (mixHash (hash s.clock) (hash s.made)) (mixHash (hash s.ledger.causes) (hash s.ledger.current))
       taken := fun s => { s with ledger := { s.ledger with effects := [], errors := [] } } }
   quick := .button 8
 

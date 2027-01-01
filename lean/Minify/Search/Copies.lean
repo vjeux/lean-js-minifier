@@ -1,10 +1,13 @@
 import Minify.Run.Waiting
+import Std.Data.HashMap
 
 /-!
 # Copies of a page's states
 
 A copy of a state has the cells that something leads to, numbered in the order in which they are reached. So two states that differ in addresses and garbage alone have the same
-copy. Two copies that are the same but for some Numbers and Strings have the same `Content.rest`. Nothing here is trusted (spec 001 DEC-3).
+copy. Nearly all of these cells were there before the script: the global object, `Array.prototype`, the interfaces of DOM. They are the *ground*. They keep their numbers in every
+copy, and a copy says of them only which are different now. So a copy takes as long as what a script changes, and not as long as everything there is. Nothing here is trusted
+(spec 001 DEC-3).
 -/
 
 namespace Minify.Search
@@ -23,6 +26,91 @@ def termBase : Nat := 2 ^ 41
 def refsOfCell (c : Cell) : List Ref :=
   c.fields.flatMap (fun p => p.2.refs) ++ c.elems.toList.flatMap Val.refs ++ c.props.toList.flatMap (fun p => p.1.val.refs ++ p.2.refs) ++
     c.bindings.toList.flatMap (fun p => p.2.refs) ++ c.suspended.flatMap Frame.refs
+
+/-- A cell with these parts. -/
+def cellOf (kind : Name) (fields : List (Name × Val sorts)) (elems : List (Val sorts)) (props : List (Key sorts × Property sorts)) (bindings : List (Text × Binding sorts))
+    (suspended : List (Frame sorts)) : Cell :=
+  let elems := Row.ofList elems
+  { kind, fields, before := elems.before, last := elems.last, props := props.foldl (fun ps p => ps.set p.1 p.2) .empty
+    bindings := bindings.foldl (fun ps p => ps.set p.1 p.2) .empty, suspended }
+
+/-- A store with these cells. -/
+def storeOf (cells : List Cell) : EcmaEngine.Store := cells.foldl (fun (σ : EcmaEngine.Store) c => (σ.add c).2) (.of (n := 0) (.of .leaf))
+
+section
+/-! ### Other addresses -/
+
+variable (f : Nat → Nat)
+
+partial def movedVal : Val sorts → Val sorts
+  | .sym r => if (r : Nat) < base then .sym (f r) else .sym r
+  | .obj r => .obj (f r)
+  | .list r => .list (f r)
+  | .record r => .record (f r)
+  | .node t n => .node (f t) n
+  | .completion t v w => .completion t (movedVal v) (movedVal w)
+  | .closure a vs => .closure a (vs.map movedVal)
+  | .rest vs => .rest (vs.map movedVal)
+  | .prop o k => .prop (f o) (movedVal k)
+  | v => v
+
+def movedLanguage (v : LanguageValue sorts) : LanguageValue sorts := (movedVal f v.val).language?.getD v
+
+def movedFrame : Frame sorts → Frame sorts
+  | .alg id pc L d => .alg id pc (L.map (movedVal f)) d
+  | .resumed c d => .resumed (f c) d
+
+def movedCell (c : Cell) : Cell :=
+  let key : Key sorts → Key sorts := fun
+    | .sym r => .sym (f r)
+    | k => k
+  let property : Property sorts → Property sorts := fun
+    | .data v w e d => .data (movedLanguage f v) w e d
+    | .accessor g s e d => .accessor (movedLanguage f g) (movedLanguage f s) e d
+  let binding : Binding sorts → Binding sorts := fun
+    | .direct v m s d => .direct (movedLanguage f v) m s d
+    | .indirect m x => .indirect (movedVal f m) x
+    | b => b
+  cellOf c.kind (c.fields.map fun p => (p.1, movedVal f p.2)) (c.elems.toList.map (movedVal f)) (c.props.toList.map fun p => (key p.1, property p.2))
+    (c.bindings.toList.map fun p => (p.1, binding p.2)) (c.suspended.map (movedFrame f))
+
+end
+
+/-! ### What is different -/
+
+/-- The keys at which two maps have another value, where `key` says of each place in them which key it is, as `a * place + b`. What is the same object in memory is not looked at. -/
+unsafe def differAt (n : Nat) (s t : Cells Cell) (a b : Nat) (found : Array Nat) : Array Nat :=
+  if b ≥ n || ptrEq s t then found else match s, t with
+    | .node v l r, .node w l' r' =>
+      let found := if ptrEq v w then found else found.push b
+      differAt n r r' (2 * a) (2 * a + b) (differAt n l l' (2 * a) (a + b) found)
+    | _, _ => all a b found
+where
+  /-- every key from here on -/
+  all (a b : Nat) (found : Array Nat) : Array Nat := if b ≥ n then found else all (2 * a) (2 * a + b) (all (2 * a) (a + b) (found.push b))
+
+unsafe def differUnsafe (σ τ : EcmaEngine.Store) : Array Nat := differAt σ.size (unsafeCast σ.cells) (unsafeCast τ.cells) 1 0 #[]
+
+/-- The addresses in a store at which another one may have another cell. Compiled code finds them without a look at the rest. -/
+@[implemented_by differUnsafe]
+def differ (σ τ : EcmaEngine.Store) : Array Nat := (Array.range σ.size).filter fun r => decide (σ.cell? r ≠ τ.cell? r)
+
+/-! ## The ground -/
+
+/-- Where the ground is in a store: in the page's own, or in a copy. -/
+structure Place' where
+  /-- the store with nothing but the ground -/
+  store : EcmaEngine.Store
+  /-- the address of each of its cells, by number -/
+  addresses : Array Nat
+  /-- and the numbers by address, for the cells that have one -/
+  numbers : Array (Option Nat)
+  back : Array Nat
+
+/-- The cells that were there before the script. -/
+structure Ground where
+  inPage : Place'
+  inCopy : Place'
 
 /-- The cells that can be reached, in the order in which they are, and the number of each. `none` where a cell is not reached. -/
 partial def reach (σ : EcmaEngine.Store) (roots : List Ref) : Array Nat × Array (Option Nat) := Id.run do
@@ -44,23 +132,12 @@ partial def reach (σ : EcmaEngine.Store) (roots : List Ref) : Array Nat × Arra
     i := i + 1
   return (order, number)
 
-/-- A cell with these parts. -/
-def cellOf (kind : Name) (fields : List (Name × Val sorts)) (elems : List (Val sorts)) (props : List (Key sorts × Property sorts)) (bindings : List (Text × Binding sorts))
-    (suspended : List (Frame sorts)) : Cell :=
-  let elems := Row.ofList elems
-  { kind, fields, before := elems.before, last := elems.last, props := props.foldl (fun ps p => ps.set p.1 p.2) .empty
-    bindings := bindings.foldl (fun ps p => ps.set p.1 p.2) .empty, suspended }
-
-/-- A cell with its addresses changed. -/
-def moved (F : Filling sorts) (c : Cell) : Cell :=
-  cellOf c.kind (F.fields c.fields) (c.elems.toList.map F.val) (c.props.toList.map fun p => (F.key p.1, F.property p.2)) (c.bindings.toList.map fun p => (p.1, F.binding p.2))
-    (c.suspended.map F.frame)
-
-/-- A store with these cells. -/
-def storeOf (cells : List Cell) : EcmaEngine.Store := cells.foldl (fun (σ : EcmaEngine.Store) c => (σ.add c).2) (.of (n := 0) (.of .leaf))
-
-/-- The Symbols of unknowns stay what they are. -/
-def asTheyAre (r : Ref) : Option (LanguageValue sorts) := if (r : Nat) < base then none else some ⟨.sym r, rfl⟩
+def groundOf (σ : EcmaEngine.Store) (roots : List Ref) : Ground :=
+  let (order, number) := reach σ roots
+  let cells := (order.toList.filterMap σ.cell?).map (movedCell fun r => (number[r]?.join).getD r)
+  let n := order.size
+  { inPage := { store := σ, addresses := order, numbers := number, back := number.map fun i => i.getD n }
+    inCopy := { store := storeOf cells, addresses := .range n, numbers := (Array.range n).map some, back := .range n } }
 
 /-! ## States -/
 
@@ -71,33 +148,69 @@ structure Copies (W : Watch p) where
   /-- the addresses in it -/
   refs : W.Kept → List Ref
   /-- the same with its addresses changed, where nothing has been logged -/
-  moved : Filling sorts → W.Kept → W.Kept
+  moved : (Ref → Ref) → W.Kept → W.Kept
+  /-- a number for all else that it has -/
+  rest : W.Kept → UInt64
   /-- what the host of a run with unknowns would keep in the place of the page's host -/
   taken : W.page.H.State → W.Kept
 
 variable {W : Watch p}
-
-/-- The copy of a state, and where its cells are in the state. -/
-def copy (C : Copies W) (a : W.State) : Option (W.State × Exact.Table) :=
-  let σ := a.store
-  let (order, number) := reach σ (a.frames.flatMap Frame.refs ++ a.context ++ a.agent :: C.refs a.host)
-  -- The cells that nothing leads to come after the others, so that every cell has a number.
-  let rest := (List.range σ.size).filter fun r => number[r]? == some none
-  let all := order ++ rest.toArray
-  let to := all.toList.zipIdx.foldl (fun (to : Array Nat) (r, i) => to.set! r i) (.replicate σ.size 0)
-  let t : Exact.Table := ⟨to, all⟩
-  if h : t.goesBack σ.size = true then
-    let F := t.filling σ.size h asTheyAre
-    some ({ frames := a.frames.map F.frame, context := a.context.map F.addr, agent := F.addr a.agent, store := storeOf ((order.toList.filterMap σ.cell?).map (moved F))
-            host := C.moved F a.host },
-      ⟨order, number.map fun n => n.getD order.size⟩)
-  else none
 
 /-- The page as a state. -/
 def ofConf (C : Copies W) (c : W.Conf) : W.State := ⟨c.frames, c.context, c.agent, c.store, C.taken c.host⟩
 
 /-- A run with unknowns as a state. -/
 def ofSmall {K : Knowledge sorts} {agent : Ref} (c : W.Small K agent) : W.State := ⟨c.frames, c.context, c.agent, c.store, c.host⟩
+
+/-- Everything that leads to a cell but for the cells themselves. -/
+def rootsOf (C : Copies W) (a : W.State) : List Ref := a.frames.flatMap Frame.refs ++ a.context ++ a.agent :: C.refs a.host
+
+/-- A copy of a state. -/
+structure Copy (W : Watch p) where
+  state : W.State
+  /-- The cells of the ground that are different, by number. The other cells of the state come after the ground. -/
+  changed : Array Nat
+  /-- Where the cells are in the state that was copied. -/
+  table : Exact.Table
+
+/-- The copy of a state. `here` says where the ground is in it. -/
+def copy (C : Copies W) (ground : Ground) (here : Place') (a : W.State) : Copy W := Id.run do
+  let σ := a.store
+  let n := here.addresses.size
+  let changed := ((differ here.store σ).filterMap fun r => (here.numbers[r]?.join).map (·, r)).qsort fun a b => a.1 < b.1
+  -- the other cells, in the order in which they are reached
+  let mut order : Array Nat := #[]
+  let mut number : Std.HashMap Nat Nat := {}
+  let mut todo : List Ref := rootsOf C a ++ changed.toList.flatMap fun (_, r) => ((σ.cell? r).map refsOfCell).getD []
+  let mut i := 0
+  repeat
+    for r in todo do
+      let r : Nat := r
+      if r < σ.size && (here.numbers[r]?.join).isNone && !number.contains r then
+        number := number.insert r (n + order.size)
+        order := order.push r
+    let some r := order[i]? | break
+    todo := ((σ.cell? r).map refsOfCell).getD []
+    i := i + 1
+  let f := fun (r : Nat) => ((here.numbers[r]?.join) <|> number[r]?).getD r
+  let mut τ := ground.inCopy.store
+  let mut different : Array Nat := #[]
+  for (j, r) in changed do
+    if let some c := σ.cell? r then
+      let c := movedCell f c
+      if decide (ground.inCopy.store.cell? j ≠ some c) then
+        τ := τ.change (fun _ => c) j
+        different := different.push j
+  for r in order do
+    if let some c := σ.cell? r then τ := (τ.add (movedCell f c)).2
+  let back := order.zipIdx.foldl (fun (back : Array Nat) (r, i) => back.set! r (n + i)) (here.back ++ Array.replicate (σ.size - here.back.size) σ.size)
+  return {
+    state := { frames := a.frames.map (movedFrame f), context := a.context.map f, agent := f a.agent, store := τ, host := C.moved f a.host }
+    changed := different
+    table := ⟨here.addresses ++ order, back⟩ }
+
+/-- The numbers of the cells in a copy that aren't as in the ground. -/
+def Copy.own (x : Copy W) (ground : Ground) : Array Nat := x.changed ++ Array.range' ground.inCopy.addresses.size (x.state.store.size - ground.inCopy.addresses.size)
 
 /-! ## What is in a state -/
 
@@ -106,6 +219,7 @@ structure Content where
   scalars : Array (Val sorts) := #[]
   fixed : Array (Val sorts) := #[]
   rest : UInt64 := 0
+deriving Inhabited
 
 namespace Content
 
@@ -157,19 +271,22 @@ def addCell (isText : Ref → Bool) (c : Content) (x : Cell) : Content := Id.run
   for f in x.suspended do c := c.addFrame isText f
   return c
 
-def addState (isText : Ref → Bool) (c : Content) (a : W.State) : Content := Id.run do
+def addCopy (C : Copies W) (ground : Ground) (isText : Ref → Bool) (c : Content) (x : Copy W) : Content := Id.run do
+  let a := x.state
   let mut c := c.tag a.agent
   for r in a.context do c := c.tag r
   for f in a.frames do c := c.addFrame isText f
-  for r in List.range a.store.size do
-    if let some x := a.store.cell? r then c := c.addCell isText x
+  for r in C.refs a.host do c := c.tag r
+  c := { c with rest := mixHash c.rest (C.rest a.host) }
+  for i in x.own ground do
+    if let some y := a.store.cell? i then c := (c.tag i).addCell isText y
   return c
 
 end Content
 
 /-! ## Other Numbers and Strings in a state
 
-The same walk as that of `Content.add`, with the place of the next Number or String. -/
+The same walk as that of `Content.addCopy`, with the place of the next Number or String. -/
 
 /-- What takes the place of the Numbers and Strings, by their places. -/
 abbrev Put := StateM Nat
@@ -205,10 +322,14 @@ def putCell (c : Cell) : Put Cell := do
     | b => return (k, b)
   return cellOf c.kind fields elems props bindings (← c.suspended.mapM (putFrame g))
 
-def putState (a : W.State) : Put W.State := do
-  let frames ← a.frames.mapM (putFrame g)
-  let cells ← ((List.range a.store.size).filterMap a.store.cell?).mapM (putCell g)
-  return { a with frames, store := storeOf cells }
+def putCopy (ground : Ground) (x : Copy W) : Put (Copy W) := do
+  let frames ← x.state.frames.mapM (putFrame g)
+  let mut σ := x.state.store
+  for i in x.own ground do
+    if let some c := σ.cell? i then
+      let c ← putCell g c
+      σ := σ.change (fun _ => c) i
+  return { x with state := { x.state with frames, store := σ } }
 
 end
 
