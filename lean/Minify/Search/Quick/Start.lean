@@ -107,6 +107,12 @@ def start : Array Obj × Std.HashMap String Value := Id.run do
   globals := globals.insert "%print" (methodOf "print")
   globals := globals.insert "%document" (methodOf "document")
   globals := globals.insert "%button" (methodOf "button")
+  -- The global object is asked for by few scripts. It has the same things once more.
+  let all : Value := .obj heap.size
+  let props := globals.toList.filterMap fun (x, v) => if x.startsWith "%" then none else
+    some (Quick.Key.str x, if x == "undefined" || x == "NaN" || x == "Infinity" then fixed v else hidden v)
+  heap := heap.push { proto := some Known.objectProto.at, props := (props ++ [(Quick.Key.str "globalThis", hidden all)]).foldl (fun t (k, p) => t.set k p) {} }
+  globals := globals.insert "%global" all
   return (heap, globals)
 
 end Minify.Search.Quick

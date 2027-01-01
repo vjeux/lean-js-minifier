@@ -2,7 +2,7 @@
 
 A JavaScript minifier written in Lean. The goal is an output smaller than that of every other minifier, with a theorem that it behaves exactly as the input does, by the semantics of ECMA-262 that [lean-web](https://github.com/vjeux/lean-web) runs. Lean's kernel checks the theorem. What holds in every run of a program is proved in a library of its own, [lean-web-facts](https://github.com/vjeux/lean-web-facts), which has the syntax tree and the printer, too.
 
-**Status: an experiment, started on Dec 31 2026. It does nothing for a web site yet: scripts that use the browser come out as they are, but for a small page with a button. And it is greedy: the search takes up to 37 GB of memory for a script of 1.4 KB at the moment.**
+**Status: an experiment, started on Dec 31 2026. It does nothing for a web site yet: scripts that use the browser come out as they are, but for a small page with a button. And it takes its time: with 32 threads 23 of the 35 scripts below take less than three seconds, the slowest one takes 42, and the largest needs 1.7 GB of memory.**
 
 ## What works
 
@@ -12,32 +12,33 @@ Scripts that run from start to end and take nothing from outside. `minify` runs 
 
 `theorem Minify.minify_correct` says that the output prints the same and throws the same, in the same order, **on the page of `Minify.Page`**: ECMA-262 with Annex B and a function `print`, in lean-web's model of each engine. It rests on `propext`, `Quot.sound` and `Classical.choice`.
 
-Sizes in bytes of the programs in `tests/samples`:
-
-- `shop.js`, 1,309: here 53, Terser 723, esbuild 740, UglifyJS 745. Closure Compiler doesn't read its private field.
-- `shop-without-private.js`, 1,284: here 53, Closure Compiler (advanced) 514, UglifyJS 691, Terser 696, esbuild 713.
-- `list.js`, 1,409: here 335, Closure Compiler (advanced) 485, UglifyJS 595, Terser 644, esbuild 651.
-
-The 53 bytes are what the program prints: it has no input, so its answers are known. That can't be done for a program that has one.
-
-The programs in `tests/shapes` have other shapes. The best of the other four minifiers is next to ours. "Printed" means that our output only prints the answers:
+The sizes of the programs in `tests/samples` and `tests/shapes`, in bytes. "Printed" means that our output only prints the answers: these programs have no input, so their answers are known. That can't be done for a program that has one.
 
 | | input | here | best of the others |
 |---|---|---|---|
-| `account.js`, closures and errors | 1,696 | 256, printed | 767 |
-| `calculator.js`, a parser | 2,476 | 225, printed | 986 |
-| `checksum.js`, CRC-32 and Adler-32 | 1,309 | 280, printed | 542 |
-| `figures.js`, classes that inherit | 1,320 | 294, printed | 657 |
-| `hanoi.js`, recursion | 733 | 304 | 320 |
-| `life.js`, a cellular automaton | 1,160 | 371 | 464 |
-| `matrix.js`, loops and callbacks | 1,334 | 375 | 470 |
-| `paths.js`, Maps and Sets | 1,647 | 290, printed | 765 |
-| `primes.js`, a sieve | 786 | 251 | 257 |
-| `promises.js`, async functions | 999 | 484 | 505 |
-| `streams.js`, generators | 757 | 66, printed | 285 |
-| `todo.js`, a reducer | 1,571 | 775 | 865 |
-| `tree.js`, constructors and prototypes | 1,465 | 192, printed | 694 |
-| `words.js`, counting and sorting | 964 | 294, printed | 396 |
+| `account.js`, closures and errors | 1,696 | 203, printed | 767, Closure Compiler |
+| `calculator.js`, a parser | 2,476 | 190, printed | 978, UglifyJS |
+| `checksum.js`, CRC-32 and Adler-32 | 1,309 | 256, printed | 542, Closure Compiler |
+| `figures.js`, classes that inherit | 1,320 | 192, printed | 657, Closure Compiler |
+| `hanoi.js`, recursion | 733 | 265 | 320, Closure Compiler |
+| `life.js`, a cellular automaton | 1,160 | 225, printed | 464, UglifyJS |
+| `list.js`, merge sort on a linked list | 1,408 | 307 | 485, Closure Compiler |
+| `machine.js`, an assembler and its machine | 5,397 | 392, printed | 3,477, esbuild |
+| `markup.js`, a converter for a small markup language | 4,857 | 4,857, as it is | 2,570, Closure Compiler |
+| `matrix.js`, loops and callbacks | 1,334 | 319 | 466, UglifyJS |
+| `paths.js`, Maps and Sets | 1,647 | 214, printed | 765, Closure Compiler |
+| `primes.js`, a sieve | 786 | 192 | 257, Closure Compiler |
+| `promises.js`, async functions | 999 | 465 | 501, UglifyJS |
+| `shop-without-private.js`, `shop.js` without these | 1,283 | 51, printed | 514, Closure Compiler |
+| `shop.js`, a class with private fields | 1,308 | 51, printed | 723, Terser |
+| `streams.js`, generators | 757 | 66, printed | 285, Closure Compiler |
+| `todo.js`, a reducer | 1,571 | 451, printed | 865, Closure Compiler |
+| `tree.js`, constructors and prototypes | 1,465 | 192, printed | 694, Closure Compiler |
+| `words.js`, counting and sorting | 964 | 169, printed | 396, Closure Compiler |
+
+Ours is the shortest for all of them but `markup.js`. That one gives `globalThis` a new property, the machine stops there, and it comes out as it is.
+
+The others are Terser 5.51.4, UglifyJS 3.19.3, esbuild 0.28.2 and Closure Compiler 20261216 (`ADVANCED`). Terser and UglifyJS count with the better one of two ways to call them, with and without `unsafe`. esbuild gets a function around the script, which isn't counted, as it shortens names only there. Closure Compiler doesn't read `shop.js` and `machine.js`, which have private fields.
 
 ### A page that never ends
 
@@ -47,9 +48,26 @@ It works like a proof by induction. A page that waits for its visitor is in some
 
 The states of a counter never come back: its count is another one after each click. So a state can have unknowns in it, and "the count is some number" is one state. One click from there is run with the number unknown. Both scripts have to show the same text of it, and to come to the same state again, with the count plus 1. Then that is so for every number.
 
-- `tests/click/toggle.js`, a switch that is on or off, 353 bytes: here 110, esbuild 136, Terser and UglifyJS 138, Closure Compiler (advanced) 144.
-- `tests/click/counter.js`, a button that counts its clicks, 355 bytes: here 120, esbuild 145, Terser, UglifyJS and Closure Compiler (advanced) 146.
-- `tests/click/shapes` has more: `store.js` here 206, best other 324; `traffic.js` 143 and 162; `three-steps.js` 147 and 167; `two-listeners.js` 165 and 189.
+The scripts in `tests/click` and `tests/click/shapes`, all of them proved for any number of clicks:
+
+| | input | here | best of the others |
+|---|---|---|---|
+| `counter.js`, counts its clicks | 354 | 119 | 145, esbuild |
+| `elevator.js`, a class | 764 | 160 | 295, Closure Compiler |
+| `hooks.js`, a small library in the way of React, and an app | 4,678 | 546 | 2,042, UglifyJS |
+| `lamp.js`, a class with listeners | 689 | 128 | 275, Closure Compiler |
+| `limit.js`, counts up to ten | 358 | 133 | 147, Terser, UglifyJS and Closure Compiler |
+| `list.js`, a list that grows | 352 | 129 | 151, Closure Compiler |
+| `operators.js`, arithmetic and bits | 467 | 192 | 217, esbuild |
+| `parameters.js`, default values | 462 | 159 | 200, Terser and UglifyJS |
+| `rounding.js`, minutes and seconds | 509 | 220 | 235, esbuild |
+| `slides.js`, a slide show | 833 | 272 | 390, Closure Compiler |
+| `store.js`, a store with actions | 783 | 118 | 324, UglifyJS |
+| `three-steps.js`, a `switch` | 448 | 144 | 167, UglifyJS |
+| `toggle.js`, a switch | 352 | 110 | 136, esbuild |
+| `traffic.js`, a traffic light | 392 | 130 | 162, UglifyJS |
+| `two-listeners.js`, two listeners | 489 | 150 | 189, UglifyJS and Closure Compiler |
+| `words.js`, five words in turn | 289 | 136 | 156, esbuild |
 
 The switch comes out as `var t=document.getElementById("button"),e;t.addEventListener("click",e=n=>t.textContent=(e=!e)?"On":"Off"),e()`. The first call of `e` turns the function that is in `e` into `false`, and from then on it is the state of the switch.
 
@@ -65,7 +83,9 @@ It's slow, since each click takes some 7,700 steps of these standards. Its two e
 
 ### How short scripts are found
 
-The search works on a typed tree of the script. It brings that into a simple form first: a list of variables for each function, sequences and `?:` instead of statements, arrow functions, everything that is used once in the place of its use. Then it changes one thing after the other, mostly things that no other minifier would dare to change: it leaves out a part, puts a constant or a part in the place of a whole, makes one of two variables or of two functions. Nearly all of these are wrong. A quick evaluator, which is written for this and not proved to be right, throws those out within a fraction of a millisecond each. What is left at the end has to pass the check.
+The search works on a typed tree of the script. It brings that into a simple form first: a list of variables for each function, sequences and `?:` instead of statements, arrow functions, everything that is used once in the place of its use. Then it changes one thing after the other, mostly things that no other minifier would dare to change: it leaves out a part, puts a constant or a part in the place of a whole, makes one of two variables or of two functions, or functions of a class. Nearly all of these are wrong. A quick evaluator, which is written for this and not proved to be right, throws those out within a fraction of a millisecond each. What is left at the end has to pass the check.
+
+Where such a way ends is a matter of luck. So the search takes up to 128 ways, in an order that doesn't depend on the time or on the number of cores: the output is always the same.
 
 The page is written by hand and knows `document.getElementById("button")`, `addEventListener("click", …)` and `textContent = …`. `lake exe minify-check click tests/click/counter.js tests/click/counter/*.js` compares the counter with four scripts that are the same and with six that are not, one of which shows its difference after 9007199254740991 clicks. `tests/click/toggle` has the same for the switch.
 

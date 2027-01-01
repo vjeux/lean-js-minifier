@@ -31,6 +31,7 @@ Every way the minifier changes a program, with the facts it needs, the relation 
 - **FR4 — The search.** For each transformation the search (spec 001 DEC-3) MAY decide anything: which names go to which bindings (by frequency, by the size of the compressed output, by an optimal assignment), the order of the passes, which rewrites to try, how many rounds. Its decisions MUST be data that the guarded pass checks, never a part of a proof.
   - It MAY propose changes that are mostly wrong, and throw those out with an evaluator that nobody trusts, as long as the check decides about what comes out (DEC-2).
   - It MUST ask the check a limited number of times, and what it finds MUST depend on the script alone: not on the time, and not on the number of cores.
+  - It SHOULD go down many ways and not one (DEC-4), and say no to a proposal where the evaluator doesn't know an answer.
   - It SHOULD propose no script that does more than twice what the given one does (DEC-3), and none that the model takes for the same though real engines differ there: a comparison for `sort` that gives no order, or `print` with several arguments.
 - **FR5 — Each pass is measured.** `lake exe minify-bench --passes` MUST report, for each file of the corpus, how many bytes, gzipped bytes and brotli bytes each pass removes, and how many of its candidates it left for lack of a fact, by the fact that was missing.
 
@@ -53,6 +54,10 @@ One check takes from a tenth of a second to minutes, and the best scripts are fo
 ### DEC-3 — Short, and not slow
 
 Shorter scripts can be much slower: a sort can become an insertion into a list, and a loop can go through everything again in each round. The search gives a proposal twice what the given script needs, measured in calls and rounds of loops, and some more for short scripts. Recommended by helper 2, Dec 31 2026; the coordinator can change the number (`Goal.fuel`).
+
+### DEC-4 — Many ways down
+
+The search changes one thing after the other, and where it ends depends on what it changed first: of 256 random ways, five made 128 bytes of `tests/click/shapes/lamp.js`, and the usual one 217. So it takes up to 128 ways, until the best end was found eight times, and goes on from the best three, from scripts nearby that are a bit longer. A rule that does several steps at once helps more than more ways do: since a class can become functions in one step, 58 of the 256 ways come to 128 bytes. All of that is counted in variants (`Goal.limit`, `Effort`). Written by helper 2, Dec 31 2026.
 
 ### DEC-1 — Renamings first
 

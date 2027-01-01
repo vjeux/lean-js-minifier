@@ -133,6 +133,8 @@ structure Place (σ : Type) where
   strict : Bool := false
   /-- A function in which `super()` makes *this*. -/
   isDerived : Bool := false
+  /-- The global object, for a script that asks for it. Then the variables of the script are properties of that. -/
+  global : Option Nat := none
 
 namespace Place
 
@@ -151,6 +153,21 @@ def enter (p : Place σ) (names : List String) (consts : List String := []) (isF
   let first := if isFunction then 4 else 0
   let (slots, n) := names.foldl (fun (m, n) x => if m.contains x then (m, n) else (m.insert x n, n + 1)) (({} : Std.HashMap String Nat), first)
   { p with scopes := { slots, consts := .ofList consts, isFunction, size := n } :: p.scopes }
+
+/-- The value of a name that no scope has. -/
+def readGlobal (p : Place σ) (x : String) : M σ Value := do
+  let some o := p.global | match p.globals[x]? with
+    | some v => return v
+    | none => unknown s!"the global {x}"
+  match ← p.world.rt.getOwn o (.str x) with
+  | some q => p.world.rt.valueOfProperty (.obj o) q
+  | none => unknown s!"the global {x}"
+
+/-- Gives such a name a value. In strict code there has to be one already. -/
+def writeGlobal (p : Place σ) (x : String) (v : Value) : M σ Unit := do
+  let some o := p.global | unknown s!"the global {x}"
+  if p.strict && (← p.world.rt.getOwn o (.str x)).isNone then unknown s!"the global {x}"
+  p.world.rt.set (.obj o) (.str x) v p.strict
 
 end Place
 
@@ -316,9 +333,9 @@ partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
       match ← w.read env d i with
       | .none => r.fail .referenceErrorProto
       | v => return v
-    | none => match p.globals[x]? with
-      | some v => return fun _ => return v
-      | none => return fun _ => unknown s!"the global {x}"
+    | none => match p.global, p.globals[x]? with
+      | none, some v => return fun _ => return v
+      | _, _ => return fun _ => p.readGlobal x
   | .this => match p.functionAt with
     | some d =>
       let strict := p.strict
@@ -326,8 +343,12 @@ partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
         match ← w.read env d 0 with
         | .none => r.fail .referenceErrorProto
         | .obj i => return .obj i
-        | v => if strict then return v else unknown "this outside of a method"
-    | none => return fun _ => unknown "the global object"
+        | v => if strict then return v else match v, p.global with
+          | .undef, some o | .null, some o => return .obj o
+          | _, _ => unknown "this outside of a method"
+    | none => match p.global with
+      | some o => return fun _ => return .obj o
+      | none => return fun _ => unknown "the global object"
   | .null => return fun _ => return .null
   | .bool b => return fun _ => return .bool b
   | .num x => return fun _ => return .num x
@@ -401,7 +422,10 @@ partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
           if isConst then r.typeError
           w.write env d i new
           return if prefixed then new else old
-      | none => return fun _ => unknown s!"the global {x}"
+      | none => return fun _ => do
+        let (old, new) ← step (← p.readGlobal x)
+        p.writeGlobal x new
+        return if prefixed then new else old
     | t =>
       let place ← place p t
       let strict := p.strict
@@ -424,7 +448,10 @@ partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
       if isConst then r.typeError
       w.write env d i v
       return v
-    | none => return fun _ => unknown s!"the global {x}"
+    | none => return fun env => do
+      let v ← v env
+      p.writeGlobal x v
+      return v
   | .assign none (.target t) v =>
     let place ← place p t
     let v ← expr p v
@@ -464,7 +491,11 @@ partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
           w.write env d i v
           return v
         | none => return old
-      | none => return fun _ => unknown s!"the global {x}"
+      | none => return fun env => do
+        let old ← p.readGlobal x
+        match ← next old env with
+        | some v => p.writeGlobal x v; return v
+        | none => return old
     | t =>
       let place ← place p t
       let strict := p.strict
@@ -755,7 +786,7 @@ partial def unary (p : Place σ) (op : UnaryOp) (e : Expr) : M σ (Code σ) := d
   let r := p.world.rt
   match op, e with
   | .typeof, .name x =>
-    if (p.find? x).isNone && !p.globals.contains x then return fun _ => unknown s!"the global {x}"
+    if (p.find? x).isNone && p.global.isNone && !p.globals.contains x then return fun _ => unknown s!"the global {x}"
     let e ← expr p e
     return fun env => do let v ← e env; return .str (typeName (← r.isCallable v) v)
   | .delete, .member o _ k =>
@@ -1196,6 +1227,9 @@ partial def functions (p : Place σ) (ss : List Stmt) : M σ (Array (Env → M �
         let make ← closure p { f with name := none }
         let act : Env → M σ Unit := fun env => do p.world.write env d i (← make env .undef)
         out := out.push act
+      else if let (some x, some o) := (f.name, p.global) then
+        let make ← closure p { f with name := none }
+        out := out.push fun env => do discard (p.world.rt.define o (.str x) { value := ← make env .undef, configurable := false })
   return out
 
 /-- Binds or assigns a value to a pattern. -/
@@ -1205,7 +1239,7 @@ partial def pattern (p : Place σ) (t : Pattern) : M σ (Env → Value → M σ 
   match t with
   | .target (.name x) => match p.find? x with
     | some (d, i, _) => return fun env v => w.write env d i v
-    | none => return fun _ _ => unknown s!"the global {x}"
+    | none => return fun _ v => p.writeGlobal x v
   | .target t =>
     let place ← place p t
     let strict := p.strict
@@ -1778,10 +1812,24 @@ def attempt (act : M σ Unit) : M σ Ending := tryCatch (do act; return .normal)
   | .unknown why => return .unknown why
   | .fuel => return .fuel
 
+/-- Whether a script asks for the global object: by its name, or as *this* outside of all functions. -/
+def asksForGlobal (ss : Script) : Bool :=
+  !(gathered (fun | .name "globalThis" => [()] | _ => []) ss).isEmpty ||
+    usesOwn { name := none, arrow := true, async := false, generator := false, params := [], rest := none, body := ss }
+
 /-- Runs a script from its start to its end. -/
 def script (globals : Std.HashMap String Value) (ss : Script) : M σ Unit := do
   let isStrict := ss.any fun | .directive t => (t.drop 1).dropLast == Source.ofString "use strict" | _ => false
-  let p := { ({ world := w, globals } : Place σ).enter (varNames ss ++ lexicalNames ss) (constsOf ss) with strict := isStrict }
+  let global := match globals["%global"]? with
+    | some (.obj o) => if asksForGlobal ss then some o else none
+    | _ => none
+  let names := if global.isSome then lexicalNames ss else varNames ss ++ lexicalNames ss
+  let p := { ({ world := w, globals } : Place σ).enter names (constsOf ss) with strict := isStrict, global }
+  if let some o := global then
+    for x in ["print", "document"] do
+      if let some v := globals[x]? then discard (w.rt.define o (.str x) { value := v })
+    for x in varNames ss do
+      if (← w.rt.getOwn o (.str x)).isNone then discard (w.rt.define o (.str x) { value := .undef, configurable := false })
   let scope := p.scopes.headD {}
   let frame := (lexicalNames ss).foldl (fun (a : Array Value) x => a.set! (scope.slots.getD x 0) .none) (Array.replicate scope.size .undef)
   let hoisted ← functions p ss

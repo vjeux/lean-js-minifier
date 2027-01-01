@@ -26,10 +26,11 @@ instance : Inhabited (Checked is src) := ⟨⟨src, .inl rfl⟩⟩
 /-- Asks the check. -/
 def askedOf (is : Source → Bool) (src out : Source) : Option (Checked is src) := if h : is out = true then some ⟨out, .inr h⟩ else none
 
-/-- What has been found, and how many more questions there are. -/
+/-- What has been found, how many more questions there are, and how often the check said no. -/
 structure Progress' (is : Source → Bool) (src : Source) where
   best : Checked is src
   left : Nat
+  refused : Nat := 0
 
 abbrev Ask (is : Source → Bool) (src : Source) := StateM (Progress' is src)
 
@@ -42,7 +43,7 @@ def ask (out : Source) : Ask is src Bool := do
     set { s with left := s.left - 1, best := if out.length < s.best.val.length then c else s.best }
     return true
   | none =>
-    set { s with left := s.left - 1 }
+    set { s with left := s.left - 1, refused := s.refused + 1 }
     return false
 
 /-- The first place in a row of scripts, each shorter than the one behind it, from which on all pass. The last one has passed. -/
@@ -93,7 +94,7 @@ def best (page : Quick.Page) (is : Source → Bool) (shown : Option Shown) (src 
         let g : Goal := { page, lib, want, fuel := want.used * 2 + 1000 }
         let naming : Naming := { properties := .only (ownNames g (resolve view).1) }
         if let some first := g.try_ naming (src.length + 1) view then
-          let before := (← get).best.val.length
+          let before ← get
           improve g naming first false [] 6
           -- A script that only prints can get shorter, too.
           for out in printers.take 1 do
@@ -101,7 +102,8 @@ def best (page : Quick.Page) (is : Source → Bool) (shown : Option Shown) (src 
               if let some first := g.try_ naming (out.length + 1) view then
                 if first.size < (← get).best.val.length * 5 / 4 then improve g naming first false [] 2
           -- The other liberties are for scripts of which the check wants more.
-          if (← get).best.val.length < before then return ()
+          let after ← get
+          if after.best.val.length < before.best.val.length || after.refused == before.refused then return ()
     firstOf (proposals src)
   (act.run { best := default, left := 40 }).2.best
 
