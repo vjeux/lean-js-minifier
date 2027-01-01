@@ -89,6 +89,22 @@ Where such a way ends is a matter of luck. So the search takes up to 128 ways, i
 
 The page is written by hand and knows `document.getElementById("button")`, `addEventListener("click", …)` and `textContent = …`. `lake exe minify-check click tests/click/counter.js tests/click/counter/*.js` compares the counter with four scripts that are the same and with six that are not, one of which shows its difference after 9007199254740991 clicks. `tests/click/toggle` has the same for the switch.
 
+### What other tools make can be checked, too
+
+The check doesn't ask who wrote the second script, or how. `lake exe minify-check click before.js after.js` says whether two scripts show the same on the page with a button, however often the visitor clicks, and `theorem Minify.Pages.compare_sound` says what a yes means. Nothing is taken for granted of the scripts.
+
+So it can say whether a compiler has broken a page. Here are five small apps, each in one file with a small React, as they are written and with their components compiled by [React Compiler](https://react.dev/learn/react-compiler) 1.0.0 and by [lean-react-compiler](https://github.com/vjeux/lean-react-compiler):
+
+| | React Compiler 1.0.0 | lean-react-compiler |
+|---|---|---|
+| `react-tea.js`, a list whose current step moves with each click | the same | the same |
+| `react-pushes.js`, which changes an array after it was a prop, against the Rules of React | **not the same** | **not the same** |
+| `react-first.js`, which shows the first value of a Map: `const [first] = users.values()` | **not the same** | the same |
+| `react-zero.js`, which tells *0* and *-0* apart | **not the same** | the same |
+| `react-caught.js`, with an assignment that throws and is caught | **not the same** | the same |
+
+`lake exe minify-check click tests/click/react-tea.js tests/click/react-tea/*.js` answers for the first one in 14 seconds, and likewise for the others.
+
 ## What it leaves alone, and what is still wrong
 
 The pages of the theorems aren't browsers. Where a script asks for something that a browser may have and the page doesn't know, the run stops, and the script comes out as it is. The theorem says so, too: two scripts that fail in the same way for lack of a `document` don't count as the same. That is so for a global that isn't there (`document`, `window`, `console`), a list of the globals, the message and the stack of an error that the standard throws, the time zone, the visitor's language, the clock, random numbers. The same goes for what an engine has beside the standard, which changes with its version: `Error.captureStackTrace`, `RegExp.$1`, a method or a syntax that comes with a later edition. `tests/browser` has scripts for these, and `lake exe minify-check browser tests/browser/*.js` says that the run of each stops.
@@ -96,7 +112,7 @@ The pages of the theorems aren't browsers. Where a script asks for something tha
 Still taken from lean-web's model of an engine, so a script that shows one of them can come out wrong:
 
 - how often, and in which order, `sort` calls its comparison;
-- single cases in which one engine doesn't do what ES2026 says, such as the order in which it converts a key and looks at a value. `lake exe minify-check engines` runs the 242 programs about such cases that lean-web has collected and that fit this page, and compares with what the real engines print. Of 726 answers 181 are those of the engine, 482 runs stop, and 63 say something else.
+- single cases in which one engine doesn't do what ES2026 says, such as the order in which it converts a key and looks at a value. [tests/engines.md](tests/engines.md) has a line for each that is known. `lake exe minify-check engines` runs the 242 programs about such cases that lean-web has collected and that fit this page, and compares with what the real engines print. Of 726 answers 178 are those of the engine, 494 runs stop, and 54 say something else, which are the ones in that table.
 
 ## What comes next
 

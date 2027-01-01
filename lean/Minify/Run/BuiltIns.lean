@@ -218,10 +218,95 @@ def enumerableKeys : Alg := completing n%"BuiltIns.EnumerableKeys" [n%"O"] [
       .perform 0x020101 (.returnIfAbrupt (.call n%"BuiltIns.DescriptorOf" [v n%"O", v n%"name", no]))]] [],
   .return_ 3 (.returnIfAbrupt (.internalMethod (v n%"O") n%"OwnPropertyKeys" []))]
 
-/-- The same for `for-in`. What a Proxy is asked, and when, is another thing in each engine (§14.7.5.9). -/
-def keysForIn : Alg := completing n%"BuiltIns.KeysForIn" [n%"O"] [
+/-! ### `for-in`
+
+The standard leaves open what a loop gives when its body changes the objects (§14.7.5.9). Here the keys of a prototype are read when the loop gets there. The engines read all of them at
+the start, and each has rules of its own for what has changed since. They agree when nothing has, and also when the body deletes keys of the object or adds new ones. So the iterator
+remembers the chain as it was (`chainForIn`), and a run stops where the loop would see something else. One case is left: SpiderMonkey skips a key that was deleted and is there again
+before its turn. Nothing stops for that. -/
+
+def slot (f : Name) : Expr := .field (v n%"iterator") f
+def ofEntry (f : Name) : Expr := .field (v n%"entry") f
+
+/-- An object of the chain as a loop finds it: its String keys, and those of them that are enumerable. What a Proxy is asked, and when, is another thing in each engine. -/
+def entryForIn : Alg := operation n%"BuiltIns.EntryForIn" [n%"O"] [
   .if_ 1 (.isA (v n%"O") (.kind .proxy)) [stop 0x0101] [],
-  .return_ 2 (.returnIfAbrupt (.call n%"BuiltIns.EnumerableKeys" [v n%"O"]))]
+  .let_ 2 n%"all" (.list []),
+  .let_ 3 n%"enumerable" (.list []),
+  .forEach 4 n%"key" (.mustBeNormal (.call n%"BuiltIns.EnumerableKeys" [v n%"O"])) [
+    .if_ 0x0401 (.isA (v n%"key") .string) [
+      .act 0x040101 .append [v n%"key", v n%"all"],
+      .let_ 0x040102 n%"own" (.mustBeNormal (.internalMethod (v n%"O") n%"GetOwnProperty" [v n%"key"])),
+      .if_ 0x040103 (.is (.field (v n%"own") n%"Enumerable") yes) [.act 0x04010301 .append [v n%"key", v n%"enumerable"]] []] []],
+  .return_ 5 (.record n%"Record" [n%"Object", n%"All", n%"Enumerable"] [v n%"O", v n%"all", v n%"enumerable"])]
+
+/-- The chain from an object on. Where a TypedArray is in it, V8 and JavaScriptCore leave out the keys of its prototypes that are texts of Numbers. -/
+def chainForIn : Alg := operation n%"BuiltIns.ChainForIn" [n%"O"] [
+  .let_ 1 n%"chain" (.list []),
+  .let_ 2 n%"isTyped" no,
+  .while_ 3 (.not (.is (v n%"O") null)) [
+    .let_ 0x0301 n%"entry" (.call n%"BuiltIns.EntryForIn" [v n%"O"]),
+    .if_ 0x0302 (.is (v n%"isTyped") yes) [
+      .forEach 0x030201 n%"key" (ofEntry n%"Enumerable") [.if_ 0x03020101 (looksLikeANumber n%"key") [stop 0x0302010101] []]] [],
+    .if_ 0x0303 (.hasSlot (v n%"O") n%"TypedArrayName") [.set 0x030301 (v n%"isTyped") yes] [],
+    .act 0x0304 .append [v n%"entry", v n%"chain"],
+    .set 0x0305 (v n%"O") (.mustBeNormal (.internalMethod (v n%"O") n%"GetPrototypeOf" []))],
+  .return_ 4 (v n%"chain")]
+
+/-- CreateForInIterator (§14.7.5.10.1), which remembers the chain as well. [[Ahead]] is what the loop has still to come to, and [[Behind]] the objects that it has begun with. -/
+def createForInIterator : Alg := operation n%"CreateForInIterator" [n%"object"] [
+  .let_ 1 n%"iterator" (.call n%"OrdinaryObjectCreate" [.lit (.intrinsic n%"ForInIteratorPrototype"),
+    .list ([n%"Object", n%"ObjectWasVisited", n%"VisitedKeys", n%"RemainingKeys", n%"Ahead", n%"Behind"].map fun f => .lit (.field f))]),
+  .set 2 (slot n%"Object") (v n%"object"),
+  .set 3 (slot n%"ObjectWasVisited") no,
+  .set 4 (slot n%"VisitedKeys") (.list []),
+  .set 5 (slot n%"RemainingKeys") (.list []),
+  .set 6 (slot n%"Ahead") (.call n%"BuiltIns.ChainForIn" [v n%"object"]),
+  .set 7 (slot n%"Behind") (.list []),
+  .return_ 8 (v n%"iterator")]
+
+/-- The keys of an object that the loop comes to. They have to be what they were at the start, and no object before may have got one of them since: that would hide it in some engines. -/
+def keysForIn : Alg := completing n%"BuiltIns.KeysForIn" [n%"O", n%"iterator"] [
+  .let_ 1 n%"entry" (.prim .first [slot n%"Ahead"]),
+  .act 2 .removeFirst [slot n%"Ahead"],
+  .let_ 3 n%"now" (.call n%"BuiltIns.EntryForIn" [v n%"O"]),
+  .forEach 4 n%"f" (.list [.lit (.field n%"All"), .lit (.field n%"Enumerable")]) [
+    .if_ 0x0401 (.is (v n%"f") (.lit (.field n%"All")))
+      [.let_ 0x040101 n%"old" (ofEntry n%"All"), .let_ 0x040102 n%"new" (.field (v n%"now") n%"All")]
+      [.let_ 0x040103 n%"old" (ofEntry n%"Enumerable"), .let_ 0x040104 n%"new" (.field (v n%"now") n%"Enumerable")],
+    .if_ 0x0402 (.not (.compare .eq (.prim .listLength [v n%"old"]) (.prim .listLength [v n%"new"]))) [stop 0x040201] [],
+    .let_ 0x0403 n%"i" (.lit (.math 0 1)),
+    .forEach 0x0404 n%"key" (v n%"old") [
+      .if_ 0x040401 (.not (.is (v n%"key") (.index (v n%"new") (v n%"i")))) [stop 0x04040101] [],
+      .set 0x040402 (v n%"i") (.prim .add [v n%"i", .lit (.math 1 1)])]],
+  .forEach 5 n%"before" (slot n%"Behind") [
+    .forEach 0x0501 n%"key" (ofEntry n%"Enumerable") [
+      .if_ 0x050101 (.pred .hasOwnProperty [.field (v n%"before") n%"Object", v n%"key"]) [
+        .if_ 0x05010101 (.not (.contains (.field (v n%"before") n%"All") (v n%"key"))) [stop 0x0501010101] []] []]],
+  .act 6 .append [v n%"entry", slot n%"Behind"],
+  .return_ 7 (ofEntry n%"All")]
+
+/-- A key's turn. It is still there or not, but whether it is enumerable must not have changed. -/
+def propertyForIn : Alg := completing n%"BuiltIns.PropertyForIn" [n%"O", n%"P", n%"iterator"] [
+  .let_ 1 n%"own" (.returnIfAbrupt (.internalMethod (v n%"O") n%"GetOwnProperty" [v n%"P"])),
+  .if_ 2 (.not (.is (v n%"own") undef)) [
+    .let_ 0x0201 n%"entry" (.prim .last [slot n%"Behind"]),
+    .if_ 0x0202 (.contains (ofEntry n%"Enumerable") (v n%"P"))
+      [.let_ 0x020201 n%"was" yes]
+      [.let_ 0x020202 n%"was" no],
+    .if_ 0x0203 (.not (.is (.field (v n%"own") n%"Enumerable") (v n%"was"))) [stop 0x020301] []] [],
+  .return_ 3 (v n%"own")]
+
+/-- The next object of the chain, which has to be the one from the start. -/
+def prototypeForIn : Alg := completing n%"BuiltIns.PrototypeForIn" [n%"O", n%"iterator"] [
+  .let_ 1 n%"prototype" (.returnIfAbrupt (.internalMethod (v n%"O") n%"GetPrototypeOf" [])),
+  .if_ 2 (.pred .isEmpty [slot n%"Ahead"])
+    [.if_ 0x0201 (.not (.is (v n%"prototype") null)) [stop 0x020101] []]
+    [.let_ 0x0202 n%"entry" (.prim .first [slot n%"Ahead"]),
+      .if_ 0x0203 (.not (.is (v n%"prototype") (ofEntry n%"Object"))) [stop 0x020301] []],
+  .return_ 3 (v n%"prototype")]
+
+/-! ### Others -/
 
 /-- A property of an object itself, for somebody who doesn't ask what it inherits. An error can have one of the engine's. -/
 def ownPropertyOf : Alg := completing n%"BuiltIns.OwnPropertyOf" [n%"O", n%"P"] [
@@ -263,20 +348,37 @@ def numberToString : Alg := operation n%"BuiltIns.NumberToString" [n%"x", n%"rad
   stop 4,
   .return_ 5 (.lit (.string u%""))]
 
+/-- Annex B.3.2.1 to B.3.2.3: a function in a block becomes a variable of the function around it as well, unless a declaration in a block between them has its name. Where that one is a
+function, too, V8 and SpiderMonkey make the variable all the same. So two functions in blocks, one inside of the other, must not have one name. -/
+def namesakes : Alg := operation n%"BuiltIns.Namesakes" [n%"f", n%"F"] [
+  .let_ 1 n%"n" (v n%"f"),
+  .repeat_ 2 [
+    .set 0x0201 (v n%"n") (.prim .closest [.list ([n%"Block", n%"CaseBlock", n%"FunctionBody", n%"ScriptBody"].map fun s => .lit (.nonterminal s)), v n%"n"]),
+    .if_ 0x0202 (.or ([n%"FunctionBody", n%"ScriptBody"].map (isInstance n%"n"))) [.return_ 0x020201 undef] [],
+    .let_ 0x0203 n%"declarations" (.sdo n%"LexicallyScopedDeclarations" (v n%"n") []),
+    .if_ 0x0204 (.not (.contains (v n%"declarations") (v n%"f"))) [
+      .forEach 0x020401 n%"d" (v n%"declarations") [
+        .if_ 0x02040101 (.and [.not (.or ([n%"LexicalDeclaration", n%"ClassDeclaration"].map (isInstance n%"d"))), .contains (.sdo n%"BoundNames" (v n%"d") []) (v n%"F")])
+          [stop 0x0204010101] []]] []]]
+where
+  isInstance (x s : Name) : Cond := .pred .isInstanceOf [v x, .lit (.nonterminal s)]
+
 /-- Something else in the place of a step. -/
 inductive Change where
-  /-- A call of an internal method is one of an operation, which gets the object first. -/
-  | method (m to : Name)
+  /-- A call of an internal method is one of an operation, which gets the object first, and some more at the end. -/
+  | method (m to : Name) (more : List Expr := [])
   /-- A call of an operation is one of another operation. -/
   | call (name to : Name)
   /-- Where an error is thrown, the run stops. -/
   | stopsFor (error : Name)
+  /-- A call comes after the step that gives a variable its value. -/
+  | after (x : Name) (e : Expr)
 
 def Change.expr (c : Change) : Expr → Expr
   | .returnIfAbrupt e => .returnIfAbrupt (c.expr e)
   | .internalMethod o m args => match c with
-    | .method m' to => match Nat.beq m m' with
-      | true => .call to (o :: args)
+    | .method m' to more => match Nat.beq m m' with
+      | true => .call to (o :: args ++ more)
       | false => .internalMethod o m args
     | _ => .internalMethod o m args
   | .call a args => match c with
@@ -286,6 +388,13 @@ def Change.expr (c : Change) : Expr → Expr
     | _ => .call a args
   | e => e
 termination_by structural e => e
+
+/-- What comes behind a step. -/
+def Change.behind (c : Change) (s : Notation.Step) : List Notation.Step := match c, s with
+  | .after x e, .let_ p y _ => match Nat.beq x y with
+    | true => [.perform p e]
+    | false => []
+  | _, _ => []
 
 mutual
 def Change.step (c : Change) : Notation.Step → Notation.Step
@@ -307,7 +416,7 @@ def Change.step (c : Change) : Notation.Step → Notation.Step
 termination_by structural s => s
 def Change.steps (c : Change) : List Notation.Step → List Notation.Step
   | [] => []
-  | s :: ss => c.step s :: c.steps ss
+  | s :: ss => c.step s :: (c.behind s ++ c.steps ss)
 termination_by structural ss => ss
 end
 
@@ -321,15 +430,18 @@ def changes : List (Name × List Change) :=
   let enumerable : Change := .method n%"OwnPropertyKeys" enumerableKeys.id
   let own : Change := .method n%"GetOwnProperty" ownPropertyOf.id
   let described : Change := .method n%"GetOwnProperty" askedDescriptorOf.id
+  let named : Change := .after n%"F" (.call namesakes.id [v n%"f", v n%"F"])
   [(n%"GetOwnPropertyKeys", [all]), (n%"%Object.getOwnPropertyDescriptors%", [all]), (n%"%Reflect.ownKeys%", [all]), (n%"Proxy exotic object.[[OwnPropertyKeys]]", [all]),
     (n%"EnumerableOwnProperties", [enumerable]), (n%"CopyDataProperties", [enumerable]), (n%"%Object.assign%", [enumerable]),
-    (n%"%ForInIteratorPrototype.next%", [.method n%"OwnPropertyKeys" keysForIn.id]),
+    (n%"%ForInIteratorPrototype.next%", [.method n%"OwnPropertyKeys" keysForIn.id [v n%"O"], .method n%"GetOwnProperty" propertyForIn.id [v n%"O"],
+      .method n%"GetPrototypeOf" prototypeForIn.id [v n%"O"]]),
     (n%"HasOwnProperty", [own]), (n%"%Object.getOwnPropertyDescriptor%", [described]), (n%"%Reflect.getOwnPropertyDescriptor%", [described]),
     (n%"%Object.prototype.propertyIsEnumerable%", [described]), (n%"Proxy exotic object.[[GetOwnProperty]]", [described]),
     (n%"%Object.defineProperty%", [.call n%"DefinePropertyOrThrow" definePropertyOrThrow.id]),
     (n%"ObjectDefineProperties", [enumerable, .call n%"DefinePropertyOrThrow" definePropertyOrThrow.id]),
     (n%"%Reflect.defineProperty%", [.method n%"DefineOwnProperty" defineOwnPropertyOf.id]),
     (n%"%Number.prototype.toString%", [.call n%"Number::toString" numberToString.id]),
+    (n%"FunctionDeclarationInstantiation", [named]), (n%"GlobalDeclarationInstantiation", [named]), (n%"EvalDeclarationInstantiation", [named]),
     (n%"PerformEval", [.stopsFor n%"SyntaxError"]), (n%"CreateDynamicFunction", [.stopsFor n%"SyntaxError"]), (n%"RegExpInitialize", [.stopsFor n%"SyntaxError"])]
 
 /-- What ES2026 has and not every engine, by the object that has it: V8 has no `Math.sumPrecise`. It is as if it weren't there, so the guard of the object stops a script that asks. -/
@@ -342,13 +454,14 @@ def keyOf : PropertyDef → PropKey
 /-- The program of the language, as far as all engines do what it says. -/
 def asFarAsKnown (P : Notation.Program) : Notation.Program :=
   { P with
-    algs := changes.foldl (fun algs (id, cs) => algs.modify (fun a => cs.foldl (fun a c => c.alg a) a) id) P.algs
+    algs := (changes.foldl (fun algs (id, cs) => algs.modify (fun a => cs.foldl (fun a c => c.alg a) a) id) P.algs).modify
+      (fun a => { a with body := createForInIterator.body }) createForInIterator.id
     intrinsics := lacking.foldl (fun os (id, names) => os.modify (fun o =>
       { o with properties := o.properties.filter fun p => !names.any fun s => decide (keyOf p = .string s) }) id) P.intrinsics }
 
 /-- The algorithms that come to those of a page. -/
 def algs : List Alg := [guard, isInTheChain, isUnknown, ordinary.guardedGetOwnProperty, ordinary.guardedSet, ordinary.guardedDefineOwnProperty, array.guardedDefineOwnProperty,
   string.guardedGetOwnProperty, string.guardedSet, string.guardedDefineOwnProperty, getOwnPropertyOfErrors, setOfErrors, getOwnPropertyOfFunctions, allOwnKeys, enumerableKeys,
-  keysForIn, ownPropertyOf, descriptorOf, askedDescriptorOf, definePropertyOrThrow, defineOwnPropertyOf, numberToString]
+  entryForIn, chainForIn, keysForIn, propertyForIn, prototypeForIn, ownPropertyOf, descriptorOf, askedDescriptorOf, definePropertyOrThrow, defineOwnPropertyOf, numberToString, namesakes]
 
 end Minify.BuiltIns

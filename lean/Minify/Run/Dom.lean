@@ -98,6 +98,9 @@ def setOfTheWindow : Alg := BuiltIns.completing n%"Dom.SetOfTheWindow" [n%"O", n
     .return_ 0x0201 (.returnIfAbrupt (.call n%"CreateDataProperty" [v n%"O", v n%"P", v n%"V"]))] [],
   .return_ 3 (.returnIfAbrupt (.call n%"OrdinarySetWithOwnDescriptor" [v n%"O", v n%"P", v n%"V", v n%"Receiver", v n%"own"]))]
 
+/-- [[SetPrototypeOf]] of the window. In a browser its prototype can't be changed. -/
+def setPrototypeOfTheWindow : Alg := BuiltIns.completing n%"Dom.SetPrototypeOfTheWindow" [n%"O", n%"V"] [Page.stop 1, .return_ 2 no]
+
 def guardObject (p : StepPath) (o : Expr) : List Notation.Step := BuiltIns.setMethods p o [(n%"GetOwnProperty", getOwnProperty), (n%"OwnPropertyKeys", ownPropertyKeys)]
 
 /-- `Dom.Guard ( _realm_ )`: what the IDL has made for its interfaces and namespaces stops where a script asks it for more, and so do the built-in objects (`BuiltIns`). -/
@@ -109,7 +112,8 @@ def guardAll : Alg := operation n%"Dom.Guard" [n%"realm"] ([
   .forEach 3 n%"namespace" (.prim .listConcat [.call n%"NamespacesExposedIn" [v n%"realm"], .call n%"CallbackInterfacesWithConstants" [v n%"realm"]]) ([
     .let_ 0x0301 n%"object" (.mustBeNormal (.call n%"Get" [v n%"global", .field (v n%"namespace") n%"identifier"]))] ++ guardObject 0x0302 (v n%"object")),
   .perform 4 (.call n%"BuiltIns.Guard" [v n%"realm"])] ++
-  BuiltIns.setMethods 5 (v n%"global") [(n%"GetOwnProperty", getOwnPropertyOfTheWindow), (n%"OwnPropertyKeys", ownPropertyKeys), (n%"Set", setOfTheWindow)] ++ [
+  BuiltIns.setMethods 5 (v n%"global") [(n%"GetOwnProperty", getOwnPropertyOfTheWindow), (n%"OwnPropertyKeys", ownPropertyKeys), (n%"Set", setOfTheWindow),
+    (n%"SetPrototypeOf", setPrototypeOfTheWindow)] ++ [
   .return_ 6 unused])
 
 /-- Steps that answer here although they can't know: what depends on where the page is, and when, and the words of an engine. They are left out, so a run stops there. -/
@@ -246,7 +250,8 @@ def ofTheShell : List Name := [n%"Idl.NewRealm", n%"Idl.GiveADocument", n%"Idl.G
 
 def page : Notation.Program where
   algs := .ofEntries ((Run.Interfaces.shell.algs.toList.filter fun (id, _) => ofTheShell.contains id) ++
-    (BuiltIns.algs ++ [openAlg, visitAlg, click, runTheScript, makeTheTree, guardAll, getOwnProperty, ownPropertyKeys, getOwnPropertyOfTheWindow, setOfTheWindow, reportAnException, thrownText,
+    (BuiltIns.algs ++ [openAlg, visitAlg, click, runTheScript, makeTheTree, guardAll, getOwnProperty, ownPropertyKeys, getOwnPropertyOfTheWindow, setOfTheWindow, setPrototypeOfTheWindow, reportAnException,
+      thrownText,
       itself n%"get Window.window", itself n%"get Window.self", itself n%"get Window.frames",
       noBehaviorOfHTML n%"activation behavior of html", noBehaviorOfHTML n%"legacy-pre-activation behavior of html",
       noBehaviorOfHTML n%"legacy-canceled-activation behavior of html",

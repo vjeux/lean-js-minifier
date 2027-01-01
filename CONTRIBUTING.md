@@ -18,6 +18,7 @@ Write in the issue that you begin, so that nobody else does the same work. If yo
 - **The comparisons answer as their names say:** `lake exe minify-check click tests/click/counter.js tests/click/counter/*.js` and the same for the other scripts in `tests/click`. A file that begins with `same` has to pass, and one that begins with `other` must not. A change of the check brings a pair of such files. `lake exe minify-check page` does the same for the scripts in `tests/page`, which only print.
 - **The output does at most an eighth more work than the input:** `lake exe minify-check work tests/click/shapes/three-steps.js tests/click/shapes/three-steps/*.js` (spec 040 FR6).
 - **What a page can't know stops the run:** `lake exe minify-check browser tests/browser/*.js`.
+- **Where an engine does something else than the page is written down:** `lake exe minify-check engines tests/engines.md .lake/packages/lean-web/tests/profiles .lake/packages/lean-web/crates/differential/src/prelude.js`. It takes a minute, and fails for a wrong answer without a line in [tests/engines.md](tests/engines.md) and for a line without a wrong answer.
 - **Nothing is tuned to the samples.** No text of a sample in the code, and numbers for a few scripts of another shape, too.
 - **The specs and the README go along,** with the sizes where they change, also the ones that got worse.
 - **No scripts.** Every tool is a Lean program of the package.
