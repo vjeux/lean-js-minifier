@@ -409,4 +409,42 @@ theorem hostReferences_alike (h : Fills M F R) (isRequested : Value M) :
 
 end
 
+/-- `#garbageToTake` when some values are not known. A choice names what it takes by the addresses, and those differ between the two runs: so this one answers where there is
+nothing to take, and nothing can be chosen then but nothing. -/
+def garbageToTake (garbage : Value M) : Host.Op M (Web.State M) := fun step σ s => match (match garbage with | .list r => (M.elems σ r).isEmpty | _ => false) with
+  | true => Host.garbageToTake garbage step σ s
+  | false => .stop (.unsupported n%"#unknown")
+
+theorem garbageToTake_alike {O : Outside → Outside → Prop} {s t : Web.State M} (h : Fills M F R) (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat) (garbage : Value M) :
+    AnswersAlike id F R (PageFilled F O) (garbageToTake garbage k σ s) (Host.garbageToTake (F.val garbage) k' τ t) := by
+  unfold garbageToTake
+  cases garbage with
+  | list r =>
+    dsimp only
+    cases he : (M.elems σ r).isEmpty with
+    | false => exact .stop
+    | true =>
+      have he := List.isEmpty_iff.1 he
+      have h₁ : Host.addressesIn σ (.list r) = [] := by show Val.refsOfList (M.elems σ r) = []; rw [he]; rfl
+      have h₂ : Host.addressesIn τ (.list (F.addr r)) = [] := by show Val.refsOfList (M.elems τ (F.addr r)) = []; rw [h.elems r hR, he]; rfl
+      obtain ⟨h₃, h₄⟩ := (list_makes h []).made hR
+      simp only [Filling.val, Host.garbageToTake, h₁, h₂]
+      refine .choose fun ch => ?_
+      cases ch with
+      | collect objs => cases objs with
+        | nil =>
+          have nothing (vs : List (Value M)) : Host.collected vs (.collect []) = [] := by
+            show vs.filter (fun v => v.refs.any fun r => false) = []
+            rw [List.filter_eq_nil_iff]
+            intro v _
+            simp
+          refine .inr ⟨(Web.Bindings.list [] σ).1, (Web.Bindings.list [] σ).2, (Web.Bindings.list [] τ).2, s, t, ?_, ?_, h₄, hh⟩
+          · show some (Val.list _, M.setElems _ _ (Host.collected _ (.collect [])), s) = some _
+            rw [nothing]; rfl
+          · show some (Val.list _, M.setElems _ _ (Host.collected _ (.collect [])), t) = some _
+            rw [nothing, ← h₃]; rfl
+        | cons => exact .inl ⟨rfl, rfl⟩
+      | _ => exact .inl ⟨rfl, rfl⟩
+  | _ => exact .stop
+
 end Facts
