@@ -219,7 +219,7 @@ def Unknown.wider (u : Unknown) (limit : Nat) (list : List Content) (K : Knowled
       | some n => pure (some (some n, [v]))
       | none =>
         if isUnknown v || list.any fun c => decide (c.scalars[i]! ≠ v) then
-          let values := v :: list.map fun c => c.scalars[i]!
+          let values := (list.map fun c => c.scalars[i]!) ++ [v]
           if isUnknown v || values.eraseDups.length > limit then pure (some (none, values)) else pure none
         else pure none
     if let some key := key then
