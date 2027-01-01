@@ -198,8 +198,8 @@ def declarations (vars : List String) (body : List Stmt) : List Declared := Id.r
           | _ => out := ⟨[], k, first ++ [decl] ++ rebuild (es.drop j)⟩ :: out
   return out
 
-/-- The shortest way to declare the variables of a function. -/
-def placed (ss : List Stmt) : List Stmt :=
+/-- The shortest way to declare the variables of a function. Without `inLoops` none is declared in the head of a loop. -/
+def placed (ss : List Stmt) (inLoops : Bool := true) : List Stmt :=
   let directives := ss.takeWhile (· matches .directive _)
   let (vars, body) := variablesOf (ss.drop directives.length)
   if vars.isEmpty then ss else
@@ -222,7 +222,8 @@ where
       if d.place ≥ body.length then inside d.front + all - end_ + last
       else if d.place + 1 == body.length then inside d.front + all - end_ + sizeOfStmts d.new
       else inside d.front + all - sizes[d.place]! + inside d.new - end_ + last
-    let best := (declarations vars body).foldl (init := none) fun (best : Option (Nat × Declared)) d =>
+    let ways := if inLoops then declarations vars body else (declarations vars body).filter fun d => !d.new.any (· matches .for_ (some (.decl ..)) .. | .forIn (.decl ..) .. | .forOf _ (.decl ..) ..)
+    let best := ways.foldl (init := none) fun (best : Option (Nat × Declared)) d =>
       let n := sizeWith d
       if best.any (·.1 ≤ n) then best else some (n, d)
     match best with
@@ -260,13 +261,23 @@ partial def placeStmt (s : Stmt) : Stmt :=
   | s => (placeVisit ()).inStmt s
 end
 
-/-- A script with its final names as it is printed. When there is a list `declared`, only these of its variables are declared, and an assignment makes each of the others.
--/
-def finished (ss : Script) (templates : Bool := true) (declared : Option (List String) := none) : Script :=
+/-- How the variables of the script are made. -/
+inductive MadeBy where
+  | var
+  /-- As short as `var`, and faster, since such a variable is no property of the global object. But nobody can ask for one before it's declared, and a loop has its own.
+  -/
+  | let_
+  /-- By their first assignments, but for these, which are declared. -/
+  | assignments (declared : List String)
+deriving BEq, Hashable, Inhabited
+
+/-- A script with its final names as it is printed. -/
+def finished (ss : Script) (templates : Bool := true) (how : MadeBy := .var) : Script :=
   let ss := (ss.map (formVisit templates).inStmt).map placeStmt
-  match declared with
-  | none => placed ss
-  | some xs =>
+  match how with
+  | .var => placed ss
+  | .let_ => (placed ss (inLoops := false)).map fun | .decl .var ds => .decl .let_ ds | s => s
+  | .assignments xs =>
     -- Strict code can't do that.
     if ss.any (· matches .directive _) then placed ss else
     let (vars, body) := variablesOf ss

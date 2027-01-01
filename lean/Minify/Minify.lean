@@ -1,5 +1,6 @@
 import Minify.Run.Page
 import Minify.Search.Best
+import Minify.Search.Work
 
 /-!
 # The minifier and its theorem
@@ -21,20 +22,28 @@ open Facts (Source)
 /-- The same for a script of some length, and for its shorter forms: a longer one has more to do. -/
 @[irreducible] def budgetFor (src : Source) : Nat := budget + 10000 * src.length
 
-/-- The minifier. The script itself runs once. When one of its runs doesn't end, or asks for a choice, nothing is tried. -/
-def minify (src : Source) : Source :=
+/-- How many steps a script takes on that page, in the engine of the first browser. -/
+def stepsOf (budget : Nat) : Source → List Nat := Search.stepsOf (Page.page .v8) budget (fun _ => .userEvent (.click "")) 0
+
+/-- The minifier. The script itself runs once. When one of its runs doesn't end, or asks for a choice, nothing is tried. `work` says how much the output may do. -/
+def minify (src : Source) (work : Search.Work := {}) : Source :=
+  let given := work.count (stepsOf (budgetFor src)) src
   let seen := Page.results (budgetFor src) src
   match seen.all Option.isSome with
-  | true => (Search.best .print (fun out => Page.agree seen (Page.results (budgetFor src) out)) (seen.headD none) src).val
+  | true =>
+    let is (out : Source) : Bool :=
+      let own := work.count (stepsOf (budgetFor src)) out
+      Page.agree seen (Page.results (budgetFor src) out) && work.allows given own
+    (Search.best .print is (seen.headD none) src work).val
   | false => src
 
 /-- spec 001 FR2: the script comes out as it is, or as one that can stand for it on that page: in the engine of each browser and for every list of choices
 the output shows what the input shows, in the same order, and ends in the same way, and no run of either ends because the model gives up. -/
-theorem minify_correct (src : Source) : minify src = src ∨ Page.Same src (minify src) := by
+theorem minify_correct (src : Source) (work : Search.Work := {}) : minify src work = src ∨ Page.Same src (minify src work) := by
   unfold minify
   simp only
   split
-  · exact (Search.best .print (fun out => Page.agree (Page.results (budgetFor src) src) (Page.results (budgetFor src) out)) ((Page.results (budgetFor src) src).headD none) src).property.imp id Page.check_sound
+  · exact (Search.best .print _ ((Page.results (budgetFor src) src).headD none) src work).property.imp id fun h => Page.check_sound (Bool.and_eq_true_iff.1 h).1
   · exact .inl rfl
 
 end Minify

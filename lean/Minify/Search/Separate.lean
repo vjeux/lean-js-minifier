@@ -72,17 +72,18 @@ structure Solved where
 
 /-- What the search finds for a part. It doesn't look for long where the answers are much shorter. `work` is how many steps all
 runs together may take. -/
-def solved (effort : Effort) (work fuel : Nat) (answers : Bool) (p : Piece) : Option Solved :=
+def solved (effort : Effort) (work fuel : Nat) (limit : Work) (answers : Bool) (p : Piece) : Option Solved :=
   liberties.findSome? fun lib => do
-    let g : Goal := { page := .print, lib, want := p.want, fuel, effort }
+    let g : Goal := { page := .print, lib, want := p.want, fuel, effort, work := limit, length := (print p.script).length }
     let naming : Naming := { properties := .only (ownNames g (resolve p.script).1) }
-    let first ← g.try_ naming 1000000000 p.script
+    let (g, first) ← g.start naming p.script
+    let lib := g.lib
     let first := if first.size < large then first else swept g naming first
     let most := if answers then p.printed.getD 500000000 * 2 else 1000000000
     let (_, trace) := explore g naming (min (work / (p.want.used + 1000)) g.limit) first [] most
     let best := trace.headD first
     let tree := withNames lib naming best.script
-    return { tree, size := best.size, early := (Quick.run .print fuel (finalTree { lib with loose := true } tree)).early.toList }
+    return { tree, size := best.size, early := (Quick.run .print fuel (finished tree (how := .assignments []))).early.toList }
 
 /-- The whole from its parts. Where a part is shorter as its answers, those that follow on each other are printed together. -/
 def assembled (answers : Bool) (ps : List (Piece × Solved)) : Script :=
@@ -121,7 +122,7 @@ where
     let rec go : List Piece → List (Piece × Solved)
       | [] => []
       | p :: ps =>
-        let found := ((p :: ps.take 7).map fun p => Task.spawn fun _ => match solved effort work (fuelOf p) answers p with
+        let found := ((p :: ps.take 7).map fun p => Task.spawn fun _ => match solved effort work (fuelOf p) g.work answers p with
           | some s => (p, s)
           | none => (p, { tree := p.script, size := (print p.script).length })).map Task.get
         found ++ go (ps.drop 7)
