@@ -4,7 +4,8 @@ import Ecma.Machine.Step
 # What is computed of unknowns
 
 The operations whose result can stay unknown: the sum of some number and 1 is some number, too, and two runs that add the same have the same one. `Op.value` says what each
-gives for values that are known (spec 025 FR4).
+gives for values that are known (spec 025 FR4). Some are conditions, such as whether that number is less than 10: they give a Boolean, and a run with unknowns is done once for each
+answer (`Facts.Cases`, spec 025 FR6).
 -/
 
 namespace Facts
@@ -19,7 +20,20 @@ inductive Op where
   | text
   /-- the concatenation of some Strings (§6.1.4) -/
   | concat
+  /-- whether a Number is *NaN* -/
+  | isNaN
+  /-- whether a Number is less than another one (§6.1.6.1.12), and not when one of them is *NaN*; or whether a String comes before another one (§7.2.12) -/
+  | less
+  /-- whether two Numbers or two Strings are the same, for one of the operations of §7.2 that say it -/
+  | same (how : Sameness)
+  /-- ToBoolean (§7.1.2) -/
+  | truth
 deriving DecidableEq, Repr
+
+/-- All of them, for whoever looks for one. -/
+def Op.all : List Op := [.sum, .text, .concat, .isNaN, .less, .same .type, .same .value, .same .valueZero, .same .strict, .truth]
+
+theorem Op.mem_all (op : Op) : op ∈ Op.all := by rcases op with _ | _ | _ | _ | _ | how | _ <;> first | (cases how <;> decide) | decide
 
 variable {M : Model}
 
@@ -57,11 +71,26 @@ def strings : List (Value M) → Option (List M.Str)
   | .str s :: vs => (strings vs).map (s :: ·)
   | _ => none
 
+/-- Whether some code units come before others (§7.2.12, step 3): by the first that differ, or because there are less of them. -/
+def unitsLess : List Nat → List Nat → Bool
+  | _, [] => false
+  | [], _ :: _ => true
+  | u :: us, v :: vs => match Nat.blt u v, Nat.blt v u with
+    | true, _ => true
+    | false, true => false
+    | false, false => unitsLess us vs
+
 /-- What an operation gives. -/
 def Op.value : Op → List (Value M) → Option (Value M)
   | .sum, [.num x, .num y] => some (.num (M.numAdd x y))
   | .text, [.num x] => some (.str (M.strOfUnits (numberUnits x)))
   | .concat, vs => (strings vs).map fun ss => .str (Prim.concatAll 64 ss)
+  | .isNaN, [.num x] => some (.bool (M.numIs x M.numNaN))
+  | .less, [.num x, .num y] => some (.bool (M.numLt x y))
+  | .less, [.str s, .str t] => some (.bool (unitsLess (M.strUnits s) (M.strUnits t)))
+  | .same how, [v, w] => some (.bool (compared how v w))
+  | .truth, [.num x] => some (.bool (!(isZero x || M.numIs x M.numNaN)))
+  | .truth, [.str s] => some (.bool (!(M.strUnits s).isEmpty))
   | _, _ => none
 
 end Facts

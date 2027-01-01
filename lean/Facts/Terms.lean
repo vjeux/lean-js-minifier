@@ -83,6 +83,7 @@ theorem Op.shape_sound {op : Op} {ss : List Shape} {vs : List (Value M)} {s : Sh
     refine ⟨.str (Prim.concatAll 64 ts), by simp only [Op.value, hts, Option.map_some], .string _ ?_⟩
     rw [M.laws.strLength_eq, EcmaEngine.StringCorrect.concatAll_units]
     exact hl
+  | isNaN | less | same | truth => cases hs
 
 theorem Shape.Has.isLanguageValue {s : Shape} {v : Value M} (h : s.Has v) : v.isLanguageValue = true := by cases h <;> rfl
 
@@ -143,8 +144,13 @@ def Filling.also (F : Filling M.toSorts) (t : Term M.toSorts) : Filling M.toSort
 
 def Filling.withTerms (F : Filling M.toSorts) (ts : List (Term M.toSorts)) : Filling M.toSorts := ts.foldl Filling.also F
 
+/-- Whether the unknowns alone say what a filling makes of a value: of an unknown, a Number, a String or a Boolean. -/
+def Knowledge.settled (K : Knowledge M.toSorts) : Value M → Bool
+  | .bool _ => true
+  | v => (K.shapeOf v).isSome
+
 /-- What is made has arguments of which something is known, and so has the result. -/
-def Knowledge.Closed (K : Knowledge M.toSorts) : Prop := ∀ op vs v, K.make op vs = some v → (K.shapesOf vs).isSome = true ∧ (K.shapeOf v).isSome = true
+def Knowledge.Closed (K : Knowledge M.toSorts) : Prop := ∀ op vs v, K.make op vs = some v → (K.shapesOf vs).isSome = true ∧ K.settled v = true
 
 variable {F G : Filling M.toSorts} {K : Knowledge M.toSorts}
 
@@ -163,9 +169,16 @@ theorem shapesOf_have (hF : F.Knows K) : ∀ {vs : List (Value M)} {ss : List Sh
     · next s ts hs hts => cases h; exact .cons (shapeOf_has hF hs) (shapesOf_have hF hts)
     · cases h
 
+theorem settled_iff {v : Value M} : K.settled v = true ↔ (∃ b, v = .bool b) ∨ (K.shapeOf v).isSome = true := by
+  cases v <;> first
+    | exact ⟨fun _ => .inl ⟨_, rfl⟩, fun _ => rfl⟩
+    | exact ⟨.inr, fun h => h.resolve_left nofun⟩
+
+theorem settled_of {v : Value M} {s : Shape} (h : K.shapeOf v = some s) : K.settled v = true := settled_iff.2 (.inr (by rw [h]; rfl))
+
 /-- Two fillings that say the same of the unknowns of `K` give the same for a value of which something is known. -/
 theorem shapeOf_val (hu : ∀ r, (K.shape r).isSome = true → F.unknown r = G.unknown r) (hk : ∀ r, (K.shape r).isSome = true → F.unknown r ≠ none) {v : Value M}
-    (h : (K.shapeOf v).isSome = true) : F.val v = G.val v := by
+    (h : K.settled v = true) : F.val v = G.val v := by
   cases v <;> first
     | (cases h; done)
     | rfl
@@ -182,7 +195,7 @@ theorem shapesOf_map (hu : ∀ r, (K.shape r).isSome = true → F.unknown r = G.
     unfold Knowledge.shapesOf at h
     split at h
     · next s ts hs hts =>
-      rw [List.map_cons, List.map_cons, shapeOf_val hu hk (by rw [hs]; rfl), shapesOf_map hu hk (by rw [hts]; rfl)]
+      rw [List.map_cons, List.map_cons, shapeOf_val hu hk (settled_of hs), shapesOf_map hu hk (by rw [hts]; rfl)]
     · cases h
 
 theorem Filling.Knows.unknown_ne (hF : F.Knows K) (r : Ref) (h : (K.shape r).isSome = true) : F.unknown r ≠ none := by
@@ -201,6 +214,11 @@ theorem shapeOf_also {t : Term M.toSorts} {v : Value M} (h : (K.shapeOf v).isSom
        split
        · rfl
        · exact h)
+
+theorem settled_also {t : Term M.toSorts} {v : Value M} (h : K.settled v = true) : (K.also t).settled v = true := by
+  rcases settled_iff.1 h with ⟨b, rfl⟩ | h
+  · rfl
+  · exact settled_iff.2 (.inr (shapeOf_also h))
 
 theorem shapesOf_also {t : Term M.toSorts} : ∀ {vs : List (Value M)}, (K.shapesOf vs).isSome = true → ((K.also t).shapesOf vs).isSome = true
   | [], _ => rfl
@@ -233,7 +251,7 @@ theorem Filling.Knows.also (hF : F.Knows K) (hK : K.Closed) {t : Term M.toSorts}
     have ne : ¬ (r : Nat) = t.ref := by rintro e; rw [show r = t.ref from e, new] at h; cases h
     exact (ite_eq_right ne).symm
   have here : (F.also t).unknown t.ref = some l := (ite_eq_left rfl).trans hl
-  have val {v : Value M} (h : (K.shapeOf v).isSome = true) : F.val v = (F.also t).val v := shapeOf_val other hF.unknown_ne h
+  have val {v : Value M} (h : K.settled v = true) : F.val v = (F.also t).val v := shapeOf_val other hF.unknown_ne h
   have vals {vs : List (Value M)} (h : (K.shapesOf vs).isSome = true) : vs.map F.val = vs.map (F.also t).val := shapesOf_map other hF.unknown_ne h
   refine ⟨⟨fun r hr => ?_, fun r s hr => ?_, fun op vs v w hm hv => ?_⟩, fun op vs v hm => ?_⟩
   · have hr : (if (r : Nat) = t.ref then some t.shape else K.shape r) = none := hr
@@ -267,7 +285,7 @@ theorem Filling.Knows.also (hF : F.Knows K) (hK : K.Closed) {t : Term M.toSorts}
       show (if (t.ref : Nat) = t.ref then some t.shape else _).isSome = true
       rw [ite_eq_left rfl]; rfl
     · have hc := hK op vs v hm
-      exact ⟨shapesOf_also hc.1, shapeOf_also hc.2⟩
+      exact ⟨shapesOf_also hc.1, settled_also hc.2⟩
 
 /-- spec 025 FR4: the values of the free unknowns give the values of all terms. -/
 theorem Filling.Knows.withTerms : ∀ {ts : List (Term M.toSorts)} {F : Filling M.toSorts} {K K' : Knowledge M.toSorts}, F.Knows K → K.Closed → K.withTerms ts = some K' →
@@ -436,7 +454,7 @@ theorem values_same (hF : F.Knows K) (h : F.unknown = G.unknown) : ∀ {us : Lis
     refine congrArg (· :: _) (LanguageValue.same (shapeOf_val (fun r _ => congrFun h r) hF.unknown_ne ?_))
     have h₁ := h'.1
     split at h₁
-    · next s hs => rw [hs]; rfl
+    · next s hs => exact settled_of hs
     · cases h₁
 
 end Facts

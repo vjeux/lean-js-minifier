@@ -224,14 +224,11 @@ def solveState (a b : State) : Solves Unit := do
 
 /-! ## Terms -/
 
-def code : Op → Nat
-  | .sum => termBase
-  | .text => termBase + 1
-  | .concat => termBase + 2
+def code (op : Op) : Nat := termBase + Op.all.idxOf op
 
 /-- An operation and its arguments in a value, where no Symbol stands for it yet. -/
 partial def asked? : Val sorts → Option (Op × List (Val sorts))
-  | .closure a vs => [Op.sum, .text, .concat].findSome? fun op => if a == code op then some (op, vs) else none
+  | .closure a vs => Op.all.findSome? fun op => if a == code op then some (op, vs) else none
   | .completion _ v w => asked? v <|> asked? w
   | _ => none
 
