@@ -99,7 +99,8 @@ def minify (W : Pages) (src : Source) (work : Search.Work := {}) : Source :=
     let is (out : Source) : Bool :=
       let own := work.count (W.stepsOf (budgetFor src) events) out
       agrees loaded out && work.allows given own
-    (Search.best W.quick is none src work).val
+    -- Only a page that ends is looked at by its parts.
+    (Search.best W.quick (fun _ => ()) (fun _ => is) () none src work).val
   | false => src
 
 /-- spec 001 FR2: the script comes out as it is, or as one that can stand for it on the page, whatever the visitor does and however often. -/
@@ -107,7 +108,7 @@ theorem minify_correct (W : Pages) (src : Source) (work : Search.Work := {}) : W
   unfold minify
   simp only
   split
-  · exact (Search.best W.quick _ none src work).property.imp id fun h => agrees_sound (Bool.and_eq_true_iff.1 h).1
+  · exact (Search.best W.quick _ _ () none src work).property.imp id fun h => agrees_sound (Bool.and_eq_true_iff.1 h).1
   · exact .inl rfl
 
 end Pages

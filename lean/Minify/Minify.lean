@@ -25,16 +25,29 @@ open Facts (Source)
 /-- How many steps a script takes on that page, in the engine of the first browser. -/
 def stepsOf (budget : Nat) : Source → List Nat := Search.stepsOf (Page.page .v8) budget (fun _ => .userEvent (.click "")) 0
 
+/-- What the check needs of a script that others are compared with: how long their runs may be, what it shows in each engine, and its steps. -/
+structure Given where
+  budget : Nat
+  seen : List (Option Shown)
+  steps : Task (List Nat)
+
+def Given.of (work : Search.Work) (src : Source) : Given :=
+  let budget := budgetFor src
+  { budget, steps := work.count (stepsOf budget) src, seen := Page.results budget src }
+
+/-- Whether a script shows the same as that one, and doesn't do much more. -/
+def passes (work : Search.Work) (g : Given) (out : Source) : Bool :=
+  let own := work.count (stepsOf g.budget) out
+  Page.agree g.seen (Page.results g.budget out) && work.allows g.steps own
+
+theorem passes_sound {work : Search.Work} {src out : Source} (h : passes work (Given.of work src) out = true) : Page.Same src out :=
+  Page.check_sound (budget := budgetFor src) (Bool.and_eq_true_iff.1 h).1
+
 /-- The minifier. The script itself runs once. When one of its runs doesn't end, or asks for a choice, nothing is tried. `work` says how much the output may do. -/
 def minify (src : Source) (work : Search.Work := {}) : Source :=
-  let given := work.count (stepsOf (budgetFor src)) src
-  let seen := Page.results (budgetFor src) src
-  match seen.all Option.isSome with
-  | true =>
-    let is (out : Source) : Bool :=
-      let own := work.count (stepsOf (budgetFor src)) out
-      Page.agree seen (Page.results (budgetFor src) out) && work.allows given own
-    (Search.best .print is (seen.headD none) src work).val
+  let g := Given.of work src
+  match g.seen.all Option.isSome with
+  | true => (Search.best .print (Given.of work) (passes work) g (g.seen.headD none) src work).val
   | false => src
 
 /-- spec 001 FR2: the script comes out as it is, or as one that can stand for it on that page: in the engine of each browser and for every list of choices
@@ -43,7 +56,7 @@ theorem minify_correct (src : Source) (work : Search.Work := {}) : minify src wo
   unfold minify
   simp only
   split
-  · exact (Search.best .print _ ((Page.results (budgetFor src) src).headD none) src work).property.imp id fun h => Page.check_sound (Bool.and_eq_true_iff.1 h).1
+  · exact (Search.best .print (Given.of work) (passes work) (Given.of work src) _ src work).property.imp id passes_sound
   · exact .inl rfl
 
 end Minify
