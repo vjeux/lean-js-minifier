@@ -62,16 +62,16 @@ def bestOf (g : Goal) (naming : Naming) (most : Nat) (vs : List Variant) : Optio
     if g.accepts ss then (g.try_ naming most ss).map fun c => { c with how := some how } else none
   (tasks.filterMap Task.get).foldl (fun (best : Option Candidate) c => if best.any (·.size ≤ c.size) then best else some c) none
 
-/-- How many clicks a page is looked at: if what it shows comes again and again, long enough to see that twice. -/
-def clicksFor (view : Script) : Nat :=
+/-- How many clicks a page is looked at, and after how many what it shows comes again: if it does, long enough to see that twice. -/
+def visitFor (view : Script) : Quick.Page :=
   let shown := (Quick.run (.button 64) 20000000 view).shown.toList
   let rounds := (shown.splitBy fun _ b => b != "\x00click").toArray
   let n := rounds.size
   let isPeriod (from_ p : Nat) : Bool := (List.range (n - p - from_)).all fun i => rounds[from_ + i]! == rounds[from_ + i + p]!
   let found := (List.range 21).findSome? fun p => if p == 0 then none else (List.range 8).findSome? fun t => if t + 2 * p < n && isPeriod (t + 1) p then some (t, p) else none
   match found with
-  | some (t, p) => max 8 (t + 2 * p + 2)
-  | none => 12
+  | some (t, p) => .button (max 8 (t + 2 * p + 2)) p
+  | none => .button 12
 
 /-- The literal of a value. -/
 def literalOf : Quick.Value → Option Expr

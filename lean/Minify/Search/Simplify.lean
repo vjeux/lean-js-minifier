@@ -972,8 +972,8 @@ partial def func (c : Ctx) (f : Func) (silent : Bool) (most : Option Nat) : S Fu
     | body => body
   let bound := slotNames params ++ (rest.map patternNames).getD []
   let vars := (vars ++ added).eraseDups.filter fun x => !bound.contains x && occursIn x body + occurs x (.func { f with params, rest, body := [] }) > 0
-  -- Variables can be parameters that nobody gives a value.
-  let asParams := rest.isNone && !vars.isEmpty && !(f.body.any (· matches .directive _)) && most != some 1000 &&
+  -- Variables can be parameters that nobody gives a value. Where a function looks at its arguments, these would change with the variable.
+  let asParams := rest.isNone && !vars.isEmpty && !(f.body.any (· matches .directive _)) && most != some 1000 && !(!f.arrow && looksAtArguments f) &&
     (c.lib.parameters || most.any (· ≤ params.length))
   -- Parameters at the end that nobody needs, and variables that are parameters already.
   let isUsed (p : Slot) : Bool := match p with

@@ -83,10 +83,10 @@ def best (page : Quick.Page) (is : Source → Bool) (shown : Option Shown) (src 
     firstOf printers
     let some (_, view) := viewOfSource src | return ()
     let page := match page with
-      | .button _ => .button (clicksFor view)
+      | .button .. => visitFor view
       | p => p
     let want := Quick.run page 20000000 view
-    let isKnown := (want.ending matches .normal | .threw _) && (match page with | .print => linesOf shown == some want.shown.toList | .button _ => true)
+    let isKnown := (want.ending matches .normal | .threw _) && (match page with | .print => linesOf shown == some want.shown.toList | .button .. => true)
     if isKnown then
       for lib in liberties do
         let g : Goal := { page, lib, want, fuel := want.used * 2 + 1000 }

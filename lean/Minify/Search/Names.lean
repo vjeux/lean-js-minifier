@@ -229,6 +229,9 @@ def resolve (ss : Script) : Script × Scopes :=
   let free := (Resolve.script ss {}).2.free
   Resolve.script ss (.ofList free.keys)
 
+/-- Whether a function, or an arrow function in it, looks at the function's `arguments`. -/
+def looksAtArguments (f : Func) : Bool := (Resolve.script [.expr (.func { f with arrow := false })] {}).2.free.contains "arguments"
+
 /-! ## Other names for variables -/
 
 mutual

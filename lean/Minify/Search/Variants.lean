@@ -370,7 +370,8 @@ def changeOf (e x : Expr) : Change :=
   | _, _ => .part e x
 
 mutual
-/-- The script with one change in an expression, in all ways. `put` gives the script with something else in the expression's place, so what isn't changed is there only once. -/
+/-- The script with one change in an expression, in all ways. `put` gives the script with something else in the expression's place, so what isn't changed is there only
+once. -/
 partial def varyExpr (put : Expr → Script) (e : Expr) : StateM (Array Variant) Unit := do
   for x in otherExprs e do modify (·.push (changeOf e x, fun _ => put x))
   for (p, other) in (holes.inExpr e).parts do varyPart (fun x => put (other x)) p

@@ -1,4 +1,4 @@
-import Minify.Search.Names
+import Minify.Search.Usage
 import Minify.Search.Quick.Natives
 
 /-!
@@ -849,7 +849,11 @@ partial def function (p : Place σ) (f : Func) (isDerived : Bool) : M σ (FuncCo
   let bound := slotNames f.params ++ (f.rest.map patternNames).getD []
   let lexical := lexicalNames f.body
   let strict := p.strict || f.body.any fun | .directive t => t.drop 1 |>.dropLast |> (· == Source.ofString "use strict") | _ => false
-  let usesArguments := !f.arrow && occursArguments f
+  let usesArguments := !f.arrow && looksAtArguments f
+  -- Where the code isn't strict, `arguments[0]` and the first parameter are one place. So a parameter that changes would change that, too.
+  let isLinked := usesArguments && !strict && f.rest.isNone && f.params.all fun | .slot (.target (.name _)) none => true | _ => false
+  let usage := if isLinked then Usage.ofScript f.body else {}
+  let changing := if isLinked then (slotNames f.params).zipIdx.filterMap fun (x, i) => if usage.writesOf x + usage.updatesOf x > 0 then some i else none else []
   let names := bound ++ varNames f.body ++ lexical ++ (if usesArguments then ["arguments"] else [])
   let q := { p.enter names (constsOf f.body) !f.arrow with strict, isDerived }
   let scope := q.scopes.headD {}
@@ -875,6 +879,7 @@ partial def function (p : Place σ) (f : Func) (isDerived : Bool) : M σ (FuncCo
       for h : i in [0:slots.size] do
         if h' : i < args.size then fr := fr.set! slots[i] (match args[i] with | .none => .undef | v => v)
     let env := (← w.push fr) :: env
+    if changing.any (· < args.size) then unknown "arguments that change with a parameter"
     if usesArguments then
       let ps := args.toList.zipIdx.map fun (v, i) => (Quick.Key.str (toString i), ({ value := v } : Quick.Property))
       let o ← r.alloc { proto := some Known.objectProto.at, props := .ofList (ps ++ [(.str "length", { value := .num args.size.toFloat, enumerable := false }),
@@ -1176,10 +1181,6 @@ partial def stepsOf (p : Place σ) (s : Stmt) (labels : List String) : M σ (Ste
         | none => k .normal
   | _ => return fun _ _ _ => unknown "a pause in a strange place"
 
-/-- Whether a function looks at `arguments`. -/
-partial def occursArguments (f : Func) : Bool :=
-  let (_, scopes) := Resolve.script [.expr (.func { f with arrow := false })] {}
-  scopes.free.contains "arguments"
 
 /-- The functions that a list of statements declares are made before it runs. -/
 partial def functions (p : Place σ) (ss : List Stmt) : M σ (Array (Env → M σ Unit)) := do
@@ -1638,13 +1639,15 @@ structure Report where
   used : Nat
   /-- What the parts were that the script had looked at. -/
   probes : Array Seen := #[]
+  /-- At the end, what can be reached has the same shape as some clicks before. -/
+  isSteady : Bool := true
 deriving Inhabited
 
 /-- The pages that the minifier knows. -/
 inductive Page where
   | print
-  /-- A page with a button that is clicked so many times. -/
-  | button (clicks : Nat)
+  /-- A page with a button that is clicked so many times. What it shows comes again after `period` clicks, if that is known. -/
+  | button (clicks : Nat) (period : Nat := 1)
 
 /-- What an error says that nobody caught. -/
 def describe {σ : Type} (r : Rt σ) (v : Value) : M σ String := do
@@ -1658,8 +1661,104 @@ def describe {σ : Type} (r : Rt σ) (v : Value) : M σ String := do
   | .sym _ => unknown "a Symbol that was thrown"
   | v => return s!"{typeName false v} {← r.toStr v}"
 
+/-! ## Whether a page comes back to a state
+
+The check of a page lists its states. When something grows with every click, they never come to an end, and the check says no after a long time. So the search asks about
+the shape of what can be reached: which objects there are, what is in them and where they lead, without the values of Numbers and Strings. -/
+
+/-- What was reached, each with its number in the order of the walk, and a hash of everything so far. -/
+structure Walk where
+  objects : Std.HashMap Nat Nat := {}
+  frames : Std.HashMap Nat Nat := {}
+  /-- What is still to be looked at: objects, and frames. -/
+  next : Array (Bool × Nat) := #[]
+  hash : UInt64 := 0xCBF29CE484222325
+deriving Inhabited
+
+namespace Walk
+
+abbrev W := StateM Walk
+
+def add (x : Nat) : W Unit := modify fun s => { s with hash := mixHash s.hash x.toUInt64 }
+
+/-- Objects that are there from the start go by their places, and the others by the order in which they are reached. -/
+def value (base : Nat) : Value → W Unit
+  | .undef => add 1
+  | .null => add 2
+  | .bool b => add (if b then 3 else 4)
+  | .num _ => add 5
+  | .str _ => add 6
+  | .big _ => add 7
+  | .none => add 8
+  | .sym i => do add 9; add i
+  | .obj i => do
+    if i < base then add 10; add i else
+    add 11
+    match (← get).objects[i]? with
+    | some n => add n
+    | none => modify fun s => { s with objects := s.objects.insert i s.objects.size, next := s.next.push (true, i) }
+
+def frame (i : Nat) : W Unit := do
+  add 12
+  match (← get).frames[i]? with
+  | some n => add n
+  | none => modify fun s => { s with frames := s.frames.insert i s.frames.size, next := s.next.push (false, i) }
+
+def entries (base : Nat) (m : Entries) : W Unit := do
+  for (k, v) in m.items do
+    unless k matches .none do value base k; value base v
+
+def object (base : Nat) (o : Obj) : W Unit := do
+  value base (match o.proto with | some p => .obj p | none => .null)
+  add o.level
+  match o.kind with
+  | .plain => add 20
+  | .array es => do add 21; es.forM (value base)
+  | .func c => do
+    add 22; add c.code
+    c.env.forM frame
+    value base c.home
+  | .native i => do add 23; add i
+  | .bound f this as => do add 24; value base f; value base this; as.forM (value base)
+  | .error _ => add 25
+  | .map m => do add 26; entries base m
+  | .set m => do add 27; entries base m
+  | .weak m => do add 28; entries base m
+  | .box v => do add 29; value base v
+  | .iter .. => add 30
+  | .promise _ => add 31
+  | .settler _ b => do add 32; add (if b then 1 else 0)
+  | .generator _ => add 33
+  | .host _ => add 34
+  for (k, p) in o.props.items do
+    match k with
+    | .str s => add s.hash.toNat
+    | .sym i => do add 40; add i
+    value base p.value
+    if p.isAccessor then value base p.setter
+
+end Walk
+
+/-- The shape of what can be reached from some values, as a hash. An object of the standard counts when the script gave it something. -/
+partial def shapeOf (heap : Array Obj) (frames : Array (Array Value)) (roots : Array Value) : UInt64 :=
+  let atStart := start.1
+  let changed := (List.range atStart.size).filter fun i => heap[i]!.props.items.size != atStart[i]!.props.items.size
+  let begin_ : Walk.W Unit := do
+    for i in changed do Walk.add i; Walk.object atStart.size heap[i]!
+    roots.forM (Walk.value atStart.size)
+  let rec go (i : Nat) : Walk.W Unit := do
+    match (← get).next[i]? with
+    | none => return ()
+    | some (true, o) => Walk.object atStart.size heap[o]!
+    | some (false, f) => frames[f]!.forM (Walk.value atStart.size)
+    go (i + 1)
+  ((do begin_; go 0 : Walk.W Unit).run {}).2.hash
+
 namespace World
 variable {σ : Type} (w : World σ)
+
+/-- The shape of what the page can still reach. -/
+def shape : M σ UInt64 := do return shapeOf (← w.heap.get) (← w.frames.get) (← w.listeners.get)
 
 /-- Does something, and says how it ended. -/
 def attempt (act : M σ Unit) : M σ Ending := tryCatch (do act; return .normal) fun
@@ -1694,34 +1793,37 @@ def drain : M σ Unit := do
   w.jobs.set #[]
   if (← w.promises.get).any fun p => p.status == .rejected && !p.isHandled then unknown "a rejection that nobody handles"
 
-/-- One click after the other, and what listens to them. An error ends only the listener that throws it, and the page shows it. -/
-def visit (button : Value) (clicks : Nat) : M σ Ending := do
-  for _ in [0:clicks] do
+/-- One click after the other, and what listens to them. An error ends only the listener that throws it, and the page shows it. Says whether the shape of the page is the
+same at the end as `period` clicks before. -/
+def visit (button : Value) (clicks period : Nat) : M σ (Ending × Bool) := do
+  let mut before : UInt64 := 0
+  for i in [0:clicks] do
+    if i + period == clicks then before ← w.shape
     w.rt.append "\x00click"
     for f in ← w.listeners.get do
       match ← w.attempt (discard (w.rt.call f button #[])) with
       | .threw what => w.rt.append s!"\x00error {what}"
       | .normal => pure ()
-      | e => return e
+      | e => return (e, true)
       match ← w.attempt w.drain with
       | .normal => pure ()
-      | e => return e
-  return .normal
+      | e => return (e, true)
+  return (.normal, (← w.shape) == before)
 
 /-- Runs a script on a page, and what follows there. -/
-def whole (page : Page) (globals : Std.HashMap String Value) (ss : Script) : M σ Ending := do
+def whole (page : Page) (globals : Std.HashMap String Value) (ss : Script) : M σ (Ending × Bool) := do
   let ending ← w.attempt (w.script globals ss)
-  unless ending matches .normal | .threw _ do return ending
+  unless ending matches .normal | .threw _ do return (ending, true)
   let drained ← w.attempt w.drain
-  unless drained == .normal do return drained
+  unless drained == .normal do return (drained, true)
   match page with
-  | .print => return ending
-  | .button clicks =>
+  | .print => return (ending, true)
+  | .button clicks period =>
     if let .threw what := ending then w.rt.append s!"\x00error {what}"
-    w.visit (globals.getD "%button" .undef) clicks
+    w.visit (globals.getD "%button" .undef) clicks period
 
-/-- Empties a world. A function holds the world that it lives in, and the world holds the function. Nobody would ever free such a circle, and the search makes one for each
-variant. -/
+/-- Empties a world. A function holds the world that it lives in, and the world holds the function. Nobody would ever free such a circle, and the search makes one for
+each variant. -/
 def forget : M σ Unit := do
   w.codes.set #[]
   w.heap.set #[]
@@ -1742,21 +1844,21 @@ def run (page : Page) (fuel : Nat) (ss : Script) (want : Option (Array String) :
                          codes := ← ST.mkRef #[], want, probes := ← ST.mkRef #[] }
     let globals := match page with
       | .print => globals.insert "print" (globals.getD "%print" .undef)
-      | .button _ => globals.insert "document" (globals.getD "%document" .undef)
+      | .button .. => globals.insert "document" (globals.getD "%document" .undef)
     -- Something else than what is wanted ends a run wherever it is shown.
-    let ending ← tryCatch (w.whole page globals ss) fun
-      | .unknown why => return .unknown why
-      | .fuel => return .fuel
-      | .thrown _ => return .unknown "an error of the page"
-    let report : Report := { shown := ← w.out.get, ending, used := fuel - (← w.fuel.get), probes := ← w.probes.get }
+    let (ending, isSteady) ← tryCatch (w.whole page globals ss) fun
+      | .unknown why => return (.unknown why, true)
+      | .fuel => return (.fuel, true)
+      | .thrown _ => return (.unknown "an error of the page", true)
+    let report : Report := { shown := ← w.out.get, ending, used := fuel - (← w.fuel.get), probes := ← w.probes.get, isSteady }
     w.forget
     return report
   with
   | .ok r => r
   | .error _ => { shown := #[], ending := .unknown "nothing", used := 0 }
 
-/-- Whether two runs are known to the end and show the same. -/
-def Report.same (a b : Report) : Bool :=
-  a.ending == b.ending && (match a.ending with | .normal | .threw _ => true | _ => false) && a.shown == b.shown
+/-- Whether a run is known to the end and shows what another one showed. Where that one came back to the shape that it had before, this one has to do that, too. -/
+def Report.same (a want : Report) : Bool :=
+  a.ending == want.ending && (match a.ending with | .normal | .threw _ => true | _ => false) && a.shown == want.shown && (a.isSteady || !want.isSteady)
 
 end Minify.Search.Quick
