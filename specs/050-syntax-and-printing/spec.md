@@ -33,10 +33,10 @@ How a source becomes trees and trees become the shortest text, and the check tha
 | Req | Verification | Level |
 |---|---|---|
 | FR1 | TODO modules; scripts: `Minify.Syntax.parseScript` | unit |
-| FR2 | TODO `lake exe minify-check view` (every file of the corpus and of test262 reads into a view, and the view prints back to a tree of the same shape) | conformance |
-| FR3 | TODO `lake exe minify-check separators` (every pair of tokens of the lexical grammar) | conformance |
-| FR4 | TODO `lake exe minify-check parens` (every pair of operators and every position the grammar restricts) | conformance |
-| FR5 | TODO `theorem Minify.Syntax.shortestNumber_value`, `theorem Minify.Syntax.shortestString_value` | proof |
+| FR2 | `def Minify.Syntax.viewOf`; `lake exe minify-check view` (each file reads into a view, what is printed from it has the same tree but for what says nothing, and the same view): `tests/`, the JavaScript of lean-web, and ten libraries with 6 MB, React DOM, Three.js and Vue among them; TODO the files of test262 | conformance |
+| FR3 | `def Minify.Syntax.Print.needsSpace`; `lake exe minify-check trees` (random views come back as they were: every operator in every place of the others, in heads of `for`, behind arrows and at the start of statements) | conformance |
+| FR4 | `def Minify.Syntax.print`; `lake exe minify-check trees` | conformance |
+| FR5 | `def Minify.Syntax.numberText`, `def Minify.Syntax.stringText`, tested by the two checks above; TODO `theorem Minify.Syntax.shortestNumber_value`, `theorem Minify.Syntax.shortestString_value` | proof |
 | FR6 | TODO `lake exe minify-check names` | conformance |
 | FR7 | TODO `theorem Minify.Syntax.check_sound` | proof |
 | FR8 | TODO `lake exe lean-js-minifier --help` | integration |

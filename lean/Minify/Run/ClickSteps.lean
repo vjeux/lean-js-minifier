@@ -7,7 +7,7 @@ import Minify.Run.Click
 
 lean-web's theorems about the steps for numbers, and those of `Facts`, speak of any program that has them as ES2026 has them (`HasSteps`). Lowering goes by the names of the algorithms
 alone, and the page brings algorithms of its own and leaves some of the standard's to the visitor. So here the kernel looks at the program that the page runs, as it is linked and
-lowered: if it had another one of these algorithms, this would not build (spec 025 FR5).
+lowered: if it had another one of these algorithms, this would not build (lean-web-facts spec 025 FR5).
 -/
 
 namespace Minify.Click
@@ -44,7 +44,7 @@ theorem linked (parser : ParserOps) : linkedParts Ecma.Gen.Es2026.AnnexB.program
 /-- The same where the engine has more time zones than UTC. -/
 theorem linked_with_zones (parser : ParserOps) : linkedParts (Intl.Zones.withZones Ecma.Gen.Es2026.AnnexB.program) parser = some (partsOf Es2026) := by kernel_computes
 
-/-- spec 025 FR5: in every engine the page has the steps of ES2026 that the summaries speak of. -/
+/-- lean-web-facts spec 025 FR5: in every engine the page has the steps of ES2026 that the summaries speak of. -/
 theorem has_steps (p : EcmaEngine.Profile) : HasSteps (program p).plain := by
   have parts : linkedParts (Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program) EcmaParse.Es2026.AnnexB.edition.ops = some (partsOf Es2026) := by
     cases p.timeZones with
@@ -57,9 +57,10 @@ theorem has_steps (p : EcmaEngine.Profile) : HasSteps (program p).plain := by
   · next P hp => rw [hp] at parts; exact has_steps_of (Option.some.inj parts)
   · next hp => rw [hp] at parts; cases parts
 
-theorem has_numbers (p : EcmaEngine.Profile) : HasNumbers (program p).plain := (has_steps p).numbers
-
 /-- The Strings of each browser's engine have room for the text of a Number. -/
 theorem has_room : ∀ p ∈ Page.browsers, 100 ≤ (Page.M p).limits.stringLength := by decide
+
+/-- Their BigInts have room for 64 bits. -/
+theorem has_bits : ∀ p ∈ Page.browsers, 64 ≤ (Page.M p).limits.bigIntBits := by decide
 
 end Minify.Click

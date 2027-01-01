@@ -46,10 +46,10 @@ Each pass analyzes its own input: a fact is about the source it was proved of. A
 
 ## Requirements
 
-- **FR1 — Lean, on lean-web.** The minifier MUST be written in Lean 4, as a Lake package that requires lean-web at a pinned commit and nothing else (no Mathlib, no other package), with the same `lean-toolchain` as lean-web. It MUST parse with lean-web's parser and state its theorems against lean-web's machine. It MUST NOT define a semantics of JavaScript of its own: where a proof needs a simpler view of the machine, the view is defined in terms of the machine and proved to agree with it (spec 020).
+- **FR1 — Lean, on lean-web.** The minifier MUST be written in Lean 4, as a Lake package that requires lean-web-facts at a pinned commit, which brings lean-web, and nothing else (no Mathlib, no other package), with the same `lean-toolchain` as lean-web. It MUST parse with lean-web's parser and state its theorems against lean-web's machine. It MUST NOT define a semantics of JavaScript of its own: where a proof needs a simpler view of the machine, the view is defined in terms of the machine and proved to agree with it (lean-web-facts spec 020).
 - **FR2 — The main theorem.** `theorem Minify.minify_correct` MUST state, for every source `src` that the parser accepts as a Script, `Equivalent src (minify src)` (spec 010 FR6), with no hypotheses other than the host contract of spec 010 FR5, for lean-web's exact model (and every lawful model where spec 010 FR1 allows). It MUST be checked by stock Lean's kernel and rest on no axioms other than `propext`, `Quot.sound` and `Classical.choice` (spec 002 FR1). A source the parser refuses is returned as it is. For a page that knows less than a browser (spec 010 FR9), the theorem says that the script comes out as it is, or as one that can stand for it on that page.
 - **FR3 — Closed world.** The input is the whole program of the page. Names that only the program itself uses (its globals, its properties, its functions) MAY be renamed or removed, as far as the facts allow. What the host can reach stays: the host contract (spec 010 FR5) says what that is, and the analysis treats the host as code it cannot see, which may do anything the contract allows with what it is given (spec 030 FR9).
-- **FR4 — Facts from the whole machine.** Every fact a transformation uses MUST come from the abstract interpreter of the machine (spec 030), or from a theorem about the machine (spec 020). No transformation MAY rest on an assumption about programs or environments that is not such a fact: not "getters have no side effects", not "built-ins are not changed", not "nobody calls `toString` on a function", not "property names are not computed".
+- **FR4 — Facts from the whole machine.** Every fact a transformation uses MUST come from the abstract interpreter of the machine (spec 030), or from a theorem about the machine (lean-web-facts spec 020). No transformation MAY rest on an assumption about programs or environments that is not such a fact: not "getters have no side effects", not "built-ins are not changed", not "nobody calls `toString` on a function", not "property names are not computed".
 - **FR5 — Untrusted search, proved steps.** What to try is the search's choice, which MAY use any heuristic, cost model or search procedure (spec 040 FR4). Whether the result is used is decided by proved code only: the pass's preconditions, checked on the facts, and the check that the printed text parses to the claimed tree (spec 050 FR7), or a comparison of the two scripts that has a theorem of its own (spec 030 FR12, FR13).
 - **FR6 — As small as possible.** The output MUST be measured against Terser, UglifyJS, esbuild, SWC and Closure Compiler (simple and advanced) on the corpus of spec 060, in bytes, gzip and brotli, at every release. The goal is to be smaller than every one of them on every file of the corpus. Where it is not, the report says by how much and why.
 - **FR7 — Every file runs.** The minifier MUST give an output for every input it parses, in time and memory that the spec 060 benchmarks report. A pass that cannot finish within its budget leaves its input as it was; the theorem holds either way.
@@ -71,7 +71,7 @@ What other minifiers leave in the output, and what replaces their assumptions he
 
 | Req | Verification | Level |
 |---|---|---|
-| FR1 | `lakefile.toml` has one `require`, lean-web at a commit; `lean-toolchain` is lean-web's | review |
+| FR1 | `lakefile.toml` has one `require`, lean-web-facts at a commit; `lean-toolchain` is lean-web's | review |
 | FR2 | `theorem Minify.minify_correct`, for the page of `Minify.Page`, which only prints; `theorem Minify.Click.minify_correct`, for the page with a button; TODO for every host that keeps the contract; TODO `lake exe minify-check axioms` | proof |
 | FR3 | TODO spec 010 FR5, spec 030 FR9 | proof |
 | FR4 | TODO every transformation theorem of spec 040 takes the facts of spec 030 and no other hypothesis | proof |
@@ -95,6 +95,10 @@ A checker of the output that only accepts what can be seen from the syntax (same
 ### DEC-3 — The search is untrusted
 
 Which names to give, what to inline and in what order are questions of cost, and the best answers come from heuristics and search that would be very hard to prove. They need no proof: a transformation is used only when its proved preconditions hold, and its output is checked to be the tree it claims. So the search can be as aggressive as it likes. Coordinator's decision, Dec 31 2026.
+
+### DEC-5 — What is proved of every run is a library
+
+What holds in every run of a program is no matter of minifying, and other tools need it, too. It is in [lean-web-facts](https://github.com/vjeux/lean-web-facts), with the specs 020 (relations between runs) and 025 (the library). vjeux, Dec 31 2026: "Can you split the repo into two, lean-web-facts and lean-js-minifier".
 
 ### DEC-4 — The whole program, and a host that may do what its contract allows
 

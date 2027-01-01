@@ -1,6 +1,6 @@
 # lean-js-minifier
 
-A JavaScript minifier written in Lean. The goal is an output smaller than that of every other minifier, with a theorem that it behaves exactly as the input does, by the semantics of ECMA-262 that [lean-web](https://github.com/vjeux/lean-web) runs. Lean's kernel checks the theorem.
+A JavaScript minifier written in Lean. The goal is an output smaller than that of every other minifier, with a theorem that it behaves exactly as the input does, by the semantics of ECMA-262 that [lean-web](https://github.com/vjeux/lean-web) runs. Lean's kernel checks the theorem. What holds in every run of a program is proved in a library of its own, [lean-web-facts](https://github.com/vjeux/lean-web-facts).
 
 **Status: an experiment, started on Dec 31 2026. It does nothing for a web site yet: scripts that use the browser come out as they are, but for a small page with a button.**
 
@@ -16,7 +16,7 @@ Sizes in bytes of the programs in `tests/samples`:
 
 - `shop.js`, 1,309: here 53, Terser 723, esbuild 740, UglifyJS 745. Closure Compiler doesn't read its private field.
 - `shop-without-private.js`, 1,284: here 53, Closure Compiler (advanced) 514, UglifyJS 691, Terser 696, esbuild 713.
-- `list.js`, 1,409: **Closure Compiler (advanced) 485**, here 531, UglifyJS 595, Terser 644, esbuild 667.
+- `list.js`, 1,409: here 375, Closure Compiler (advanced) 485, UglifyJS 595, Terser 644, esbuild 667.
 
 The 53 bytes are what the program prints: it has no input, so its answers are known. That can't be done for a program that has one.
 
@@ -28,10 +28,10 @@ It works like a proof by induction. A page that waits for its visitor is in some
 
 The states of a counter never come back: its count is another one after each click. So a state can have unknowns in it, and "the count is some number" is one state. One click from there is run with the number unknown. Both scripts have to show the same text of it, and to come to the same state again, with the count plus 1. Then that is so for every number.
 
-- `tests/click/toggle.js`, a switch that is on or off, 353 bytes: **Terser and UglifyJS 138**, here 144, Closure Compiler (advanced) 144, esbuild 149.
-- `tests/click/counter.js`, a button that counts its clicks, 355 bytes: **Terser, UglifyJS and Closure Compiler (advanced) 146**, here 150, esbuild 158.
+- `tests/click/toggle.js`, a switch that is on or off, 353 bytes: here 126, Terser and UglifyJS 138, Closure Compiler (advanced) 144, esbuild 149.
+- `tests/click/counter.js`, a button that counts its clicks, 355 bytes: here 132, Terser, UglifyJS and Closure Compiler (advanced) 146, esbuild 158.
 
-The check says yes to the outputs of all four other minifiers, too. What is missing here are only ways to write the same shorter, such as `e+=1` for `e=e+1`.
+The check says yes to the outputs of all four other minifiers, too.
 
 The page is written by hand and knows `document.getElementById("button")`, `addEventListener("click", …)` and `textContent = …`. `lake exe minify-check click tests/click/counter.js tests/click/counter/*.js` compares the counter with four scripts that are the same and with six that are not, one of which shows its difference after 9007199254740991 clicks. `tests/click/toggle` has the same for the switch.
 
@@ -46,12 +46,13 @@ Still taken from lean-web's model of an engine, so a script that shows one of th
 
 ## What comes next
 
-- **More that is known of unknowns.** Today an unknown is some Number or some String, and a condition that depends on which one it is (`count > 10`) is refused. That needs runs that split into cases, and lists and objects of which the size isn't known.
-- **The same text written in another way.** `"Clicked " + n + " times"` and a template literal give the same String in another order of steps, and the check doesn't see that yet.
-- **A library of its own.** What is proved of every run of a program is in `lean/Facts`, apart from the minifier ([spec 025](specs/025-facts-library/spec.md)), for other tools that need to know it.
+- **Conditions on what isn't known.** `if (count > 10)` stops the comparison today. The library can already do one run for each answer, and the certificates here don't use that yet.
+- **More that is known of unknowns.** Lists and objects of which the size isn't known, and the built-in functions that stop a run when they get an unknown.
 - **A real page**: more than one button, events, elements that a script makes, timers, the network.
 
-The specs say how it is going to work: [architecture](specs/001-architecture/spec.md), [rules](specs/002-project-rules/spec.md), [equivalence](specs/010-observational-equivalence/spec.md), [relations between runs](specs/020-machine-relations/spec.md), [the abstract interpreter](specs/030-abstract-interpreter/spec.md), [transformations](specs/040-transformations/spec.md), [syntax and printing](specs/050-syntax-and-printing/spec.md), [benchmarks](specs/060-benchmarks-and-conformance/spec.md), [milestones](specs/070-milestones-and-lanes/spec.md). Most of what they ask for doesn't exist yet and is marked TODO there.
+The specs say how it is going to work: [architecture](specs/001-architecture/spec.md), [rules](specs/002-project-rules/spec.md), [equivalence](specs/010-observational-equivalence/spec.md), [relations between runs](https://github.com/vjeux/lean-web-facts/blob/main/specs/020-machine-relations/spec.md) and [the library](https://github.com/vjeux/lean-web-facts/blob/main/specs/025-facts-library/spec.md), [the abstract interpreter](specs/030-abstract-interpreter/spec.md), [transformations](specs/040-transformations/spec.md), [syntax and printing](specs/050-syntax-and-printing/spec.md), [benchmarks](specs/060-benchmarks-and-conformance/spec.md), [milestones](specs/070-milestones-and-lanes/spec.md). Most of what they ask for doesn't exist yet and is marked TODO there.
+
+The [issues](https://github.com/vjeux/lean-js-minifier/issues) say what would help next, and [CONTRIBUTING.md](CONTRIBUTING.md) how to go about it.
 
 ## Build it
 
