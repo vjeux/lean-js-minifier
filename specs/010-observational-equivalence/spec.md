@@ -52,7 +52,7 @@ What "the same exact observable behavior as per the ecma spec" means, as a defin
 | FR6 | TODO `Minify.Equivalent`, for every host that keeps the contract; for one host, `theorem Minify.ScriptRun.Interchangeable.symm`, `theorem Minify.ScriptRun.Interchangeable.trans` | proof |
 | FR7 | `theorem Minify.ScriptRun.InStep.together`, `theorem Minify.ScriptRun.Together.interchangeable`; TODO `theorem Minify.Simulation.equivalent`, `theorem Minify.Simulation.backward_of_forward`, `theorem Minify.Simulation.lockstep_equivalent` | proof |
 | FR8 | TODO `Minify.Test.observations_tell_apart` | unit |
-| FR9 | `Minify.Page.globalMethods`, `Minify.Page.ofTheVisitor`, `Minify.BuiltIns.objects`, `Minify.BuiltIns.changes`, `Minify.BuiltIns.lacking`; `lake exe minify-check browser` on `tests/browser` (every run stops, so the scripts come out as they are); `lake exe minify-check page` on `tests/page/globals` and `tests/page/extras`, `lake exe minify-check click` on `tests/click/globals` and `tests/click/toggle/other-unknown.js`; `lake exe minify-check engines`, TODO 61 of its 684 answers are not those of the engine | conformance |
+| FR9 | `Minify.Page.globalMethods`, `Minify.Page.ofTheVisitor`, `Minify.BuiltIns.objects`, `Minify.BuiltIns.changes`, `Minify.BuiltIns.lacking`; `lake exe minify-check browser` on `tests/browser` (every run stops, so the scripts come out as they are); `lake exe minify-check page` on `tests/page/globals` and `tests/page/extras`, `lake exe minify-check click` on `tests/click/globals` and `tests/click/toggle/other-unknown.js`; `lake exe minify-check engines`, TODO 63 of its 726 answers are not those of the engine | conformance |
 
 ## Decision log
 
