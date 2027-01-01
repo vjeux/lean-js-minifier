@@ -1,12 +1,13 @@
 import Minify.Run.Click
-import Minify.Run.Logged
-import Facts.Follow
+import Minify.Run.ClickSteps
+import Minify.Run.Waiting
 
 /-!
 # The host of the page with a button, with unknowns
 
 What a page shows can be unknown, too: the text of a count that is some number. So a run with unknowns has a host of its own, which keeps what was printed as a value that
-may be an unknown. `host_goes` says that the real host does the same, with the values in their place, whatever it had logged before (lean-web-facts spec 025 FR2).
+may be an unknown. `host_goes` says that the real host does the same, with the values in their place, whatever it had logged before (lean-web-facts spec 025 FR2). So the page is a
+`Watch`, and certificates can be checked for it.
 -/
 
 namespace Minify.Click
@@ -20,19 +21,6 @@ structure Quiet {M : Model} (s : State M) : Prop where
   timers : s.timers = []
   lists : s.waiting.lists = []
 
-/-! ## What is logged -/
-
-/-- An entry of the log, whose text may be an unknown. -/
-inductive Said (S : Sorts) where
-  | printed (text : Val S) (cause : Host.CauseId)
-  | error (kind : Host.ErrorKind) (name message : String) (cause : Host.CauseId)
-
-instance {S : Sorts} [DecidableEq (Val S)] : DecidableEq (Said S)
-  | .printed t c, .printed t' c' => decidable_of_iff (t = t' ∧ c = c') (by simp)
-  | .error k n m c, .error k' n' m' c' => decidable_of_iff (k = k' ∧ n = n' ∧ m = m' ∧ c = c') (by simp)
-  | .printed .., .error .. => isFalse (by simp)
-  | .error .., .printed .. => isFalse (by simp)
-
 /-- What the host keeps: the log, the causes, and the cause of what runs now. -/
 structure Kept (S : Sorts) where
   log : List (Said S) := []
@@ -41,34 +29,6 @@ structure Kept (S : Sorts) where
 
 section
 variable {M : Model}
-
-/-- The String that a value is, when the unknowns are these. -/
-def textUnder (u : Ref → Option (LanguageValue M.toSorts)) : Value M → M.Str
-  | .str s => s
-  | .sym r => match u r with
-    | some ⟨.str s, _⟩ => s
-    | _ => M.strLit u%""
-  | _ => M.strLit u%""
-
-theorem textUnder_val {F : Filling M.toSorts} {v : Value M} {s : M.Str} (h : F.val v = .str s) : textUnder F.unknown v = s := by
-  cases v <;> first
-    | (cases h; done)
-    | (cases h; rfl)
-    | (rename_i r
-       cases hr : F.unknown r with
-       | none => rw [F.val_sym hr] at h; cases h
-       | some w =>
-         rw [F.val_sym_unknown hr] at h
-         obtain ⟨w, hw⟩ := w
-         cases h
-         simp only [textUnder, hr])
-
-def line (s : M.Str) : Host.Effect := .write .stdout (textOf s ++ "\n").toUTF8
-
-/-- What an entry is, when the unknowns are these. -/
-def Said.entry (u : Ref → Option (LanguageValue M.toSorts)) : Said M.toSorts → Entry
-  | .printed v c => .effect (line (textUnder u v)) c
-  | .error k n m c => .error k n m c
 
 /-! ## What an error says -/
 
@@ -110,7 +70,7 @@ variable (M) in
         | some (.string _) => .value Host.unused σ { s with log := s.log ++ [.printed v s.current] }
         | _ => .stop (.unsupported a)
       | false, true => match K.describe σ v with
-        | some (n, m) => .value Host.unused σ { s with log := s.log ++ [.error .exception n m s.current] }
+        | some (n, m) => .value Host.unused σ { s with log := s.log ++ [.known (.error .exception n m s.current)] }
         | none => .stop (.unsupported a)
       | false, false => .stop (.unsupported a)
     | _ => .stop (.unsupported a)
@@ -244,7 +204,7 @@ theorem HostUnder.log {es : List Entry} {u : Ref → Option (LanguageValue M.toS
   quiet := ⟨h.quiet.jobs, h.quiet.tasks, h.quiet.timers, h.quiet.lists⟩
 
 theorem HostUnder.report {es : List Entry} {u : Ref → Option (LanguageValue M.toSorts)} {k k' : Nat} {s : Kept M.toSorts} {t : State M} (h : HostUnder es u k k' s t)
-    (kind : Host.ErrorKind) (name message : String) : HostUnder es u (k + 1) (k' + 1) { s with log := s.log ++ [.error kind name message s.current] }
+    (kind : Host.ErrorKind) (name message : String) : HostUnder es u (k + 1) (k' + 1) { s with log := s.log ++ [.known (.error kind name message s.current)] }
       { t with ledger := t.ledger.report (k' + 1) kind name message } where
   logged := by
     rw [List.map_append, ← List.append_assoc, ← h.current]
@@ -308,16 +268,79 @@ theorem host_goes (hs : Fills M F R) (hF : F.Knows K) (es : List Entry) :
 
 end
 
-/-- The only choice there is. -/
-def click : Host.Choice := .userEvent (.click "button")
+/-! ## The page as a `Watch` -/
 
-theorem isClick_iff (ch : Host.Choice) : isClick ch = true ↔ ch = click := by
-  constructor
-  · intro h
-    unfold isClick at h
+def quiet {M : Model} (s : State M) : Bool := s.jobs.isEmpty && s.tasks.isEmpty && s.timers.isEmpty && s.waiting.lists.isEmpty
+
+theorem quiet_spec {M : Model} {s : State M} (h : quiet s = true) : Quiet s := by
+  simp only [quiet, Bool.and_eq_true, List.isEmpty_iff] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+section
+variable {M : Model} {es : List Entry} {u u' : Ref → Option (LanguageValue M.toSorts)} {k k' : Nat} {s b : Kept M.toSorts} {t : State M}
+
+/-- What was logged before is no unknown. -/
+theorem HostUnder.same (h : HostUnder es u k k' s t) (hu : u = u' ∨ s.log = []) : HostUnder es u' k k' s t := by
+  rcases hu with rfl | hs
+  · exact h
+  · exact { h with logged := by have hl := h.logged; rw [hs] at hl ⊢; exact hl }
+
+theorem HostUnder.shown (h : HostUnder es u k k' s t) (hs : s.log = []) : Minify.shown (Host.Observation.ofLedger t.ledger "" .completed) = view s.causes es "" := by
+  have hl := h.logged
+  rw [hs, List.map_nil, List.append_nil] at hl
+  rw [hl.shown, h.causes]
+
+/-- The next state begins with an empty log. -/
+theorem HostUnder.next (h : HostUnder es u k k' s t) (hb : b.log = []) (hc : s.causes = b.causes) (hr : s.current = b.current) :
+    HostUnder (es ++ s.log.map (Said.entry u)) u' 0 k' b t :=
+  ⟨by rw [hb, List.map_nil, List.append_nil]; exact h.logged, h.causes.trans hc, h.current.trans hr, h.quiet⟩
+
+theorem HostUnder.first (h : Logged t.ledger k es) (hb : b.log = []) (hc : t.ledger.causes = b.causes) (hr : t.ledger.current = b.current) (hq : Quiet t) :
+    HostUnder es u 0 k b t :=
+  ⟨by rw [hb, List.map_nil, List.append_nil]; exact h, hc, hr, hq⟩
+
+/-- A click is all that can happen. -/
+theorem only_clicks {K : Knowledge M.toSorts} {a : AlgId} {args : List (Value M)} {σ : M.Store} {f : Bool → Option (Value M × M.Store × Kept M.toSorts)}
+    (h : (unknownHost M K).op a args k σ s = .choose f) : ∀ x, x ∉ [true] → f x = none
+  | true, hx => absurd List.mem_cons_self hx
+  | false, _ => by rcases args with _ | ⟨_, _ | ⟨_, _⟩⟩ <;> simp only at h <;> (repeat' split at h) <;> cases h <;> rfl
+
+end
+
+/-- The page with a button, in the engine of a browser. `P` is its program, which is made once. What one sees is the log alone. -/
+def watch (p : EcmaEngine.Profile) (hp : p ∈ Page.browsers) (P : Machine.Program) (hP : P = (program p).plain) : Watch p where
+  page := page p P
+  Kept := Kept EcmaEngine.sorts
+  Event := Bool
+  op K _ := (unknownHost (Page.M p) K).op
+  inside _ _ _ _ := true
+  said s := s.log
+  causes s := s.causes
+  Beside es _ F := HostUnder (M := Page.M p) es F.unknown
+  isEvent _ ch x := x = isClick ch
+  events _ _ _ _ := [true]
+  Sight := Unit
+  sight _ _ _ := some ()
+  text _ _ := ""
+  fits _ b w := b.log.isEmpty && decide (w.causes = b.causes) && decide (w.current = b.current)
+  begins _ _ b t k := match b.log.isEmpty && decide (t.ledger.causes = b.causes) && decide (t.ledger.current = b.current) && quiet t with
+    | true => logged? t.ledger k
+    | false => none
+  right := hP ▸ Summary.all_right (has_steps p) (has_room p hp) (has_bits p hp)
+  lasts es _ F := HostUnder.lasts (M := Page.M p) es F.unknown
+  agrees _ hu _ h := HostUnder.same (M := Page.M p) h hu
+  goes hF es _ := host_goes (Exact.fills p _ _) hF es
+  total ch := ⟨isClick ch, fun _ => rfl⟩
+  no_other h := only_clicks (M := Page.M p) h
+  shown _ := fun _ hh hs _ => HostUnder.shown (M := Page.M p) hh hs
+  fits_sound hf := fun _ h => by
+    simp only [Bool.and_eq_true, List.isEmpty_iff, decide_eq_true_eq] at hf
+    exact HostUnder.next (M := Page.M p) h hf.1.1 hf.1.2 hf.2
+  begins_sound h := by
     split at h
-    · rfl
+    · next hc =>
+      simp only [Bool.and_eq_true, List.isEmpty_iff, decide_eq_true_eq] at hc
+      exact HostUnder.first (M := Page.M p) (logged?_spec h) hc.1.1.1 hc.1.1.2 hc.1.2 (quiet_spec hc.2)
     · cases h
-  · rintro rfl; rfl
 
 end Minify.Click

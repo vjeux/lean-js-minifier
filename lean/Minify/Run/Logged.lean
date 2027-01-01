@@ -1,3 +1,5 @@
+import Facts.Filling
+import Host.Test.State
 import Minify.Semantics.Behavior
 
 /-!
@@ -36,11 +38,24 @@ structure Timed (l : Host.Ledger) (k : Nat) (ts : List (Nat × Entry)) : Prop wh
 
 def Logged (l : Host.Ledger) (k : Nat) (es : List Entry) : Prop := ∃ ts, Timed l k ts ∧ ts.map (·.2) = es
 
-/-- What is shown by a ledger with these causes that has logged `es`. -/
-def view (causes : Host.Causes) (es : List Entry) : Shown :=
+/-- What a ledger has logged by a step, when its entries are in the order of their steps. -/
+def logged? (l : Host.Ledger) (k : Nat) : Option (List Entry) :=
+  let ts := (effectsOf l).merge (errorsOf l) fun a b => a.1 ≤ b.1
+  if ts.Pairwise (fun a b => a.1 < b.1) ∧ (∀ t ∈ ts, t.1 ≤ k) ∧ effectsOf l = ts.filter (fun t => t.2.isEffect) ∧
+      errorsOf l = ts.filter (fun t => !t.2.isEffect) then some (ts.map (·.2)) else none
+
+theorem logged?_spec {l : Host.Ledger} {k : Nat} {es : List Entry} (h : logged? l k = some es) : Logged l k es := by
+  unfold logged? at h
+  simp only at h
+  split at h
+  · next hc => exact ⟨_, ⟨hc.1, hc.2.1, hc.2.2.1, hc.2.2.2⟩, Option.some.inj h⟩
+  · cases h
+
+/-- What is shown by a ledger with these causes that has logged `es`, and by an environment whose text is `final`. -/
+def view (causes : Host.Causes) (es : List Entry) (final : String) : Shown :=
   { log := es
     causes := (causes.rows.filter fun r => es.any fun e => causes.isCausedBy e.cause r.cause.id).reverse.map (·.cause)
-    final := ""
+    final
     exit := .completed }
 
 /-- Two parts of a list that is in order, merged by that order. -/
@@ -82,9 +97,9 @@ theorem Timed.timeline {l : Host.Ledger} {k : Nat} {ts : List (Nat × Entry)} (h
   rw [h.effects, h.errors]
   exact merge_filter _ ts h.sorted
 
-/-- spec 010 FR3: what a run shows follows from what it logged and the causes. -/
-theorem Logged.shown {l : Host.Ledger} {k : Nat} {es : List Entry} (h : Logged l k es) :
-    shown (Host.Observation.ofLedger l "" .completed) = view l.causes es := by
+/-- spec 010 FR3: what a run shows follows from what it logged, the causes, and the text of its environment. -/
+theorem Logged.shown {l : Host.Ledger} {k : Nat} {es : List Entry} (h : Logged l k es) (final : String) :
+    shown (Host.Observation.ofLedger l final .completed) = view l.causes es final := by
   obtain ⟨ts, ht, rfl⟩ := h
   have mentioned (f : Host.CauseId → Bool) : (l.effects.map (·.cause) ++ l.errors.map (·.cause)).any f = (ts.map (·.2)).any fun e => f e.cause := by
     have he : (l.effects.map (·.cause)).any f = (effectsOf l).any fun t => f t.2.cause := by
@@ -144,5 +159,53 @@ theorem Logged.report {l : Host.Ledger} {k : Nat} {es : List Entry} (h : Logged 
     exact (List.append_nil _).symm
   · rw [List.filter_append, ← ht.errors]
     simp only [errorsOf, Host.Ledger.report, List.reverse_cons, List.map_append]; rfl
+
+/-! ## Where a text is not known -/
+
+/-- An entry of the log in a run with unknowns. -/
+inductive Said (S : Sorts) where
+  | known (e : Entry)
+  /-- A String that is printed. It may be an unknown. -/
+  | printed (text : Val S) (cause : Host.CauseId)
+
+instance {S : Sorts} [DecidableEq (Val S)] : DecidableEq (Said S)
+  | .known e, .known e' => decidable_of_iff (e = e') (by simp)
+  | .printed t c, .printed t' c' => decidable_of_iff (t = t' ∧ c = c') (by simp)
+  | .known .., .printed .. => isFalse (by simp)
+  | .printed .., .known .. => isFalse (by simp)
+
+section
+variable {M : Model}
+
+/-- The String that a value is, when the unknowns are these. -/
+def textUnder (u : Ref → Option (LanguageValue M.toSorts)) : Value M → M.Str
+  | .str s => s
+  | .sym r => match u r with
+    | some ⟨.str s, _⟩ => s
+    | _ => M.strLit u%""
+  | _ => M.strLit u%""
+
+theorem textUnder_val {F : Facts.Filling M.toSorts} {v : Value M} {s : M.Str} (h : F.val v = .str s) : textUnder F.unknown v = s := by
+  cases v <;> first
+    | (cases h; done)
+    | (cases h; rfl)
+    | (rename_i r
+       cases hr : F.unknown r with
+       | none => rw [F.val_sym hr] at h; cases h
+       | some w =>
+         rw [F.val_sym_unknown hr] at h
+         obtain ⟨w, hw⟩ := w
+         cases h
+         simp only [textUnder, hr])
+
+/-- A String that is printed is a line of the standard output. -/
+def line (s : M.Str) : Host.Effect := .write .stdout (Host.Test.textOf s ++ "\n").toUTF8
+
+/-- What an entry is, when the unknowns are these. -/
+def Said.entry (u : Ref → Option (LanguageValue M.toSorts)) : Said M.toSorts → Entry
+  | .known e => e
+  | .printed v c => .effect (line (textUnder u v)) c
+
+end
 
 end Minify

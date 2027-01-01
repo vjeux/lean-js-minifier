@@ -47,11 +47,13 @@ It works like a proof by induction. A page that waits for its visitor is in some
 
 The states of a counter never come back: its count is another one after each click. So a state can have unknowns in it, and "the count is some number" is one state. One click from there is run with the number unknown. Both scripts have to show the same text of it, and to come to the same state again, with the count plus 1. Then that is so for every number.
 
-- `tests/click/toggle.js`, a switch that is on or off, 353 bytes: here 111, esbuild 136, Terser and UglifyJS 138, Closure Compiler (advanced) 144.
-- `tests/click/counter.js`, a button that counts its clicks, 355 bytes: here 121, esbuild 145, Terser, UglifyJS and Closure Compiler (advanced) 146.
-- `tests/click/shapes` has more: `traffic.js` here 144, best other 162; `three-steps.js` 148 and 167; `two-listeners.js` 167 and 189. **`store.js` comes out as it is, 783, where UglifyJS makes 324**: it calls functions with parameters, which the certificate can't follow yet.
+- `tests/click/toggle.js`, a switch that is on or off, 353 bytes: here 110, esbuild 136, Terser and UglifyJS 138, Closure Compiler (advanced) 144.
+- `tests/click/counter.js`, a button that counts its clicks, 355 bytes: here 120, esbuild 145, Terser, UglifyJS and Closure Compiler (advanced) 146.
+- `tests/click/shapes` has more: `store.js` here 206, best other 324; `traffic.js` 143 and 162; `three-steps.js` 147 and 167; `two-listeners.js` 165 and 189.
 
-The switch comes out as `var t=document.getElementById("button"),e;t.addEventListener("click",e=()=>t.textContent=(e=!e)?"On":"Off"),e()`. The first call of `e` turns the function that is in `e` into `false`, and from then on it is the state of the switch.
+The switch comes out as `var t=document.getElementById("button"),e;t.addEventListener("click",e=n=>t.textContent=(e=!e)?"On":"Off"),e()`. The first call of `e` turns the function that is in `e` into `false`, and from then on it is the state of the switch.
+
+A condition on what isn't known, as `if (count > 10)`, gives one run for each answer. Both scripts have to do the same in each of them (`tests/click/limit`).
 
 The check says yes to the outputs of all four other minifiers, too.
 
@@ -72,8 +74,7 @@ Still taken from lean-web's model of an engine, so a script that shows one of th
 
 ## What comes next
 
-- **Conditions on what isn't known.** `if (count > 10)` stops the comparison today. The library can already do one run for each answer, and the certificates here don't use that yet.
-- **More that is known of unknowns.** Lists and objects of which the size isn't known, and the built-in functions that stop a run when they get an unknown.
+- **More that is known of unknowns.** That a count is a whole number, for instance: `count > 10` and `!(count <= 10)` are not the same for *NaN*, so that pair is refused today. Lists and objects of which the size isn't known, and the built-in functions that stop a run when they get an unknown.
 - **A real page**: more than one button, events, elements that a script makes, timers, the network.
 
 The specs say how it is going to work: [architecture](specs/001-architecture/spec.md), [rules](specs/002-project-rules/spec.md), [equivalence](specs/010-observational-equivalence/spec.md), [relations between runs](https://github.com/vjeux/lean-web-facts/blob/main/specs/020-machine-relations/spec.md) and [the library](https://github.com/vjeux/lean-web-facts/blob/main/specs/025-facts-library/spec.md), [the abstract interpreter](specs/030-abstract-interpreter/spec.md), [transformations](specs/040-transformations/spec.md), [syntax and printing](specs/050-syntax-and-printing/spec.md), [benchmarks](specs/060-benchmarks-and-conformance/spec.md), [milestones](specs/070-milestones-and-lanes/spec.md). Most of what they ask for doesn't exist yet and is marked TODO there.

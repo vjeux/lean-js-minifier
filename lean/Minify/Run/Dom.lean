@@ -1,0 +1,462 @@
+import Minify.Run.Page
+import Run.Interfaces
+
+/-!
+# A page on lean-web's DOM
+
+A window with its document, as the texts of Web IDL, DOM and HTML make them, a small tree in it, a script, and a visitor who clicks its elements as often as they like. Nothing here
+is made by hand but the order of what happens: every object that the script gets and every step that they take is what these texts say, as lean-web has transcribed them.
+
+Two things are ours. One is what this page doesn't know: where a browser has something that the page has not, the run stops (spec 010 FR9). The other is what one sees, the
+document as a text (`written`), which is a function of the store.
+-/
+
+namespace Minify.Dom
+
+open Ecma Ecma.Machine Ecma.Notation
+open Host.Test (operation undef unused agentRecord)
+
+def v (x : Name) : Expr := .var x
+def str (s : Utf16) : Expr := .lit (.string s)
+def null : Expr := .lit .null
+def yes : Expr := .lit (.bool true)
+def no : Expr := .lit (.bool false)
+
+/-! ## What this page doesn't know
+
+The IDL of the texts declares far more than they have steps for here. A member without steps is there, and the run stops where a script uses it: `setTimeout`, `alert`,
+`document.cookie`. What is left are the members that no text here declares, and the steps that answer without knowing. -/
+
+/-- “Is there a property with this key on the object or on what it inherits from?”, without running any internal method. -/
+def isInTheChain : Alg := operation n%"Dom.IsInTheChain" [n%"O", n%"P"] [
+  .while_ 1 (.not (.is (v n%"O") null)) [
+    .if_ 0x0101 (.pred .hasOwnProperty [v n%"O", v n%"P"]) [.return_ 0x010101 yes] [],
+    .set 0x0102 (v n%"O") (.field (v n%"O") n%"Prototype")],
+  .return_ 2 no]
+
+/-- [[GetOwnProperty]] of an object that the IDL makes for an interface or a namespace: a property that is neither there nor above is one that a browser may have. Every lookup
+comes by here: [[Get]], [[Set]], [[HasProperty]], [[DefineOwnProperty]] and [[Delete]] all begin with it. What a Symbol would name, the texts say. -/
+def getOwnProperty : Alg :=
+  { operation n%"Dom.GetOwnProperty" [n%"O", n%"P"] [
+      .let_ 1 n%"own" (.call n%"OrdinaryGetOwnProperty" [v n%"O", v n%"P"]),
+      .if_ 2 (.and [.is (v n%"own") undef, .isA (v n%"P") .string, .is (.call n%"Dom.IsInTheChain" [.field (v n%"O") n%"Prototype", v n%"P"]) no]) [Page.stop 0x0201] [],
+      .return_ 3 (v n%"own")] with completion := true }
+
+/-- [[OwnPropertyKeys]] of such an object, and of the window: a browser may have more of them. -/
+def ownPropertyKeys : Alg := { operation n%"Dom.OwnPropertyKeys" [n%"O"] [Page.stop 1, .return_ 2 (.list [])] with completion := true }
+
+/-- Names that a window has from standards without a text here, and from browsers. A script that declares a variable of that name finds something in it there. -/
+def otherNames : List Utf16 := [
+  -- CSSOM and CSSOM View
+  u%"CSS", u%"CSSRule", u%"CSSStyleDeclaration", u%"CSSStyleSheet", u%"MediaList", u%"MediaQueryList", u%"MediaQueryListEvent", u%"Screen", u%"StyleSheet", u%"StyleSheetList",
+  u%"VisualViewport", u%"devicePixelRatio", u%"getComputedStyle", u%"innerHeight", u%"innerWidth", u%"matchMedia", u%"moveBy", u%"moveTo", u%"outerHeight", u%"outerWidth",
+  u%"pageXOffset", u%"pageYOffset", u%"resizeBy", u%"resizeTo", u%"screen", u%"screenLeft", u%"screenTop", u%"screenX", u%"screenY", u%"scroll", u%"scrollBy", u%"scrollTo",
+  u%"scrollX", u%"scrollY", u%"visualViewport",
+  -- UI Events, Pointer Events, Touch Events, animations and transitions
+  u%"Animation", u%"AnimationEvent", u%"CompositionEvent", u%"FocusEvent", u%"InputEvent", u%"KeyboardEvent", u%"KeyframeEffect", u%"Touch", u%"TouchEvent", u%"TouchList",
+  u%"TransitionEvent", u%"WheelEvent", u%"onanimationcancel", u%"onanimationend", u%"onanimationiteration", u%"onanimationstart", u%"ongotpointercapture", u%"onlostpointercapture",
+  u%"onpointercancel", u%"onpointerdown", u%"onpointerenter", u%"onpointerleave", u%"onpointermove", u%"onpointerout", u%"onpointerover", u%"onpointerrawupdate", u%"onpointerup",
+  u%"onselectionchange", u%"onselectstart", u%"ontouchcancel", u%"ontouchend", u%"ontouchmove", u%"ontouchstart", u%"ontransitioncancel", u%"ontransitionend",
+  u%"ontransitionrun", u%"ontransitionstart",
+  -- files, streams, requests and sockets
+  u%"Blob", u%"ByteLengthQueuingStrategy", u%"CloseEvent", u%"CompressionStream", u%"CountQueuingStrategy", u%"DecompressionStream", u%"File", u%"FileList", u%"FileReader",
+  u%"FormData", u%"Headers", u%"ProgressEvent", u%"ReadableStream", u%"Request", u%"Response", u%"TransformStream", u%"WebSocket", u%"WebTransport", u%"WritableStream",
+  u%"XMLHttpRequest", u%"XMLHttpRequestEventTarget", u%"XMLHttpRequestUpload", u%"fetch", u%"fetchLater",
+  -- time, work, storage and keys
+  u%"Cache", u%"CacheStorage", u%"Crypto", u%"CryptoKey", u%"IDBCursor", u%"IDBDatabase", u%"IDBFactory", u%"IDBIndex", u%"IDBKeyRange", u%"IDBObjectStore",
+  u%"IDBOpenDBRequest", u%"IDBRequest", u%"IDBTransaction", u%"IDBVersionChangeEvent", u%"IdleDeadline", u%"Performance", u%"PerformanceEntry", u%"PerformanceMark",
+  u%"PerformanceMeasure", u%"PerformanceNavigation", u%"PerformanceObserver", u%"PerformanceTiming", u%"Scheduler", u%"ServiceWorker", u%"ServiceWorkerContainer",
+  u%"ServiceWorkerRegistration", u%"SubtleCrypto", u%"caches", u%"cancelIdleCallback", u%"cookieStore", u%"crypto", u%"indexedDB", u%"performance", u%"requestIdleCallback",
+  u%"scheduler",
+  -- what watches the page, and what says things
+  u%"IntersectionObserver", u%"IntersectionObserverEntry", u%"Notification", u%"ReportingObserver", u%"ResizeObserver", u%"ResizeObserverEntry", u%"Selection",
+  u%"SpeechSynthesis", u%"SpeechSynthesisUtterance", u%"TrustedHTML", u%"TrustedScript", u%"TrustedScriptURL", u%"TrustedTypePolicy", u%"TrustedTypePolicyFactory",
+  u%"URLPattern", u%"ViewTransition", u%"console", u%"getSelection", u%"speechSynthesis", u%"trustedTypes",
+  -- sound, pictures and devices
+  u%"AudioBuffer", u%"AudioContext", u%"AudioNode", u%"DOMMatrix", u%"DOMMatrixReadOnly", u%"DOMPoint", u%"DOMPointReadOnly", u%"DOMQuad", u%"DOMRect", u%"DOMRectList",
+  u%"DOMRectReadOnly", u%"DeviceMotionEvent", u%"DeviceOrientationEvent", u%"GPU", u%"Gamepad", u%"GamepadButton", u%"GamepadEvent", u%"Geolocation",
+  u%"GeolocationPosition", u%"MediaRecorder", u%"MediaSource", u%"MediaStream", u%"MediaStreamTrack", u%"OfflineAudioContext", u%"PaymentRequest", u%"RTCPeerConnection",
+  u%"SVGElement", u%"SVGSVGElement", u%"VideoDecoder", u%"VideoEncoder", u%"VideoFrame", u%"WebGL2RenderingContext", u%"WebGLRenderingContext", u%"ondevicemotion",
+  u%"ondeviceorientation", u%"ondeviceorientationabsolute",
+  -- ECMAScript beside ES2026, and WebAssembly
+  u%"Intl", u%"Temporal", u%"WebAssembly",
+  -- single browsers
+  u%"GestureEvent", u%"InstallTrigger", u%"WebKitCSSMatrix", u%"WebKitMutationObserver", u%"browser", u%"chrome", u%"defaultStatus", u%"defaultstatus",
+  u%"documentPictureInPicture", u%"dump", u%"find", u%"fullScreen", u%"getScreenDetails", u%"launchQueue", u%"mozInnerScreenX", u%"mozInnerScreenY", u%"navigate", u%"netscape",
+  u%"offscreenBuffering", u%"openDatabase", u%"queryLocalFonts", u%"safari", u%"scrollByLines", u%"scrollByPages", u%"scrollMaxX", u%"scrollMaxY", u%"sharedStorage",
+  u%"showDirectoryPicker", u%"showOpenFilePicker", u%"showSaveFilePicker", u%"sidebar", u%"styleMedia", u%"updateCommands", u%"viewport", u%"webkit", u%"webkitAudioContext",
+  u%"webkitCancelAnimationFrame", u%"webkitConvertPointFromNodeToPage", u%"webkitConvertPointFromPageToNode", u%"webkitRequestAnimationFrame", u%"webkitRequestFileSystem",
+  u%"webkitResolveLocalFileSystemURL", u%"webkitSpeechRecognition", u%"webkitURL"]
+
+/-- [[GetOwnProperty]] of the window. A script declares variables of its own there, so only the names stop that other standards and the browsers give it. -/
+def getOwnPropertyOfTheWindow : Alg :=
+  { operation n%"Dom.GetOwnPropertyOfTheWindow" [n%"O", n%"P"] [
+      .let_ 1 n%"own" (.call n%"OrdinaryGetOwnProperty" [v n%"O", v n%"P"]),
+      .if_ 2 (.and [.is (v n%"own") undef, Page.isOneOf n%"P" (Page.windowNames ++ otherNames)]) [Page.stop 0x0201] [],
+      .return_ 3 (v n%"own")] with completion := true }
+
+def setMethod (p : StepPath) (o : Expr) (method : Name) (a : Alg) : Notation.Step := .act p .setInternalMethod [o, .lit (.field method), .lit (.algorithm a.id)]
+
+def guardObject (p : StepPath) (o : Expr) : List Notation.Step :=
+  [setMethod (p * 256 + 1) o n%"GetOwnProperty" getOwnProperty, setMethod (p * 256 + 2) o n%"OwnPropertyKeys" ownPropertyKeys]
+
+/-- `Dom.Guard ( _realm_ )`: what the IDL has made for its interfaces and namespaces stops where a script asks it for more, and so do the prototypes of errors, whose messages and
+stacks are the engines' (`Page.errorMethods`). -/
+def guardAll : Alg := operation n%"Dom.Guard" [n%"realm"] ([
+  .let_ 1 n%"global" (.field (v n%"realm") n%"GlobalObject"),
+  .forEach 2 n%"objects" (.field (v n%"realm") n%"initial objects") [
+    .if_ 0x0201 (.hasField (v n%"objects") n%"interface object") (guardObject 0x0201 (.field (v n%"objects") n%"interface object")) [],
+    .if_ 0x0202 (.hasField (v n%"objects") n%"interface prototype object") (guardObject 0x0202 (.field (v n%"objects") n%"interface prototype object")) []],
+  .forEach 3 n%"namespace" (.prim .listConcat [.call n%"NamespacesExposedIn" [v n%"realm"], .call n%"CallbackInterfacesWithConstants" [v n%"realm"]]) ([
+    .let_ 0x0301 n%"object" (.mustBeNormal (.call n%"Get" [v n%"global", .field (v n%"namespace") n%"identifier"]))] ++ guardObject 0x0302 (v n%"object")),
+  setMethod 4 (v n%"global") n%"GetOwnProperty" getOwnPropertyOfTheWindow,
+  setMethod 5 (v n%"global") n%"OwnPropertyKeys" ownPropertyKeys] ++
+  (Page.errorPrototypes.mapIdx fun i e => Page.setMethods (0x0600 + i) (.field (.field (v n%"realm") n%"Intrinsics") e) Page.errorMethods).flatten ++ [
+  .return_ 7 unused])
+
+/-- Steps that answer here although they can't know: what depends on where the page is, and when, and the words of an engine. They are left out, so a run stops there. -/
+def unknowable : List Name := Page.ofTheVisitor ++ [n%"get Document.URL", n%"get Document.documentURI", n%"get Node.baseURI", n%"get Document.characterSet",
+  n%"get Document.charset", n%"get Document.inputEncoding", n%"get Event.timeStamp", n%"get DOMException.message"]
+
+/-- The only events that come to this page are clicks. A script that listens to anything else waits for what a browser would tell it. An `AbortSignal` hears of its controller
+alone. -/
+def otherEvents : Cond :=
+  .not (.or [.is (.field (v n%"listener") n%"type") (str u%"click"), .and [.is (.field (v n%"listener") n%"type") (str u%"abort"), .hasSlot (v n%"eventTarget") n%"AbortSignal"]])
+
+/-- An algorithm with some steps before its own. -/
+def before (steps : List Notation.Step) (a : Alg) : Alg := match a.body with
+  | .steps own => { a with body := .steps (steps ++ own) }
+  | _ => a
+
+/-- The texts' program, as far as this page knows what it says. -/
+def asFarAsKnown (P : Notation.Program) : Notation.Program :=
+  let P := P.leave unknowable
+  { P with algs := P.algs.modify (before [.if_ 0 otherEvents [Page.stop 0x0100] []]) n%"AddAnEventListener" }
+
+/-! ## What the texts leave to the page -/
+
+/-- What is thrown, as a String, when it is no object. -/
+def thrownText : Alg := operation n%"Dom.TextOf" [n%"thrown"] [
+  .if_ 1 (.isA (v n%"thrown") .object) [.return_ 0x0101 (str u%"")] [],
+  .if_ 2 (.isA (v n%"thrown") .symbol) [.return_ 0x0201 (.call n%"SymbolDescriptiveString" [v n%"thrown"])] [],
+  .return_ 3 (.mustBeNormal (.call n%"ToString" [v n%"thrown"]))]
+
+/-- “Report an exception” (HTML §8.1.4.6): it goes to the developer console, where one sees it. Before that the window hears of it in an `error` event, which this page doesn't
+make, so a script that listens to it stops. -/
+def reportAnException : Alg := operation n%"ReportAnException" [n%"exception", n%"global"] [
+  .if_ 1 (.exists_ n%"l" (.field (v n%"global") n%"event listener list") (.is (.field (v n%"l") n%"type") (str u%"error"))) [Page.stop 0x0101] [],
+  .perform 2 (.call n%"LogAnError" [.lit (.enum n%"exception"), v n%"exception", .call n%"Dom.TextOf" [v n%"exception"]]),
+  .return_ 3 unused]
+
+/-- The getters of a window for itself: “return this's relevant realm.[[GlobalEnv]]'s [[GlobalThisValue]]” (HTML §7.2.2). -/
+def itself (name : Name) : Alg :=
+  let this := .field (.field (.field (v n%"thisObject") n%"Realm") n%"GlobalEnv") n%"GlobalThisValue"
+  { operation name [n%"thisObject"] [.return_ 1 (.call n%"NormalCompletion" [this])] with completion := true }
+
+/-- The constructor steps of an event that the script makes itself and whose dictionary this page doesn't know. -/
+def makesAnEvent (name : Name) : Alg := operation name [n%"thisObject", n%"type", n%"eventInitDict"] [Page.stop 1]
+
+/-- What is there of a realm from the start: a document for its window, which has a browsing context (HTML §7.3.2.1). So what happens in the document comes to the window, too. -/
+def defineGlobalProperties : Alg := operation n%"HostDefineGlobalProperties" [n%"global"] [
+  .perform 1 (.call n%"Idl.GiveADocument" [v n%"global"]),
+  .set 2 (.field (.field (v n%"global") n%"associated Document") n%"browsing context") (.record n%"browsing context" [] []),
+  .return_ 3 unused]
+
+/-! ## What happens -/
+
+/-- `Dom.MakeTheTree ( _document_ )`: an element, and in it a button with the id "button". They are in a namespace of their own, so they are elements and nothing more. -/
+def makeTheTree : Alg := operation n%"Dom.MakeTheTree" [n%"document"] [
+  .let_ 1 n%"root" (.call n%"CreateAnElement" [v n%"document", str u%"root", str u%"urn:page"]),
+  .perform 2 (.mustBeNormal (.call n%"AppendNode" [v n%"root", v n%"document"])),
+  .let_ 3 n%"button" (.call n%"CreateAnElement" [v n%"document", str u%"button", str u%"urn:page"]),
+  .perform 4 (.call n%"SetAnAttributeValue" [v n%"button", str u%"id", str u%"button"]),
+  .perform 5 (.mustBeNormal (.call n%"AppendNode" [v n%"button", v n%"root"])),
+  .return_ 6 unused]
+
+/-- `Dom.RunTheScript ( _realm_, _sourceText_ )`: “run a classic script” (HTML §8.1.4.4) in a task of its own. The microtasks follow when it has been cleaned up. -/
+def runTheScript : Alg := operation n%"Dom.RunTheScript" [n%"realm", n%"sourceText"] [
+  .set 1 Run.Interfaces.runningTask Run.Interfaces.newTask,
+  .let_ 2 n%"settings" (.field (v n%"realm") n%"HostDefined"),
+  .perform 3 (.call n%"PrepareToRunScript" [v n%"settings"]),
+  .let_ 4 n%"script" (.call n%"ParseScript" [v n%"sourceText", v n%"realm", undef]),
+  .if_ 5 (.isA (v n%"script") (.kind .list)) [
+    .perform 0x0501 (.call n%"ReportAnException" [.prim .first [v n%"script"], .field (v n%"realm") n%"GlobalObject"])] [
+    .let_ 0x0502 n%"result" (.call n%"Completion" [.call n%"ScriptEvaluation" [v n%"script"]]),
+    .if_ 0x0503 (.isA (v n%"result") (.completion .abrupt .any)) [
+      .perform 0x050301 (.call n%"ReportAnException" [.field (v n%"result") n%"Value", .field (v n%"realm") n%"GlobalObject"])] []],
+  .perform 6 (.call n%"CleanUpAfterRunningScript" [v n%"settings"]),
+  .set 7 Run.Interfaces.runningTask null,
+  .return_ 8 unused]
+
+/-- `Dom.Click ( )`: the page waits until the visitor clicks an element. Then a task of the user interaction task source in which that element hears of it, and then the microtasks
+(HTML §8.1.7.3). What belongs to one click is in the steps of this one, so nothing of the last click is there while the page waits for the next. -/
+def click : Alg := operation n%"Dom.Click" [] [
+  .let_ 1 n%"target" (.call n%"Dom.TheElementThatIsClicked" []),
+  .set 2 Run.Interfaces.runningTask Run.Interfaces.newTask,
+  .perform 3 (.call n%"FireAnEvent" [str u%"click", v n%"target", .call n%"TheInterface" [str u%"PointerEvent"],
+    .record n%"Record" [n%"bubbles", n%"cancelable", n%"composed"] [yes, yes, yes]]),
+  .set 4 Run.Interfaces.runningTask null,
+  .perform 5 (.call n%"PerformAMicrotaskCheckpoint" []),
+  .return_ 6 unused]
+
+/-- `Dom.Main ( _sourceText_ )`: the page is made, loads its script, and then the visitor clicks. -/
+def mainAlg : Alg := operation n%"Dom.Main" [n%"sourceText"] [
+  .perform 1 (.call n%"a new agent" [agentRecord]),
+  .perform 2 (.call n%"a new similar-origin window agent" [agentRecord]),
+  .let_ 3 n%"context" (.mustBeNormal (.call n%"Idl.NewRealm" [])),
+  .let_ 4 n%"realm" (.field (v n%"context") n%"Realm"),
+  .let_ 5 n%"document" (.field (.field (v n%"realm") n%"GlobalObject") n%"associated Document"),
+  .perform 6 (.call n%"KeepTheDocument" [v n%"document"]),
+  .act 7 .pushContext [v n%"context"],
+  .perform 8 (.call n%"Dom.MakeTheTree" [v n%"document"]),
+  .perform 9 (.call n%"Dom.Guard" [v n%"realm"]),
+  .act 10 .removeContext [v n%"context"],
+  .perform 11 (.call n%"Dom.RunTheScript" [v n%"realm", v n%"sourceText"]),
+  .repeat_ 12 [.perform 0x0C01 (.call n%"Dom.Click" [])]]
+
+/-! ## The program -/
+
+/-- What this page takes from lean-web's shell: what the texts here ask of those that nobody has written yet. -/
+def ofTheShell : List Name := [n%"Idl.NewRealm", n%"Idl.GiveADocument", n%"Idl.IsNotIsolated", n%"Idl.EventHandlerOf", n%"IsFullyActive", n%"TheBodyElement", n%"ImpliedDocument",
+  n%"get Window.document", n%"initial Window of the shell", n%"TheSettingsObjectsOf", n%"NotifyAboutRejectedPromises", n%"TryToUpgradeAnElement", n%"IsAValidCustomElementName",
+  n%"LookUpACustomElementRegistry", n%"LookUpACustomElementDefinition", n%"SetAnEventHandlerIDLAttribute", n%"TheValueOfAnEventHandlerIDLAttribute", n%"IsUrlPotentiallyTrustworthy",
+  n%"RelativeHighResolutionCoarseTime", n%"CurrentHighResolutionTime", n%"GetTrustedTypeCompliantAttributeValue",
+  -- These record times and end transactions of databases. No script of this page can tell, for it has neither.
+  n%"RecordTimingInfoForEventListener", n%"RecordTimingInfoForMicrotaskCheckpoint", n%"CleanupIndexedDatabaseTransactions"]
+
+def page : Notation.Program where
+  algs := .ofEntries ((Run.Interfaces.shell.algs.toList.filter fun (id, _) => ofTheShell.contains id) ++
+    [mainAlg, click, runTheScript, makeTheTree, guardAll, isInTheChain, getOwnProperty, ownPropertyKeys, getOwnPropertyOfTheWindow, reportAnException, thrownText,
+      itself n%"get Window.window", itself n%"get Window.self", itself n%"get Window.frames",
+      makesAnEvent n%"new UIEvent", makesAnEvent n%"new MouseEvent", makesAnEvent n%"new PointerEvent", Page.dontKnow,
+      operation n%"Idl.TheGlobal" [] [.return_ 1 (str u%"Window")], Host.Test.atomic n%"Dom.TheElementThatIsClicked" [], Host.Test.atomic n%"KeepTheDocument" [n%"document"],
+      Host.Test.atomic n%"LogAnError" [n%"kind", n%"thrown", n%"string"]].map fun a => (a.id, a))
+  fills := [Run.Interfaces.requiresGlobalObject, Run.Interfaces.requiresGlobalThis, Run.Interfaces.createGlobalObject, defineGlobalProperties]
+
+/-- A click is a `PointerEvent` (UI Events §3.4). What that has beside an `Event` is not declared here, so a script that asks for it stops, and so does one that makes such an event
+itself (`makesAnEvent`). -/
+idl_fragment clicks :=
+  "[Exposed=Window] interface UIEvent : Event { constructor(DOMString type, optional UIEventInit eventInitDict = {}); };"
+  "[Exposed=Window] interface MouseEvent : UIEvent { constructor(DOMString type, optional MouseEventInit eventInitDict = {}); };"
+  "[Exposed=Window] interface PointerEvent : MouseEvent { constructor(DOMString type, optional PointerEventInit eventInitDict = {}); };"
+  "dictionary UIEventInit : EventInit { };"
+  "dictionary MouseEventInit : UIEventInit { };"
+  "dictionary PointerEventInit : MouseEventInit { };"
+
+/-! ### The texts
+
+lean-web has the texts of far more than a page needs. This one has those that make its window, its document and its elements. What the others declare it doesn't know, so a script
+that asks for it stops: `SVGElement`, `WebAssembly`, `GPU`, `fetch`. -/
+
+/-- Whether a text has one of these algorithms. -/
+def hasOneOf (ids : List Name) (P : Notation.Program) : Bool := ids.any P.algs.contains
+
+/-- The programs of Infra, Web IDL, DOM, HTML, URL and Encoding, each found by an algorithm that it has, so that the version is lean-web's. -/
+def texts : List Notation.Program :=
+  Run.Interfaces.webs.filter (hasOneOf [n%"MapOf", n%"CreateAnInterfaceObject", n%"Dispatch", n%"PrepareToRunScript", n%"URLParser", n%"UTF8Encode"])
+
+/-- Whether some definitions have one of these interfaces. -/
+def declaresOneOf (names : List String) (all : List Web.Idl.Definition) : Bool :=
+  all.any fun | .holder part => !part.isPartial && names.any fun name => part.identifier.is (Run.Interfaces.textOfString name) | _ => false
+
+/-- What these texts declare, and the class of a click. -/
+def fragments : Web.Idl.Fragments := clicks ++ (Web.Gen.Latest.declared.filter (declaresOneOf ["DOMException", "Event", "Window", "URL", "TextEncoder"])).flatten
+
+/-- ES2026 with Annex B, as an engine has it, the texts of the web, and the page. -/
+def linked (es : Notation.Program) : Option Notation.Program :=
+  match Notation.Program.link (es :: page :: texts) with
+  | .ok P => some (asFarAsKnown P)
+  | .error _ => none
+
+/-- The same in the engine of a profile. -/
+def whole (p : EcmaEngine.Profile) : Option Notation.Program := linked (Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program)
+
+/-- The same, ready to run. It takes every step of the texts: no algorithm is answered at once (`Program.plain`). -/
+def program (p : EcmaEngine.Profile) : Machine.Program :=
+  match whole p with
+  | some P => (lower P EcmaParse.Es2026.AnnexB.edition.ops).plain
+  | none => { parser := EcmaParse.Es2026.AnnexB.edition.ops }
+
+/-- What HTML gives each document besides what its own text says of it. -/
+def slots : NameMap (List Member) := .ofEntries [(n%"Document", [{ name := n%"browsing context", default := some .null }])]
+
+/-- What the steps of Web IDL ask of the host, in a program with these algorithms: what is declared, which of it has steps, and what an object of each interface has from the
+start. -/
+def sourceOf (algs : NameMap Alg) : Web.Bindings.Source :=
+  let others := NameMap.ofSorted (Web.Bindings.sorted Web.Gen.Latest.otherNames.flatten)
+  let windows : List (Name × Name × List Name) := [(n%"Window", n%"initial Window of the shell", [n%"associated Document"])]
+  { declared := Web.Bindings.declared fragments { other := others.find?, isDefined := algs.contains }
+    slots := Run.Interfaces.together (slots :: Run.Interfaces.slotsOfTheShell :: texts.map (·.members))
+    firstStates := Run.Interfaces.together ((windows :: Web.Gen.Latest.firstStates).map fun one =>
+      .ofSorted ((one.filter fun (_, state, _) => algs.contains state).map fun (interface, state) => (interface, [state])))
+    params := fun id => (algs.find? id).map (·.params)
+    algorithms := algs.toList.filterMap fun (id, _) => if id.bytes.contains 0x20 then some id else none }
+
+/-- The same for the program of an engine. -/
+def source (p : EcmaEngine.Profile) : Web.Bindings.Source := sourceOf (((whole p).map (·.algs)).getD .leaf)
+
+/-! ## The document as a text -/
+
+section
+variable {M : Model}
+
+/-- A piece of the text. -/
+inductive Piece (S : Sorts) where
+  /-- here the start tag of an element begins -/
+  | element (o : Ref)
+  /-- what the form of the text asks for -/
+  | mark (s : String)
+  /-- a name from the document, as it is -/
+  | name (v : Val S)
+  /-- character data, or the value of an attribute -/
+  | data (v : Val S)
+
+/-- What is left to write: pieces, and nodes with all that is in them. -/
+inductive Left (S : Sorts) where
+  | pieces (ps : List (Piece S))
+  | node (v : Val S)
+
+abbrev Written (S : Sorts) := List (Piece S) × List (Left S)
+
+def listIn (σ : M.Store) (o : Ref) (f : Name) : List (Value M) := match M.field σ o f with
+  | .list r => M.elems σ r
+  | _ => []
+
+/-- A name with its prefix, if it has one. -/
+def nameOf (σ : M.Store) (o : Ref) : Option (List (Piece M.toSorts)) := match M.field σ o n%"namespace prefix" with
+  | .null => some [.name (M.field σ o n%"local name")]
+  | .str p => some [.name (.str p), .mark ":", .name (M.field σ o n%"local name")]
+  | _ => none
+
+def attributeOf (σ : M.Store) : Value M → Option (List (Piece M.toSorts))
+  | .obj a => (nameOf σ a).map fun name => .mark " " :: name ++ [.mark "=\"", .data (M.field σ a n%"value"), .mark "\""]
+  | _ => none
+
+def attributesOf (σ : M.Store) : List (Value M) → Option (List (Piece M.toSorts))
+  | [] => some []
+  | a :: more => match attributeOf σ a, attributesOf σ more with
+    | some one, some others => some (one ++ others)
+    | _, _ => none
+
+/-- The namespace, unless it is HTML's. -/
+def namespaceOf (σ : M.Store) (o : Ref) : Option (List (Piece M.toSorts)) := match M.field σ o n%"namespace" with
+  | .null => some [.mark " xmlns=\"\""]
+  | .str s => match M.strIs s (M.strLit u%"http://www.w3.org/1999/xhtml") with
+    | true => some []
+    | false => some [.mark " xmlns=\"", .data (.str s), .mark "\""]
+  | _ => none
+
+/-- What is in the shadow tree of an element, when it has one. -/
+def shadowOf (σ : M.Store) (o : Ref) : Option (List (Left M.toSorts)) := match M.field σ o n%"shadow root" with
+  | .null => some []
+  | .obj s => some (.pieces [.mark "<#shadow-root>"] :: (listIn σ s n%"children").map .node ++ [.pieces [.mark "</#shadow-root>"]])
+  | _ => none
+
+/-- A node as far as its own text goes, and what is in it. -/
+def nodeOf (σ : M.Store) : Value M → Option (Written M.toSorts)
+  | .obj o =>
+    let is (interface : Name) : Bool := !(M.field σ o interface).isAbsent
+    match is n%"Element", is n%"CharacterData", is n%"DocumentType" with
+    | true, _, _ => match nameOf σ o, namespaceOf σ o, attributesOf σ (listIn σ o n%"attribute list"), shadowOf σ o with
+      | some name, some «namespace», some attributes, some shadow =>
+        some (.element o :: .mark "<" :: name ++ «namespace» ++ attributes ++ [.mark ">"],
+          shadow ++ (listIn σ o n%"children").map .node ++ [.pieces (.mark "</" :: name ++ [.mark ">"])])
+      | _, _, _, _ => none
+    | _, true, _ => match is n%"Text", is n%"Comment", is n%"ProcessingInstruction" with
+      | true, _, _ => some ([.data (M.field σ o n%"data")], [])
+      | _, true, _ => some ([.mark "<!--", .data (M.field σ o n%"data"), .mark "-->"], [])
+      | _, _, true => some ([.mark "<?", .name (M.field σ o n%"target"), .mark " ", .data (M.field σ o n%"data"), .mark "?>"], [])
+      | _, _, _ => none
+    | _, _, true => some ([.mark "<!DOCTYPE ", .name (M.field σ o n%"name"), .mark ">"], [])
+    | _, _, _ => none
+  | _ => none
+
+/-- The text of some nodes, one after the other. `fuel` bounds how many nodes and ends of elements there are. -/
+def write (σ : M.Store) : (fuel : Nat) → List (Left M.toSorts) → Option (List (Piece M.toSorts))
+  | _, [] => some []
+  | 0, _ :: _ => none
+  | n + 1, .pieces ps :: more => (write σ n more).map (ps ++ ·)
+  | n + 1, .node v :: more => match nodeOf σ v with
+    | some (ps, inside) => (write σ n (inside ++ more)).map (ps ++ ·)
+    | none => none
+
+/-- How many nodes a document can have for the page to go on. -/
+def mostNodes : Nat := 1000000
+
+/-- What is in the document `d`. -/
+def written (σ : M.Store) (d : Ref) : Option (List (Piece M.toSorts)) := write σ mostNodes ((listIn σ d n%"children").map .node)
+
+/-- The elements of a text, in tree order. -/
+def elementsOf {S : Sorts} (ps : List (Piece S)) : List Ref := ps.filterMap fun | .element o => some o | _ => none
+
+/-- The characters that the form of the text has for itself stand in the document's own text as references. -/
+def escaped (s : String) : String := String.join (s.toList.map fun c => match c with
+  | '&' => "&amp;" | '<' => "&lt;" | '>' => "&gt;" | '"' => "&quot;" | c => c.toString)
+
+def Piece.shown : Piece M.toSorts → String
+  | .element _ => ""
+  | .mark s => s
+  | .name v => match v with | .str s => Web.text s | _ => "?"
+  | .data v => match v with | .str s => escaped (Web.text s) | _ => "?"
+
+/-- What one sees of the page's document. -/
+def seen (σ : M.Store) (d : Option Ref) : String := match d.bind (written σ) with
+  | some ps => String.join (ps.map Piece.shown)
+  | none => ""
+
+/-! ## The host -/
+
+/-- The number of the element that a choice is a click on: its place in tree order, from 0. -/
+def clicked : Host.Choice → Option Nat
+  | .userEvent (.click target) => target.toNat?
+  | _ => none
+
+/-- Nothing is left to do but to wait for the visitor. -/
+def isQuiet (s : Web.State M) : Bool := s.tasks.isEmpty && s.microtasks.isEmpty && s.parallel.isEmpty && !s.registered && decide (s.turn = .nothing)
+
+/-- `Dom.TheElementThatIsClicked ( )`: the page waits until the visitor clicks an element. It stops where something else could happen meanwhile, a timer or the answer to a
+request. -/
+def theElementThatIsClicked : Host.Op M (Web.State M) := fun _ σ s => match isQuiet s, s.document.bind (written σ) with
+  | true, some ps => .choose fun ch => (clicked ch).bind fun n => (elementsOf ps)[n]?.map fun o => (.obj o, σ, s)
+  | false, _ => .stop (.unsupported n%"something else that can happen while the page waits for its visitor")
+  | true, none => .stop (.unsupported n%"a document with too many nodes")
+
+/-- The page's host: that of a page of lean-web's, and the visitor. `agent` is the page's agent. -/
+@[reducible] def hostOps (M : Model) (S : Web.Bindings.Source) (agent : Ref) : HostOps M where
+  State := Web.State M
+  Choice := Host.Choice
+  op alg args step σ s := match Nat.beq alg n%"Dom.TheElementThatIsClicked" with
+    | true => theElementThatIsClicked step σ s
+    | false => (Web.environment M (Web.Bindings.bindings S agent)).toOps.op alg args step σ s
+
+end
+
+/-! ## The page -/
+
+/-- What a page runs, and what its host is made for. It is made once, and given to what runs it. -/
+structure Made where
+  program : Machine.Program
+  source : Web.Bindings.Source
+
+def made (p : EcmaEngine.Profile) : Made := { program := program p, source := source p }
+
+/-- The Agent Record that a run starts with. -/
+def agentOf (p : EcmaEngine.Profile) (P : Machine.Program) : Ref := (createAgent P (Page.M p) 0 none (Page.M p).empty).1
+
+/-- What the host of a page does. -/
+abbrev H (p : EcmaEngine.Profile) (m : Made) : HostOps (Page.M p) := hostOps (Page.M p) m.source (agentOf p m.program)
+
+/-- A page that loads the script `src`. Where the page can't even start, nothing runs. -/
+def start (p : EcmaEngine.Profile) (m : Made) (src : Source) : Config (Page.M p) (H p m) :=
+  match Machine.start m.program (H p m) n%"Dom.Main" [.text ((Page.M p).strOfUnits src)] {} with
+  | .ok c => c
+  | .error _ => ⟨[], [], 0, (Page.M p).empty, {}, 0⟩
+
+/-- The page as a script run. What one sees is the document, and the errors that nothing caught. -/
+def scriptRun (p : EcmaEngine.Profile) (m : Made := made p) : ScriptRun (Page.M p) where
+  P := m.program
+  H := H p m
+  start := start p m
+  observe c := Host.Observation.ofLedger c.host.ledger (seen c.store c.host.document) .completed
+
+end Minify.Dom
