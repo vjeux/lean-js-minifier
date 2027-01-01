@@ -362,7 +362,7 @@ def makeError (k : Known) (args : Array Value) : M σ Value := do
       | some v => pure (props.set (.str "cause") { value := v, enumerable := false })
       | none => pure props
     | _ => pure props
-  r.alloc { proto := some k.at, kind := .error true, props }
+  r.alloc { proto := some k.at, kind := .error (some (← if isUndef message then pure none else some <$> r.toStr message)), props }
 where
   getOwnOf (r : Rt σ) (v : Value) (x : String) : M σ (Option Value) := do
     match v with
@@ -387,7 +387,63 @@ def descriptorOf (v : Value) (old : Option Property) : M σ Property := do
     return { value := g.getD (if old.isAccessor then old.value else .undef), setter := s.getD (if old.isAccessor then old.setter else .undef), isAccessor := true, enumerable, configurable }
   return { value := (← field "value").getD old.value, writable := ← flag "writable" old.writable, enumerable, configurable }
 
+/-! ### What a console says (`Run/Errors.lean`) -/
+
+def quoted (s : String) : String := s.foldl (init := "\"") (fun out c =>
+  if c == '"' then out ++ "\\\"" else if c == '\\' then out ++ "\\\\" else if c == '\n' then out ++ "\\n" else if c == '\r' then out ++ "\\r" else if c == '\t' then out ++ "\\t"
+  else if c.toNat == 8 then out ++ "\\b" else if c.toNat == 12 then out ++ "\\f"
+  else if c.toNat < 32 then out ++ "\\u" ++ (let d := digitsOf c.toNat 16; repeated "0" (4 - d.length) ++ d) else out.push c) ++ "\""
+
+/-- `Page.TellAValue`: a value that is no object. -/
+def tellValue (v : Value) : M σ String := do
+  match v with
+  | .str s => return quoted s
+  | .sym i =>
+    let own ← r.symbols.get
+    match if i < 16 then none else own[i - 16]? with
+    | some (some s) => return s!"Symbol({quoted s})"
+    | some none => return "Symbol()"
+    | none => unknown "the name of a Symbol"
+  | .num x => return if x == 0 && 1 / x < 0 then "-0" else numberToString x
+  | .big n => return s!"{n}n"
+  | .obj _ => unknown "an object in a console"
+  | v => r.toStr v
+
+/-- `Page.Find`: what an object has or inherits. No getter runs. -/
+partial def find (i : Nat) (x : String) : M σ Value := do
+  match ← r.getOwn i (.str x) with
+  | some p => if p.isAccessor || p.value matches .none then unknown "a getter in a console" else return p.value
+  | none => match (← r.obj i).proto with
+    | some j => find j x
+    | none => return .undef
+
+/-- `Page.Tell`: what a console says of a value that was thrown. -/
+def tell (v : Value) : M σ String := do
+  let .obj i := v | r.tellValue v
+  let o ← r.obj i
+  let .error made := o.kind | unknown "an object that was thrown"
+  let c ← match ← r.find i "constructor" with
+    | .obj j => r.find j "name"
+    | c => pure c
+  let mut said := s!"error of class {← r.tellValue c}, named {← r.tellValue (← r.find i "name")}"
+  match made with
+  | none => said := said ++ ", made by the engine"
+  | some m =>
+    said := said ++ s!", says {← r.tellValue (← r.find i "message")}"
+    if let some m := m then said := said ++ s!", made with {quoted m}"
+  for (k, p) in o.props.items do
+    let .str x := k | unknown "an error with a Symbol"
+    if x.startsWith "\x00" then continue
+    if (namesOfErrors.drop 1).contains x || (indexOfName x).isSome || p.isAccessor then unknown "an error with more than a console says"
+    said := said ++ s!", has {if p.enumerable then "" else "the hidden "}{quoted x}: {← r.tellValue p.value}"
+  return said
+
 /-! ### Promises -/
+
+/-- HostPromiseRejectionTracker: a promise was rejected, and nobody has asked for its value yet. -/
+def noteRejected (id : Nat) (v : Value) : M σ Unit := do
+  let told ← tryCatch (some <$> r.tell v) fun _ => return none
+  r.rejected.modify (·.push (id, told))
 
 def addJob (act : M σ Unit) : M σ Unit := r.jobs.modify (·.push act)
 
@@ -400,6 +456,7 @@ def settle (id : Nat) (status : Status) (v : Value) : M σ Unit := do
   let p := (← r.promises.get)[id]!
   unless p.status == .pending do return
   r.promises.modify fun ps => ps.modify id fun p => { p with status, value := v, isDecided := true, waiting := #[] }
+  if status == .rejected && !p.isHandled then r.noteRejected id v
   for (ok, bad) in p.waiting do r.addJob (if status == .fulfilled then ok v else bad v)
 
 /-- PerformPromiseThen, with functions of the evaluator. -/
@@ -489,11 +546,6 @@ def gather (args : Array Value) (kind : Nat) : M σ Value := do
   return p
 
 /-! ### JSON -/
-
-def quoted (s : String) : String := s.foldl (init := "\"") (fun out c =>
-  if c == '"' then out ++ "\\\"" else if c == '\\' then out ++ "\\\\" else if c == '\n' then out ++ "\\n" else if c == '\r' then out ++ "\\r" else if c == '\t' then out ++ "\\t"
-  else if c.toNat == 8 then out ++ "\\b" else if c.toNat == 12 then out ++ "\\f"
-  else if c.toNat < 32 then out ++ "\\u" ++ (let d := digitsOf c.toNat 16; repeated "0" (4 - d.length) ++ d) else out.push c) ++ "\""
 
 /-- SerializeJSONProperty. `none`: the value is left out. -/
 partial def json (replacer : Value) (only : Option (Array String)) (gap indent : String) (holder : Value) (key : String) (v : Value) (path : List Nat) : M σ (Option String) := do
@@ -996,7 +1048,7 @@ def stringMethods : List Native := htmlMethods ++ [
   ⟨"String", fun _ r _ args => do
     match (args[0]? : Option Value) with
     | none => return .str ""
-    | some (.sym i) => return .str s!"Symbol({(← r.symbols.get).getD (i - 16) ""})"
+    | some (.sym i) => return .str s!"Symbol({((← r.symbols.get).getD (i - 16) none).getD ""})"
     | some v => return .str (← r.toStr v), some fun _ r _ args => do
       let s ← if args.size == 0 then pure "" else r.toStr (arg args 0)
       r.alloc { proto := some Known.stringProto.at, kind := .box (.str s) }⟩]
@@ -1125,6 +1177,12 @@ def objectMethods : List Native := [
     for x in ← r.enumerableNames (arg args 1) do
       unless ← r.define i (.str x) (← r.descriptorOf (← r.getName (arg args 1) x) (← r.getOwn i (.str x))) do unknown "a property that can't be defined"
     return arg args 0, none⟩,
+  ⟨"Object.getOwnPropertyDescriptor", fun _ r _ args => do
+    let .obj i ← r.toObject (arg args 0) | r.typeError
+    let some p ← r.askOwn i (← r.toKey (arg args 1)) | return .undef
+    if p.value matches .none then unknown "something of the standard"
+    let values := if p.isAccessor then [("get", p.value), ("set", p.setter)] else [("value", p.value), ("writable", .bool p.writable)]
+    r.object (values ++ [("enumerable", .bool p.enumerable), ("configurable", .bool p.configurable)]), none⟩,
   ⟨"Object.getOwnPropertyNames", fun _ r _ args => do
     let .obj i ← r.toObject (arg args 0) | r.typeError
     if ← r.isCallable (.obj i) then unknown "the properties of a function"
@@ -1255,7 +1313,10 @@ def promiseMethods : List Native := [
       | e => throw e
     return p⟩,
   ⟨"Promise.resolve", fun _ r _ args => do return (← r.promiseFor (arg args 0)).2, none⟩,
-  ⟨"Promise.reject", fun _ r _ args => do return (← r.newPromise { status := .rejected, value := arg args 0, isDecided := true }).2, none⟩,
+  ⟨"Promise.reject", fun _ r _ args => do
+    let (id, p) ← r.newPromise { status := .rejected, value := arg args 0, isDecided := true }
+    r.noteRejected id (arg args 0)
+    return p, none⟩,
   ⟨"Promise.all", fun _ r _ args => r.gather args 0, none⟩,
   ⟨"Promise.allSettled", fun _ r _ args => r.gather args 1, none⟩,
   ⟨"Promise.any", fun _ r _ args => r.gather args 2, none⟩,
@@ -1311,16 +1372,27 @@ def otherMethods : List Native := [
     unless rest.all (fun c => c == ' ' || c == '\n' || c == '\r' || c == '\t') do r.fail .syntaxErrorProto
     return v, none⟩,
   ⟨"Symbol", fun _ r _ args => do
-    let s ← if isUndef (arg args 0) then pure "" else r.toStr (arg args 0)
+    let s ← if isUndef (arg args 0) then pure none else some <$> r.toStr (arg args 0)
     r.symbols.modifyGet fun t => (.sym (t.size + 16), t.push s), none⟩,
+  ⟨"Symbol.for", fun _ r _ args => do
+    let key ← r.toStr (arg args 0)
+    match (← r.registry.get).find? (·.1 == key) with
+    | some (_, i) => return .sym i
+    | none =>
+      let i ← r.symbols.modifyGet fun t => (t.size + 16, t.push (some key))
+      r.registry.modify (·.push (key, i))
+      return .sym i, none⟩,
+  ⟨"Symbol.keyFor", fun _ r _ args => do
+    let .sym i := arg args 0 | r.typeError
+    return match (← r.registry.get).find? (·.2 == i) with | some (key, _) => .str key | none => .undef, none⟩,
   ⟨"Symbol.prototype.toString", fun _ r this _ => do
     let .sym i ← r.unboxed this | r.typeError
     if i < 16 then unknown "the name of a Symbol"
-    return .str s!"Symbol({(← r.symbols.get).getD (i - 16) ""})", none⟩,
+    return .str s!"Symbol({((← r.symbols.get).getD (i - 16) none).getD ""})", none⟩,
   ⟨"Symbol.prototype.get description", fun _ r this _ => do
     let .sym i ← r.unboxed this | r.typeError
     if i < 16 then unknown "the name of a Symbol"
-    return .str ((← r.symbols.get).getD (i - 16) ""), none⟩,
+    return match (← r.symbols.get).getD (i - 16) none with | some s => .str s | none => .undef, none⟩,
   ⟨"%ArrayIteratorPrototype%.next", fun _ r this _ => do
     let .obj i := this | r.typeError
     match ← r.advance i with

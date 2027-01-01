@@ -113,6 +113,9 @@ structure Closure where
   isDerived : Bool := false
   /-- The code that makes the fields of an object of the class. -/
   fields : Option Nat := none
+  /-- What its `name` is, where that is known, and its `length`. -/
+  name : Option String := none
+  length : Nat := 0
 deriving Inhabited
 
 /-- What an iterator goes through. -/
@@ -124,14 +127,17 @@ inductive Source where
   | list (vs : Array Value)
 deriving Inhabited
 
+/-- What stands in front of an error in the list of what was shown. -/
+def ofAnError : String := "\x00error "
+
 inductive Kind where
   | plain
   | array (es : Array Value)
   | func (f : Closure)
   | native (id : Nat)
   | bound (f this : Value) (args : Array Value)
-  /-- `known`: the script gave it its message. -/
-  | error (known : Bool)
+  /-- Who made it: the engine, or the script, which gave it a message or none. -/
+  | error (made : Option (Option String))
   | map (m : Entries)
   | set (m : Entries)
   | weak (m : Entries)
@@ -301,10 +307,14 @@ structure State (σ : Type) where
   fuel : ST.Ref σ Nat
   /-- How many calls are open. -/
   depth : ST.Ref σ Nat
-  symbols : ST.Ref σ (Array String)
+  symbols : ST.Ref σ (Array (Option String))
+  /-- The Symbols that `Symbol.for` has made, by their keys. -/
+  registry : ST.Ref σ (Array (String × Nat))
   listeners : ST.Ref σ (Array Value)
   jobs : ST.Ref σ (Array (M σ Unit))
   promises : ST.Ref σ (Array (PromiseState σ))
+  /-- Promises that were rejected and have no handler yet, each with what there was to say of its value then, if that is known. -/
+  rejected : ST.Ref σ (Array (Nat × Option String))
   generators : ST.Ref σ (Array (Phase × (Resume → M σ Pause)))
   /-- The variables that no declaration makes, but an assignment, and those of them that somebody asked for before that. Their values are in the first frame. -/
   loose : ST.Ref σ (Array String)
@@ -343,7 +353,7 @@ def object (ps : List (String × Value)) : M σ Value :=
 
 /-- An error that the standard throws. Its message is another one in each engine, so a script that looks at it isn't known. -/
 def fail {α : Type} (kind : Known) : M σ α := do
-  throw (.thrown (← r.alloc { proto := some kind.at, kind := .error false }))
+  throw (.thrown (← r.alloc { proto := some kind.at, kind := .error none }))
 
 def typeError {α : Type} : M σ α := r.fail .typeErrorProto
 
@@ -596,12 +606,15 @@ def ownSpecial (i : Nat) (o : Obj) (k : Key) : M σ (Option Property) := do
       let prop : Property := { value := p, enumerable := false, configurable := false }
       r.heap.modify fun h => h.modify i fun o => { o with props := o.props.set k prop }
       return some prop
-    if s == "name" || s == "length" then unknown s!"the {s} of a function"
+    if s == "length" then return some { value := .num f.length.toFloat, writable := false, enumerable := false }
+    if s == "name" then match f.name with
+      | some x => return some { value := .str x, writable := false, enumerable := false }
+      | none => unknown "the name of a function"
     if s == "caller" || s == "arguments" then unknown s
     return none
   | .native _, .str s | .bound .., .str s => if s == "name" || s == "length" then unknown s!"the {s} of a function" else return none
-  | .error false, .str s => if s == "message" || s == "stack" then unknown "the message of an error" else return none
-  | .error true, .str s => if s == "stack" then unknown "the stack of an error" else return none
+  | .error none, .str s => if s == "message" || s == "stack" then unknown "the message of an error" else return none
+  | .error _, .str s => if s == "stack" then unknown "the stack of an error" else return none
   -- Also what it inherits isn't known, as its tag.
   | .host n, .str s => unknown s!"{n}.{s}"
   | .host n, .sym _ => unknown s!"what {n} is"
@@ -654,7 +667,7 @@ partial def lookupToSet (i : Nat) (k : Key) : M σ (Option Property) := do
 
 def valueOfProperty (this : Value) (p : Property) : M σ Value :=
   match p.value with
-  | .none => unknown "a property of the standard"
+  | .none => unknown "something of the standard"
   | v => if p.isAccessor then (if v matches .undef then return .undef else r.call v this #[]) else return v
 
 /-- GetV. -/

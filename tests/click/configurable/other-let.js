@@ -1,0 +1,1 @@
+let clickCount=0,b=document.getElementById("button"),s=()=>b.textContent=clickCount+(Object.getOwnPropertyDescriptor(globalThis,"clickCount")?", stays":", hidden");b.addEventListener("click",()=>{clickCount++;s()});s()

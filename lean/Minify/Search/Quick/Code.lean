@@ -263,6 +263,18 @@ end World
 /-- Whether statements begin with "use strict". -/
 def isStrict (ss : List Stmt) : Bool := ss.any fun | .directive t => (t.drop 1).dropLast == Source.ofString "use strict" | _ => false
 
+/-- How many parameters a function has, as its `length` says it: those before the first one with a default. -/
+def lengthOf (f : Func) : Nat := (f.params.takeWhile (· matches .slot _ none)).length
+
+/-- What a function is called that is the value of a variable, or of a property. `none` where that is computed. -/
+def nameOfTarget : Expr → Option String
+  | .name x => some x
+  | _ => some ""
+
+def nameOfKey (k : Facts.Syntax.Key) (kind : MethodKind) : Option String := match k with
+  | .name x => some (match kind with | .get => "get " ++ x | .set => "set " ++ x | _ => x)
+  | _ => none
+
 /-- No script declares a name twice, when one of these is `let`, `const` or `class`. -/
 def mustBeDeclaredOnce (others lexicals : List String) : M σ Unit := do
   if lexicals.any others.contains || lexicals.eraseDups.length != lexicals.length then unknown "a name that is declared twice"
@@ -521,7 +533,7 @@ partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
       let .obj i ← e env | r.typeError
       return .bool (← r.getOwn i (.str ("\x00" ++ x))).isSome
   | .assign none (.target (.name x)) v =>
-    let v ← expr p v
+    let v ← namedExpr p (some x) v
     match p.find? x with
     | some (d, i, isConst) =>
       let isLexical := p.isLexical x
@@ -554,7 +566,7 @@ partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
       t env v
       return v
   | .assign (some op) (.target t) v =>
-    let v ← if op == .and || op == .or || op == .coalesce then w.counted (expr p v) else expr p v
+    let v ← if op == .and || op == .or || op == .coalesce then w.counted (namedExpr p (nameOfTarget t) v) else expr p v
     -- `&&=` and the like assign only when they have to.
     let next (old : Value) (env : Env) : M σ (Option Value) := do
       match op with
@@ -830,7 +842,7 @@ partial def object (p : Place σ) (ps : List Facts.Syntax.Property) : M σ (Code
   let isPlain := ps.all fun | .value (.name x) _ => x != "__proto__" && (indexOfName x).isNone | _ => false
   if isPlain then
     let es ← ps.mapM fun
-      | .value (.name x) e => do return (Quick.Key.str x, ← expr p e)
+      | .value (.name x) e => do return (Quick.Key.str x, ← namedExpr p (some x) e)
       | _ => do return (.str "", fun _ => return .undef)
     return fun env => do
       let mut t : Table := {}
@@ -845,14 +857,16 @@ partial def object (p : Place σ) (ps : List Facts.Syntax.Property) : M σ (Code
         | .null => r.heap.modify fun h => h.modify i fun o => { o with proto := none }
         | _ => pure ()
     | .value k e => do
+      let name := nameOfKey k .method
       let k ← key p k
-      let e ← expr p e
+      let e ← namedExpr p name e
       pure fun env i => do
         let k ← k env
         discard (r.define i k { value := ← e env })
     | .method k kind f => do
+      let name := nameOfKey k kind
       let k ← key p k
-      let f ← closure p f true
+      let f ← closure p f true name
       pure fun env i => do
         let k ← k env
         addMethod r i k kind (← f env (.obj i)) true
@@ -894,6 +908,7 @@ partial def unary (p : Place σ) (op : UnaryOp) (e : Expr) : M σ (Code σ) := d
       let .obj i := o | return .bool true
       let some q ← r.askOwn i k | return .bool true
       unless q.configurable do if strict then r.typeError else return .bool false
+      if (← r.obj i).kind matches .func _ | .native _ then if k == .str "name" || k == .str "length" then unknown "a function without its name"
       r.heap.modify fun h => h.modify i fun o =>
         match o.kind, k with
         | .array es, .str s => match indexOfName s with
@@ -965,12 +980,29 @@ partial def binary (p : Place σ) (op : BinaryOp) (a b : Expr) : M σ (Code σ) 
     return .bool (← r.lookup i (← r.toKey x)).isSome
   | op => both (r.arith op)
 
-/-- What makes a function of the script, with the object that `super` starts from. -/
-partial def closure (p : Place σ) (f : Func) (isMethod : Bool := false) : M σ (Env → Value → M σ Value) := do
+/-- What makes a function of the script, with the object that `super` starts from. A function without a name of its own is called `name`, which comes from where it
+stands. -/
+partial def closure (p : Place σ) (f : Func) (isMethod : Bool := false) (name : Option String := some "") : M σ (Env → Value → M σ Value) := do
   let w := p.world
   let id ← w.addCode (← function p f false)
   let isConstructor := !f.arrow && !isMethod && !f.async && !f.generator
-  return fun env home => w.rt.alloc { proto := some Known.functionProto.at, kind := .func { code := id, env, home, isConstructor } }
+  let name := f.name.or name
+  return fun env home => w.rt.alloc { proto := some Known.functionProto.at, kind := .func { code := id, env, home, isConstructor, name, length := lengthOf f } }
+
+/-- A value for something with a name. A function or a class without one gets that. -/
+partial def namedExpr (p : Place σ) (name : Option String) (e : Expr) : M σ (Code σ) := do
+  match e with
+  | .func f =>
+    if f.name.isSome then return ← expr p e
+    p.world.costs (p.costOf e)
+    let make ← closure p f false name
+    return fun env => make env .undef
+  | .class_ c =>
+    if c.name.isSome then return ← expr p e
+    p.world.costs (p.costOf e)
+    class_ p c name
+  | .seq [e] => namedExpr p name e
+  | e => expr p e
 
 /-- The code of a function, which says what a call costs. -/
 partial def function (p : Place σ) (f : Func) (isDerived : Bool) : M σ (FuncCode σ) := do
@@ -1340,11 +1372,11 @@ partial def functions (p : Place σ) (ss : List Stmt) : M σ (Array (Env → M �
   for s in ss do
     if let .func f := s then
       if let some (d, i, _) := f.name.bind p.find? then
-        let make ← closure p { f with name := none }
+        let make ← closure p { f with name := none } false f.name
         let act : Env → M σ Unit := fun env => do p.world.write env d i (← make env .undef)
         out := out.push act
       else if let (some x, some o) := (f.name, p.global) then
-        let make ← closure p { f with name := none }
+        let make ← closure p { f with name := none } false f.name
         out := out.push fun env => do discard (p.world.rt.define o (.str x) { value := ← make env .undef, configurable := false })
   return out
 
@@ -1414,14 +1446,17 @@ partial def slotCode (p : Place σ) (s : Slot) : M σ (Env → Value → M σ Un
   | .hole => return fun _ _ => return ()
   | .slot q none => pattern p q
   | .slot q (some e) =>
+    let name := match q with | .target t => nameOfTarget t | _ => some ""
     let q ← pattern p q
-    let e ← p.world.counted (expr p e)
+    let e ← p.world.counted (namedExpr p name e)
     return fun env v => do
       match v with
       | .undef | .none => q env (← e env)
       | v => q env v
 
-partial def class_ (p : Place σ) (c : Class) : M σ (Code σ) := do
+partial def class_ (p : Place σ) (c : Class) (name : Option String := some "") : M σ (Code σ) := do
+  let name := c.name.or name
+  let hasName := c.elements.any fun | .method true (.name "name") .. | .field true (.name "name") _ => true | _ => false
   let p := { p with strict := true }
   let w := p.world
   let r := w.rt
@@ -1442,8 +1477,9 @@ partial def class_ (p : Place σ) (c : Class) : M σ (Code σ) := do
   let methods ← c.elements.filterMapM fun
     | .method s k kind f => do
       if (match k with | .name "constructor" => !s | _ => false) then return none
+      let name := nameOfKey k kind
       let k ← key p k
-      let f ← closure p f true
+      let f ← closure p f true name
       return some fun (env : Env) (proto self : Nat) => do
         let at_ := if s then self else proto
         addMethod r at_ (← k env) kind (← f env (.obj at_)) false
@@ -1457,8 +1493,9 @@ partial def class_ (p : Place σ) (c : Class) : M σ (Code σ) := do
     let q := p.enter [] [] true
     let parts ← parts.mapM fun
       | .field _ k init => do
+        let name := nameOfKey k .method
         let k ← key q k
-        let init ← init.mapM (expr q)
+        let init ← init.mapM (namedExpr q name)
         pure fun (env : Env) (this : Value) => do
           let .obj i := this | r.typeError
           let v ← match init with | some e => e env | none => pure .undef
@@ -1495,7 +1532,7 @@ partial def class_ (p : Place σ) (c : Class) : M σ (Code σ) := do
         | _ => r.typeError
     let .obj proto ← r.alloc { proto := protoParent } | unknown "a class"
     let f ← r.alloc { proto := some self, props := .ofList [(.str "prototype", { value := .obj proto, writable := false, enumerable := false, configurable := false })]
-                      kind := .func { code, env, home := .obj proto, isConstructor := true, isClass := true, isDerived, fields } }
+                      kind := .func ({code, env, home := .obj proto, isConstructor := true, isClass := true, isDerived, fields, name := if hasName then none else name, length := (ctor.map lengthOf).getD 0 } : Closure) }
     let .obj i := f | return f
     discard (r.define proto (.str "constructor") { value := f, enumerable := false })
     for m in methods do m env proto i
@@ -1543,8 +1580,9 @@ partial def block (p : Place σ) (ss : List Stmt) : M σ (Act σ) := do
 partial def declare (p : Place σ) (isVar : Bool) (ds : List Slot) : M σ (Env → M σ Unit) := do
   let ds ← ds.filterMapM fun
     | .slot t (some e) => do
+      let name := match t with | .target t => nameOfTarget t | _ => some ""
       let t ← pattern p t
-      let e ← expr p e
+      let e ← namedExpr p name e
       return some fun (env : Env) => do t env (← e env)
     | .slot t none => do
       if isVar then return none
@@ -1820,18 +1858,6 @@ inductive Page where
   /-- A page with a button that is clicked so many times. What it shows comes again after `period` clicks, if that is known. -/
   | button (clicks : Nat) (period : Nat := 1)
 
-/-- What an error says that nobody caught. -/
-def describe {σ : Type} (r : Rt σ) (v : Value) : M σ String := do
-  match v with
-  | .obj i =>
-    match (← r.obj i).kind with
-    | .error known =>
-      let n ← r.toStr (← r.getName v "name")
-      if known then return s!"{n}: {← r.toStr (← r.getName v "message")}" else return s!"{n} of the engine"
-    | _ => unknown "an object that was thrown"
-  | .sym _ => unknown "a Symbol that was thrown"
-  | v => return s!"{typeName false v} {← r.toStr v}"
-
 /-! ## Whether a page comes back to a state
 
 The check of a page lists its states. When something grows with every click, they never come to an end, and the check says no after a long time. So the search asks about
@@ -1939,7 +1965,7 @@ def shape : M σ UInt64 := do
 
 /-- Does something, and says how it ended. -/
 def attempt (act : M σ Unit) : M σ Ending := tryCatch (do act; return .normal) fun
-  | .thrown v => tryCatch (do return .threw (← describe w.rt v)) fun
+  | .thrown v => tryCatch (do return .threw (← w.rt.tell v)) fun
     | .thrown _ => return .unknown "an error of an error"
     | .unknown why => return .unknown why
     | .fuel => return .fuel
@@ -1985,7 +2011,15 @@ def drain : M σ Unit := do
     job
     i := i + 1
   w.jobs.set #[]
-  if (← w.promises.get).any fun p => p.status == .rejected && !p.isHandled then unknown "a rejection that nobody handles"
+
+/-- When all is done that belongs to an event, the promises are reported that were rejected and still have no handler, in the order in which they were rejected. -/
+def notify : M σ Unit := do
+  for (id, told) in ← w.rejected.swap #[] do
+    let p := (← w.promises.get)[id]!
+    unless p.isHandled do
+      let now ← w.rt.tell p.value
+      unless told == some now do unknown "an error that has changed"
+      w.rt.append s!"{ofAnError}in a promise: {now}"
 
 /-- One click after the other, and what listens to them. An error ends only the listener that throws it, and the page shows it. Says whether the shape of the page is the
 same at the end as `period` clicks before. -/
@@ -1997,12 +2031,15 @@ def visit (button : Value) (clicks period : Nat) : M σ (Ending × Bool) := do
     w.rt.append "\x00click"
     for f in ← w.listeners.get do
       match ← w.attempt (discard (w.rt.call f button #[])) with
-      | .threw what => w.rt.append s!"\x00error {what}"
+      | .threw what => w.rt.append (ofAnError ++ what)
       | .normal => pure ()
       | e => return (e, true)
       match ← w.attempt w.drain with
       | .normal => pure ()
       | e => return (e, true)
+    match ← w.attempt w.notify with
+    | .normal => pure ()
+    | e => return (e, true)
     w.marks.modify (·.push (← w.work.get))
   return (.normal, (← w.shape) == before)
 
@@ -2010,13 +2047,12 @@ def visit (button : Value) (clicks period : Nat) : M σ (Ending × Bool) := do
 def whole (page : Page) (globals : Std.HashMap String Value) (ss : Script) : M σ (Ending × Bool) := do
   let ending ← w.attempt (w.script globals ss)
   unless ending matches .normal | .threw _ do return (ending, true)
-  let drained ← w.attempt w.drain
+  if let .threw what := ending then w.rt.append (ofAnError ++ what)
+  let drained ← w.attempt (do w.drain; w.notify)
   unless drained == .normal do return (drained, true)
   match page with
   | .print => return (ending, true)
-  | .button clicks period =>
-    if let .threw what := ending then w.rt.append s!"\x00error {what}"
-    w.visit (globals.getD "%button" .undef) clicks period
+  | .button clicks period => w.visit (globals.getD "%button" .undef) clicks period
 
 /-- Empties a world. A function holds the world that it lives in, and the world holds the function. Nobody would ever free such a circle, and the search makes one for
 each variant. -/
@@ -2027,6 +2063,7 @@ def forget : M σ Unit := do
   w.listeners.set #[]
   w.jobs.set #[]
   w.promises.set #[]
+  w.rejected.set #[]
   w.generators.set #[]
 
 end World
@@ -2038,8 +2075,8 @@ def stretches (marks : Array Nat) : Array Nat := marks.mapIdx fun i n => if i ==
 def run (page : Page) (fuel : Nat) (ss : Script) (want : Option (Array String) := none) : Report :=
   match runEST (ε := Exc) (α := Report) fun σ => do
     let (heap, globals) := start
-    let w : World σ := { heap := ← ST.mkRef heap, frames := ← ST.mkRef #[#[]], out := ← ST.mkRef #[], fuel := ← ST.mkRef fuel, symbols := ← ST.mkRef #[]
-                         listeners := ← ST.mkRef #[], depth := ← ST.mkRef 0, generators := ← ST.mkRef #[], jobs := ← ST.mkRef #[], promises := ← ST.mkRef #[]
+    let w : World σ := { heap := ← ST.mkRef heap, frames := ← ST.mkRef #[#[]], out := ← ST.mkRef #[], fuel := ← ST.mkRef fuel, symbols := ← ST.mkRef #[], registry := ← ST.mkRef #[]
+                         listeners := ← ST.mkRef #[], depth := ← ST.mkRef 0, generators := ← ST.mkRef #[], jobs := ← ST.mkRef #[], promises := ← ST.mkRef #[], rejected := ← ST.mkRef #[]
                          codes := ← ST.mkRef #[], want, probes := ← ST.mkRef #[], loose := ← ST.mkRef #[], early := ← ST.mkRef #[], work := ← ST.mkRef 0, cost := ← ST.mkRef 0, marks := ← ST.mkRef #[]
                          prices := if page matches .print then someAtOnce else everyStep }
     let globals := match page with

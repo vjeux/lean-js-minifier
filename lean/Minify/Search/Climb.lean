@@ -36,13 +36,17 @@ structure Goal where
   /-- How many calls and rounds of loops a run may have. -/
   fuel : Nat
   effort : Effort := {}
+  /-- How many steps all runs together may take, where that isn't what a page usually gets. -/
+  steps : Option Nat := none
+  /-- A script that isn't shorter than this is of no use. -/
+  useful : Nat := 1000000000
   /-- How much work the output may do, and how long the given script is. Reading it takes work, too. -/
   work : Work := {}
   length : Nat := 0
 
 /-- How many variants are looked at: fewer of a script that does more. On a page that never ends there are no answers to print, so the program has to be short, and gets
 more. -/
-def Goal.limit (g : Goal) : Nat := (match g.page with | .print => 500000000 | .button .. => 2000000000) / (g.want.used + 1000)
+def Goal.limit (g : Goal) : Nat := (g.steps.getD (match g.page with | .print => 500000000 | .button .. => 2000000000)) / (g.want.used + 1000)
 
 structure Candidate where
   /-- The script with names of their own for all variables. -/
@@ -98,14 +102,15 @@ def Goal.try_ (g : Goal) (naming : Naming) (most : Nat) (ss : Script) : Option C
       let r := Quick.run g.page g.fuel (finished whole (how := .assignments [])) (some g.want.shown)
       guard !r.early.isEmpty
       try_ (.assignments r.early.toList)
-  let declared : Option Candidate := match try_ .let_, whole with
-    | some c, _ =>
-      -- Only in the head of a loop `var` can be shorter.
-      if whole.any (· matches .for_ .. | .forIn .. | .forOf ..) then match try_ .var with
-        | some d => if d.size < c.size then some d else some c
-        | none => some c
-      else some c
-    | none, _ => try_ .var
+  let orVar (c : Candidate) : Candidate := match try_ .var with
+    | some d => if d.size < c.size && d.work ≤ max 1000 c.work then d else c
+    | none => c
+  let declared : Option Candidate := match try_ (.let_ .outside) with
+    -- Only in the head of a loop `var` can be shorter.
+    | some c => some (if whole.any (· matches .for_ .. | .forIn .. | .forOf ..) then orVar c else c)
+    | none => match try_ (.let_ .first) with
+      | some c => some (orVar c)
+      | none => try_ .var
   match loose, declared with
   | some a, some b => return if a.size ≤ b.size then a else b
   | a, b => a.or b
