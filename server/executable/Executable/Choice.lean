@@ -99,10 +99,13 @@ inductive Part where
   | always (bytes : List Byte)
   /-- the input -/
   | input
+  /-- the input as React escapes it -/
+  | escaped
 
 def Part.of (input : List Byte) : Part → List Byte
   | .always bytes => bytes
   | .input => input
+  | .escaped => Executable.escaped input
 
 def partsOf (input : List Byte) (ps : List Part) : List Byte := ps.flatMap (Part.of input)
 
@@ -111,6 +114,7 @@ def longest : List Part → Nat
   | [] => 0
   | .always bytes :: ps => bytes.length + longest ps
   | .input :: ps => most + longest ps
+  | .escaped :: ps => most * 6 + longest ps
 
 theorem partsOf_short {input : List Byte} (fits : input.length ≤ most) : ∀ ps : List Part, (partsOf input ps).length ≤ longest ps
   | [] => Nat.le_refl _
@@ -122,12 +126,18 @@ theorem partsOf_short {input : List Byte} (fits : input.length ≤ most) : ∀ p
     have := partsOf_short fits ps
     show (input ++ partsOf input ps).length ≤ most + _
     rw [List.length_append]; omega
+  | .escaped :: ps => by
+    have := partsOf_short fits ps
+    have := flatMap_short escaped_short input
+    show (escaped input ++ partsOf input ps).length ≤ most * 6 + _
+    rw [List.length_append]; unfold escaped; omega
 
 /-- Puts some parts behind the output. -/
 def putParts : List Part → Block
   | [] => .skip
   | .always bytes :: ps => addAll bytes ++ putParts ps
   | .input :: ps => forEach [] ++ putParts ps
+  | .escaped :: ps => forEach escapes ++ putParts ps
 
 theorem putParts_wp : ∀ {ps : List Part} {out : List Byte} {σ : Now} {Q : Now → Prop}, Work X start input out σ → input.length ≤ most → start + out.length + longest ps ≤ X.room →
     (∀ τ, Work X start input (out ++ partsOf input ps) τ → τ.read = σ.read → τ.written = σ.written → Q τ) → (putParts ps).wp X Q σ
@@ -145,6 +155,13 @@ theorem putParts_wp : ∀ {ps : List Part} {out : List Byte} {σ : Now} {Q : Now
     rw [itself] at h
     refine putParts_wp h fits (by rw [List.length_append]; omega) fun υ k read' written' => then_ υ ?_ (read'.trans read) (written'.trans written)
     show Work X start input (out ++ (input ++ partsOf input ps)) υ
+    rw [← List.append_assoc]; exact k
+  | .escaped :: ps, out, σ, Q, w, fits, room, then_ => by
+    have room : start + out.length + (most * 6 + longest ps) ≤ X.room := room
+    have short := flatMap_short escaped_short input
+    refine forEach_wp (most := 6) escaped_short w (by omega) fun τ h read written => ?_
+    refine putParts_wp h fits (by rw [List.length_append]; omega) fun υ k read' written' => then_ υ ?_ (read'.trans read) (written'.trans written)
+    show Work X start input (out ++ (escaped input ++ partsOf input ps)) υ
     rw [← List.append_assoc]; exact k
 
 /-! ## The questions -/
@@ -246,11 +263,24 @@ theorem utf8_inj {s t : String} (h : utf8 s = utf8 t) : s = t := by
   have same : s.toByteArray.data.toList = t.toByteArray.data.toList := (List.map_inj_right (f := toByte) fun a b e => UInt8.toBitVec_inj.1 e).1 h
   exact String.toByteArray_inj.1 (ByteArray.ext (Array.toList_inj.1 same))
 
+/-- The bytes of a text are those of its characters. -/
+theorem utf8_chars (s : String) : utf8 s = inUtf8 s.toList := by
+  obtain ⟨cs, rfl⟩ := s.exists_eq_ofList
+  show ((String.ofList cs).toByteArray.data.toList).map toByte = _
+  rw [String.toByteArray_ofList, String.toList_ofList]
+  unfold inUtf8 List.utf8Encode
+  simp
+
+/-- Escaping the bytes of a text is escaping the text. -/
+theorem escaped_utf8 (s : String) : escaped (utf8 s) = utf8 (Facts.escapeText s) := by
+  rw [utf8_chars, utf8_chars, escaped_text, Facts.escapeText, String.toList_ofList]; rfl
+
 open Facts.Writes in
 /-- The parts of a page, in bytes. -/
 def partOf : Facts.Writes.Piece → Part
   | .always s => .always (utf8 s)
   | .text => .input
+  | .escaped => .escaped
 
 open Facts.Writes in
 /-- What a page writes, as a function of the bytes of its text. -/
@@ -267,6 +297,9 @@ theorem partsOf_utf8 (t : String) : ∀ ps : List Facts.Writes.Piece, partsOf (u
   | .text :: ps => by
     show utf8 t ++ partsOf (utf8 t) (ps.map partOf) = _
     rw [partsOf_utf8 t ps, ← utf8_append]; rfl
+  | .escaped :: ps => by
+    show escaped (utf8 t) ++ partsOf (utf8 t) (ps.map partOf) = _
+    rw [partsOf_utf8 t ps, escaped_utf8, ← utf8_append]; rfl
 
 open Facts.Writes in
 /-- Both functions are the same one: for a text, the bytes are those of what the page writes for it. -/

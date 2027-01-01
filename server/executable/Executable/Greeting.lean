@@ -1,4 +1,5 @@
 import Executable.Steps
+import Facts.Escape
 
 /-!
 # A page around a text that comes from outside
@@ -17,14 +18,8 @@ def escapes : List (Byte × List Byte) := [(34, ascii "&quot;"), (38, ascii "&am
 /-- The bytes of a text with those in their places. -/
 def escaped (text : List Byte) : List Byte := text.flatMap (translate escapes)
 
-/-- The same for the characters of a text. -/
-def escapeText (text : List Char) : List Char := text.flatMap fun
-  | '"' => "&quot;".toList
-  | '&' => "&amp;".toList
-  | '\'' => "&#x27;".toList
-  | '<' => "&lt;".toList
-  | '>' => "&gt;".toList
-  | c => [c]
+/-- The same for the characters of a text, as lean-web-facts has it. -/
+def escapeText (text : List Char) : List Char := text.flatMap Facts.escapeChar
 
 /-- A text in UTF-8. -/
 def inUtf8 (text : List Char) : List Byte := (text.flatMap String.utf8EncodeChar).map toByte
@@ -160,7 +155,7 @@ theorem escaped_text : ∀ text : List Char, escaped (inUtf8 text) = inUtf8 (esc
       have plain : escapeText [c] = [c] := by
         simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at special
         obtain ⟨h₁, h₂, h₃, h₄, h₅⟩ := special
-        simp [escapeText]
+        simp [escapeText, Facts.escapeChar]
       have one : inUtf8 [c] = (String.utf8EncodeChar c).map toByte := by simp [inUtf8]
       have stays (b : Byte) (h : b ∈ inUtf8 [c]) : translate escapes b = [b] := by
         rw [one] at h
