@@ -203,6 +203,12 @@ def setMethods (p : StepPath) (o : Expr) (methods : List (Name × Alg)) : List N
 def guard : Alg := operation n%"BuiltIns.Guard" [n%"realm"] <|
   (objects.mapIdx fun i (name, role) => setMethods (i + 1) (.field (.field (v n%"realm") n%"Intrinsics") name) role.guards).flatten ++ [.return_ 0xFF (.lit (.enum n%"unused"))]
 
+/-! ## Errors -/
+
+/-- `BuiltIns.MarkError ( _O_, _message_ )`: a constructor makes an error, so it is one that the script asked for. Its [[ErrorData]], which the standard never reads, keeps the message that
+it is made with, or ~script~ without one. The machine leaves *undefined* there when it makes an error itself. -/
+def markError : Alg := operation n%"BuiltIns.MarkError" [n%"O", n%"message"] [.set 1 (.field (v n%"O") n%"ErrorData") (v n%"message"), .return_ 2 (.lit (.enum n%"unused"))]
+
 /-! ## What the algorithms do in the place of some steps -/
 
 /-- All keys of an object. Nobody knows them of a built-in object, nor in which order a function or an `arguments` object has its own, and an error can have more. -/
@@ -431,6 +437,9 @@ def changes : List (Name × List Change) :=
   let own : Change := .method n%"GetOwnProperty" ownPropertyOf.id
   let described : Change := .method n%"GetOwnProperty" askedDescriptorOf.id
   let named : Change := .after n%"F" (.call namesakes.id [v n%"f", v n%"F"])
+  let made : Change := .after n%"O" (.call markError.id [v n%"O", .lit (.enum n%"script")])
+  let madeWith : Change := .after n%"msg" (.call markError.id [v n%"O", v n%"msg"])
+  [n%"%Error%", n%"%EvalError%", n%"%RangeError%", n%"%ReferenceError%", n%"%SyntaxError%", n%"%TypeError%", n%"%URIError%", n%"%AggregateError%"].map (·, [made, madeWith]) ++
   [(n%"GetOwnPropertyKeys", [all]), (n%"%Object.getOwnPropertyDescriptors%", [all]), (n%"%Reflect.ownKeys%", [all]), (n%"Proxy exotic object.[[OwnPropertyKeys]]", [all]),
     (n%"EnumerableOwnProperties", [enumerable]), (n%"CopyDataProperties", [enumerable]), (n%"%Object.assign%", [enumerable]),
     (n%"%ForInIteratorPrototype.next%", [.method n%"OwnPropertyKeys" keysForIn.id [v n%"O"], .method n%"GetOwnProperty" propertyForIn.id [v n%"O"],
@@ -462,6 +471,6 @@ def asFarAsKnown (P : Notation.Program) : Notation.Program :=
 /-- The algorithms that come to those of a page. -/
 def algs : List Alg := [guard, isInTheChain, isUnknown, ordinary.guardedGetOwnProperty, ordinary.guardedSet, ordinary.guardedDefineOwnProperty, array.guardedDefineOwnProperty,
   string.guardedGetOwnProperty, string.guardedSet, string.guardedDefineOwnProperty, getOwnPropertyOfErrors, setOfErrors, getOwnPropertyOfFunctions, allOwnKeys, enumerableKeys,
-  entryForIn, chainForIn, keysForIn, propertyForIn, prototypeForIn, ownPropertyOf, descriptorOf, askedDescriptorOf, definePropertyOrThrow, defineOwnPropertyOf, numberToString, namesakes]
+  markError, entryForIn, chainForIn, keysForIn, propertyForIn, prototypeForIn, ownPropertyOf, descriptorOf, askedDescriptorOf, definePropertyOrThrow, defineOwnPropertyOf, numberToString, namesakes]
 
 end Minify.BuiltIns

@@ -1,5 +1,5 @@
 import Facts.Source
-import Minify.Run.BuiltIns
+import Minify.Run.Errors
 import Minify.Run.Same
 import Run.Test262
 
@@ -99,16 +99,20 @@ def mainAlg : Alg := Host.Test.operation n%"Page.Main" [n%"sourceText"] ([
   .perform 0x13 (.mustBeNormal (.internalMethod (.var n%"global") n%"Delete" [.lit (.string u%"$262")]))] ++
   BuiltIns.setMethods 0x14 (.var n%"global") globalMethods ++ [
   .perform 0x15 (.call n%"BuiltIns.Guard" [.var n%"realm"]),
+  startsTheList 0x16,
   .let_ 2 n%"result" (.call n%"TestHost.RunScript" [.var n%"context", .var n%"sourceText", .lit .undefined]),
   .if_ 3 (.isA (.var n%"result") (.kind .list)) [stop 0x0301] [
     .if_ 0x0302 (.isA (.var n%"result") (.completion .abrupt .any)) [
-      .perform 0x030201 (.call n%"HostReportError" [.field (.var n%"result") n%"Value"])] []],
+      reports 0x030201 (.field (.var n%"result") n%"Value")] []],
   .perform 4 (.call n%"TestHost.RunTasks" []),
-  .return_ 5 (.lit (.enum n%"unused"))])
+  notifies 5,
+  .return_ 6 (.lit (.enum n%"unused"))])
 
 /-- The test host with that algorithm. -/
 def host : Notation.Program :=
-  { Host.Test.program with algs := .ofEntries (Host.Test.program.algs.toList ++ ((mainAlg :: dontKnow :: globalMethods.map (·.2) ++ BuiltIns.algs).map fun a => (a.id, a))) }
+  { Host.Test.program with
+    algs := .ofEntries (Host.Test.program.algs.toList ++ ((mainAlg :: dontKnow :: globalMethods.map (·.2) ++ BuiltIns.algs ++ console.algs).map fun a => (a.id, a)))
+    fills := Host.Test.program.fills ++ [tracker] }
 
 /-- ES2026 with Annex B and the host, ready to run. -/
 def program (p : EcmaEngine.Profile) : Machine.Program :=

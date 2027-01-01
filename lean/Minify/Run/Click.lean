@@ -51,9 +51,10 @@ def dispatch : Alg := Host.Test.operation n%"Click.Dispatch" [n%"realm", n%"butt
     .let_ 0x0102 n%"result" (.call n%"Completion" [.call n%"Call" [v n%"listener", v n%"button", .list []]]),
     .act 0x0103 .removeContext [v n%"context"],
     .if_ 0x0104 (.isA (v n%"result") (.completion .abrupt .any)) [
-      .perform 0x010401 (.call n%"HostReportError" [.field (v n%"result") n%"Value"])] [],
+      Page.reports 0x010401 (.field (v n%"result") n%"Value")] [],
     .perform 0x0105 (.call n%"TestHost.RunTasks" [])]),
-  .return_ 2 (.lit (.enum n%"unused"))]
+  Page.notifies 2,
+  .return_ 3 (.lit (.enum n%"unused"))]
 
 /-- An object of the page: what it doesn't have stops the run when it is asked for. -/
 def pageObject (p : StepPath) (x : Name) : List Notation.Step :=
@@ -87,11 +88,13 @@ def mainAlg : Alg := Host.Test.operation n%"Click.Main" [n%"sourceText"] ([
   .act 16 .removeContext [v n%"context"]] ++
   BuiltIns.setMethods 17 (v n%"global") Page.globalMethods ++ [
   .perform 18 (.call n%"BuiltIns.Guard" [v n%"realm"]),
+  Page.startsTheList 0x1201,
   .let_ 19 n%"result" (.call n%"TestHost.RunScript" [v n%"context", v n%"sourceText", undef]),
   .if_ 20 (.isA (v n%"result") (.kind .list)) [Page.stop 0x1401] [
     .if_ 0x1402 (.isA (v n%"result") (.completion .abrupt .any)) [
-      .perform 0x140201 (.call n%"HostReportError" [.field (v n%"result") n%"Value"])] []],
+      Page.reports 0x140201 (.field (v n%"result") n%"Value")] []],
   .perform 21 (.call n%"TestHost.RunTasks" []),
+  Page.notifies 0x1501,
   .repeat_ 22 [
     .perform 0x1601 (.call n%"Click.AwaitClick" []),
     .perform 0x1602 (.call n%"Click.Dispatch" [v n%"realm", v n%"button", v n%"listeners"])]])

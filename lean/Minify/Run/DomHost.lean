@@ -253,7 +253,11 @@ variable (M) in
   Choice := Host.Choice
   op alg args step σ s := match Nat.beq alg n%"Dom.TheElementThatIsClicked" with
     | true => theElementThatIsClicked step σ s
-    | false => withoutChoice alg ((K.page M (K.bindings S agent)).op alg args step σ s)
+    | false => withoutChoice alg (answerInside forget ((K.page M (K.bindings S agent)).op alg args step σ s))
+
+theorem forget_under {O : (Ref → Option (LanguageValue M.toSorts)) → Nat → Nat → Outside → Outside → Prop} {agent agent' : Ref} {k k' : Nat} {s t : Web.State M}
+    (hh : PageUnder agent agent' O F k k' s t) : PageUnder agent agent' O F k k' (forget s) (forget t) :=
+  ⟨hh.agent, { hh.page with causes := rfl, current := rfl }⟩
 
 /-- lean-web-facts spec 025 FR2: the page's host does what the other one does, with values in the place of the unknowns, whatever it had logged before. Where the other one refuses
 something, nothing is said of it. -/
@@ -266,8 +270,8 @@ theorem host_goes (nb : F.both = false) (h : Fills M F R) (hF : F.Knows K) (S : 
     exact theElementThatIsClicked_alike nb h hR hh.page (PageUnder.lasts (fun _ => follows es) 0 hh) (k + 1) (k' + 1)
   | false =>
     simp only [unknownHost, hostOps, ha]
-    exact withoutChoice_alike nb a (PageUnder.goes (fun _ => follows es) nb h hF S (more := Web.Bindings.bindings S agent') (assembly := fun _ _ => none) (fun hg => hg)
-      (fun _ _ _ => rfl) k k' hR hh)
+    exact withoutChoice_alike nb a ((PageUnder.goes (fun _ => follows es) nb h hF S (more := Web.Bindings.bindings S agent') (assembly := fun _ _ => none) (fun hg => hg)
+      (fun _ _ _ => rfl) k k' hR hh).inside forget_under)
 
 /-- All that can happen where an operation waits. -/
 def events (alg : AlgId) (σ : M.Store) (s : Web.State M) : List Host.Choice := match Nat.beq alg n%"Dom.TheElementThatIsClicked", s.document.bind (written σ) with
@@ -430,11 +434,11 @@ variable {es : List Entry} {agent agent₀ agent' : Ref} {k k' : Nat} {s b t : W
 /-- What the page shows where it waits. -/
 theorem shown_sound (h : Fills M F R) (hR : R σ τ) (hh : PageUnder agent agent' (fun _ => Follows es) F k k' s t) (hs : logOf s = []) {ps : List (Piece M.toSorts)} {bits : List Bit}
     (hp : s.document.bind (written σ) = some ps) (hb : sightOf ps = some bits) :
-    shown (Host.Observation.ofLedger t.ledger (seen τ t.document) .completed) = view s.ledger.causes es (textOf F.unknown bits) := by
+    shown (Host.Observation.ofLedger t.ledger (seen τ t.document) .completed) = view es (textOf F.unknown bits) := by
   obtain ⟨fs, h₁, h₂⟩ := hh.page.outside.logged
   obtain rfl : fs = [] := (logOf_eq h₁).symm.trans hs
   rw [List.append_nil] at h₂
-  rw [(h₂.of_entries (l' := t.ledger) rfl rfl).shown, hh.page.causes, hh.page.document, seen_sound h hR hp hb]
+  rw [(h₂.of_entries (l' := t.ledger) rfl rfl).shown, hh.page.document, seen_sound h hR hp hb]
 
 /-- After an event the page is in the next state, and its log goes on. -/
 theorem next_sound (hs : isSame T b s = true) (hq : isSilent b = true) (ha : isAlone b = true) (hT : T.addr agent₀ = agent)
@@ -464,7 +468,6 @@ def watch (p : EcmaEngine.Profile) (hp : p ∈ Page.browsers) (m : Made p) (hm :
   op K agent := (unknownHost (Page.M p) m.source K agent).op
   inside K agent n s := Knowledge.insidePage (M := Page.M p) K agent n s
   said s := (logOf s).map .known
-  causes s := s.ledger.causes
   Beside es agent F := PageUnder (M := Page.M p) agent (agentOf p m.program) (fun _ => Follows es) F
   isEvent _ ch x := ch = x
   events a _ σ s := events (M := Page.M p) a σ s

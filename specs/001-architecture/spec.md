@@ -16,7 +16,7 @@ The proofs are not a check on the side of a conventional minifier: they are how 
 
 - **The machine**: lean-web's `Ecma.Machine.step`, generic in a model `M` (with its laws) and a host `H` (`Ecma.HostOps`), running a lowered program `P` (the algorithms of ES2026 with Annex B, linked with the host's algorithms). It is the only definition of what a program does (lean-web spec 011).
 - **Source**: the text of the input, in UTF-16 code units, as the machine gets it.
-- **Observation**: what a run shows to the outside: lean-web's `Host.Observation` (effects log, uncaught errors, causes, final environment, exit), without the step counts (spec 010 FR3).
+- **Observation**: what a run shows to the outside: lean-web's `Host.Observation` (effects log, uncaught errors, final environment, exit), without the step counts and the causes (spec 010 FR3).
 - **Equivalent**: two sources are equivalent when, for every host that keeps the host contract (spec 010 FR5), every model that satisfies the laws, and every stream of choices, their runs have the same observation, or both run for ever with the same effects (spec 010 FR6).
 - **Fact**: a statement about every run of a source (a property name is never read, a function's source text is never observed, a call always calls this function, a value is constant, this code never runs), proved by the abstract interpreter's soundness theorem (spec 030).
 - **Transformation**: a function from sources to sources with a theorem: when its facts hold of the input, the output is equivalent to it (spec 040).

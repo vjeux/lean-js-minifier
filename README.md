@@ -28,7 +28,7 @@ The sizes of the programs in `tests/samples` and `tests/shapes`, in bytes. "Prin
 | `matrix.js`, loops and callbacks | 1,334 | 319 | 466, UglifyJS |
 | `paths.js`, Maps and Sets | 1,647 | 214, printed | 765, Closure Compiler |
 | `primes.js`, a sieve | 786 | 192 | 257, Closure Compiler |
-| `promises.js`, async functions | 999 | 465 | 501, UglifyJS |
+| `promises.js`, async functions | 999 | 145, printed | 501, UglifyJS |
 | `shop-without-private.js`, `shop.js` without these | 1,283 | 51, printed | 514, Closure Compiler |
 | `shop.js`, a class with private fields | 1,308 | 51, printed | 723, Terser |
 | `streams.js`, generators | 757 | 66, printed | 285, Closure Compiler |
@@ -108,6 +108,8 @@ So it can say whether a compiler has broken a page. Here are five small apps, ea
 ## What it leaves alone, and what is still wrong
 
 The pages of the theorems aren't browsers. Where a script asks for something that a browser may have and the page doesn't know, the run stops, and the script comes out as it is. The theorem says so, too: two scripts that fail in the same way for lack of a `document` don't count as the same. That is so for a global that isn't there (`document`, `window`, `console`), a list of the globals, the message and the stack of an error that the standard throws, the time zone, the visitor's language, the clock, random numbers. The same goes for what an engine has beside the standard, which changes with its version: `Error.captureStackTrace`, `RegExp.$1`, a method or a syntax that comes with a later edition. `tests/browser` has scripts for these, and `lake exe minify-check browser tests/browser/*.js` says that the run of each stops.
+
+An error that nothing catches is compared as a console shows it: its class, its name, its message and its properties. So is a promise that is rejected and that nobody handles. What the engine says in an error of its own isn't compared, and neither is the place where an error was made, which a console shows, too: a shorter script has everything in another place.
 
 Still taken from lean-web's model of an engine, so a script that shows one of them can come out wrong:
 
