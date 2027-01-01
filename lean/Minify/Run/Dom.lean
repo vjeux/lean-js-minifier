@@ -131,25 +131,35 @@ def before (steps : List Notation.Step) (a : Alg) : Alg := match a.body with
   | .steps own => { a with body := .steps (steps ++ own) }
   | _ => a
 
+/-- “the result of creating a simple exception” (Web IDL §3.14.3), with a message that is the engine's: an error as the machine makes its own (`Page.tell`). -/
+def createASimpleException : Alg := operation n%"CreateASimpleException" [n%"T"] [
+  .if_ 1 (.is (v n%"T") (str u%"TypeError")) [.return_ 0x0101 (.prim .newError [.lit (.enum n%"TypeError")])] [],
+  .if_ 2 (.is (v n%"T") (str u%"RangeError")) [.return_ 0x0201 (.prim .newError [.lit (.enum n%"RangeError")])] [],
+  Page.stop 3]
+
+/-- The message that the engine gives a DOMException. No script gets it: the getter stops (`unknowable`). -/
+def messageOfTheEngine : Alg := operation n%"AnImplementationDefinedMessage" [] [.return_ 1 (.lit (.enum n%"engine"))]
+
 /-- The texts' program, as far as this page knows what it says. -/
 def asFarAsKnown (P : Notation.Program) : Notation.Program :=
   let P := BuiltIns.asFarAsKnown (P.leave unknowable)
-  { P with algs := P.algs.modify (before [.if_ 0 otherEvents [Page.stop 0x0100] []]) n%"AddAnEventListener" }
+  let other (a : Alg) (algs : NameMap Alg) := algs.modify (fun b => { b with body := a.body }) a.id
+  { P with algs := other createASimpleException (other messageOfTheEngine (P.algs.modify (before [.if_ 0 otherEvents [Page.stop 0x0100] []]) n%"AddAnEventListener")) }
 
 /-! ## What the texts leave to the page -/
 
-/-- What is thrown, as a String, when it is no object. -/
-def thrownText : Alg := operation n%"Dom.TextOf" [n%"thrown"] [
-  .if_ 1 (.isA (v n%"thrown") .object) [.return_ 0x0101 (str u%"")] [],
-  .if_ 2 (.isA (v n%"thrown") .symbol) [.return_ 0x0201 (.call n%"SymbolDescriptiveString" [v n%"thrown"])] [],
-  .return_ 3 (.mustBeNormal (.call n%"ToString" [v n%"thrown"]))]
 
 /-- “Report an exception” (HTML §8.1.4.6): it goes to the developer console, where one sees it. Before that the window hears of it in an `error` event, which this page doesn't
 make, so a script that listens to it stops. -/
 def reportAnException : Alg := operation n%"ReportAnException" [n%"exception", n%"global"] [
   .if_ 1 (.exists_ n%"l" (.field (v n%"global") n%"event listener list") (.is (.field (v n%"l") n%"type") (str u%"error"))) [Page.stop 0x0101] [],
-  .perform 2 (.call n%"LogAnError" [.lit (.enum n%"exception"), v n%"exception", .call n%"Dom.TextOf" [v n%"exception"]]),
+  Page.reports 2 (v n%"exception"),
   .return_ 3 unused]
+
+/-- The console, as lean-web's host of a page has it. -/
+def console : Page.Console where
+  exception told := .call n%"LogAnError" [.lit (.enum n%"exception"), told, told]
+  rejection told := .call n%"LogAnError" [.lit (.enum n%"rejection"), told, told]
 
 /-- The getters of a window for itself: “return this's relevant realm.[[GlobalEnv]]'s [[GlobalThisValue]]” (HTML §7.2.2). -/
 def itself (name : Name) : Alg :=
@@ -194,7 +204,8 @@ def runTheScript : Alg := operation n%"Dom.RunTheScript" [n%"realm", n%"sourceTe
       .perform 0x050301 (.call n%"ReportAnException" [.field (v n%"result") n%"Value", .field (v n%"realm") n%"GlobalObject"])] []],
   .perform 6 (.call n%"CleanUpAfterRunningScript" [v n%"settings"]),
   .set 7 Run.Interfaces.runningTask null,
-  .return_ 8 unused]
+  Page.notifies 8,
+  .return_ 9 unused]
 
 /-- `Dom.Click ( )`: the page waits until the visitor clicks an element. Then a task of the user interaction task source in which that element hears of it, and then the microtasks
 (HTML §8.1.7.3). What belongs to one click is in the steps of this one, so nothing of the last click is there while the page waits for the next. -/
@@ -205,7 +216,8 @@ def click : Alg := operation n%"Dom.Click" [] [
     .record n%"Record" [n%"bubbles", n%"cancelable", n%"composed"] [yes, yes, yes]]),
   .set 4 Run.Interfaces.runningTask null,
   .perform 5 (.call n%"PerformAMicrotaskCheckpoint" []),
-  .return_ 6 unused]
+  Page.notifies 6,
+  .return_ 7 unused]
 
 /-! ### The texts
 
@@ -231,6 +243,7 @@ def openAlg : Alg := operation n%"Dom.Open" [] <| (ofAnAgent.mapIdx fun i a => .
   .act 7 .pushContext [v n%"context"],
   .perform 8 (.call n%"Dom.MakeTheTree" [v n%"document"]),
   .perform 9 (.call n%"Dom.Guard" [v n%"realm"]),
+  Page.startsTheList 0x0901,
   .act 10 .removeContext [v n%"context"],
   .return_ 11 (v n%"realm")]
 
@@ -251,15 +264,14 @@ def ofTheShell : List Name := [n%"Idl.NewRealm", n%"Idl.GiveADocument", n%"Idl.G
 
 def page : Notation.Program where
   algs := .ofEntries ((Run.Interfaces.shell.algs.toList.filter fun (id, _) => ofTheShell.contains id) ++
-    (BuiltIns.algs ++ [openAlg, visitAlg, click, runTheScript, makeTheTree, guardAll, getOwnProperty, ownPropertyKeys, getOwnPropertyOfTheWindow, setOfTheWindow, setPrototypeOfTheWindow, reportAnException,
-      thrownText,
+    (BuiltIns.algs ++ console.algs ++ [openAlg, visitAlg, click, runTheScript, makeTheTree, guardAll, getOwnProperty, ownPropertyKeys, getOwnPropertyOfTheWindow, setOfTheWindow, setPrototypeOfTheWindow, reportAnException,
       itself n%"get Window.window", itself n%"get Window.self", itself n%"get Window.frames",
       noBehaviorOfHTML n%"activation behavior of html", noBehaviorOfHTML n%"legacy-pre-activation behavior of html",
       noBehaviorOfHTML n%"legacy-canceled-activation behavior of html",
       makesAnEvent n%"new UIEvent", makesAnEvent n%"new MouseEvent", makesAnEvent n%"new PointerEvent", Page.dontKnow,
       operation n%"Idl.TheGlobal" [] [.return_ 1 (str u%"Window")], Host.Test.atomic n%"Dom.TheElementThatIsClicked" [], Host.Test.atomic n%"KeepTheDocument" [n%"document"],
       Host.Test.atomic n%"LogAnError" [n%"kind", n%"thrown", n%"string"]]).map fun a => (a.id, a))
-  fills := [Run.Interfaces.requiresGlobalObject, Run.Interfaces.requiresGlobalThis, Run.Interfaces.createGlobalObject, defineGlobalProperties]
+  fills := [Run.Interfaces.requiresGlobalObject, Run.Interfaces.requiresGlobalThis, Run.Interfaces.createGlobalObject, defineGlobalProperties, Page.tracker]
 
 /-- A click is a `PointerEvent` (UI Events §3.4). What that has beside an `Event` is not declared here, so a script that asks for it stops, and so does one that makes such an event
 itself (`makesAnEvent`). -/
