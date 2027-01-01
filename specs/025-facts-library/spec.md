@@ -22,7 +22,7 @@ vjeux, Dec 31 2026: "Please write it in a way that we can build a really good li
 | Req | Verification | Level |
 |---|---|---|
 | FR1 | TODO a check of the imports | integration |
-| FR2 | `inductive Facts.Alike`, `theorem Facts.eval_alike`, `theorem Facts.test_alike`, `theorem Facts.act_alike`, `theorem Facts.step_goes` | proof |
+| FR2 | `inductive Facts.Alike`, `theorem Facts.eval_alike`, `theorem Facts.test_alike`, `theorem Facts.act_alike`, `theorem Facts.step_goes`; `lake exe minify-check click tests/click/list.js tests/click/list/*.js` (yes to a page that counts in a list, whose keys are parsed as numbers on the way, written shorter and with a loop; no to one that adds before it counts, and one with a longer list) | proof, conformance |
 | FR3 | `theorem Facts.Shape.isA_sound` | proof |
 | FR4 | `theorem Facts.Op.shape_sound`, `theorem Facts.Filling.Knows.withTerms`, `theorem Facts.join_sound`; `tests/click/counter/same-template.js`, `same-pieces.js` and `other-space.js` | proof, conformance |
 | FR5 | `theorem Facts.Summary.all_right` (the text of a Number from `theorem Facts.string_of_number`, the operations on Numbers from `Facts.Calculating`, the comparisons from `Facts.Comparing`), `theorem Facts.Exact.follow_sound`; that the page has these steps: `theorem Minify.Click.has_steps`; `lake exe minify-check click tests/click/operators.js tests/click/operators/*.js` (yes to a page that calculates with a Number of the last click, written shorter, and with the Numbers in another order; no to one that shifts with `>>` in place of `>>>`, one that divides the other way round, and one that leaves out a sign) | proof, conformance |
