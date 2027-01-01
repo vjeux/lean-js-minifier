@@ -169,7 +169,7 @@ theorem longestPrefix : Follows (M := M) Prim.longestPrefix := by
   unfold Prim.longestPrefix
   split
   · next v nt =>
-    simp only [List.map_cons, List.map_nil, show F.val (.enum nt : Value M) = .enum nt from rfl, codePointsVal_eq h hR hk.head, env_prog]
+    simp only [List.map_cons, List.map_nil, show F.val (.enum nt : Value M) = .enum nt from rfl, codePointsVal_eq h hR hk.head, Filling.env_prog]
     split
     · split
       · exact .ok hR

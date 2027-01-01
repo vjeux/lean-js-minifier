@@ -3,8 +3,8 @@ import Facts.Lists
 /-!
 # The search for garbage, with unknowns
 
-Garbage is what nothing refers to that a run still uses (§9.9). Which values these are doesn't depend on where they are: the search follows the same references in the same order.
-An unknown that it comes to stops it, since what that stands for may refer to something else (spec 020 FR8).
+Garbage is what nothing refers to that a run still uses (§9.9). Which values these are doesn't depend on where they are: the search follows the same references in the same
+order. An unknown that it comes to stops it, since what that stands for may refer to something else (spec 020 FR8).
 -/
 
 namespace Facts

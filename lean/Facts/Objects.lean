@@ -46,7 +46,17 @@ theorem created_alike (h : Fills M F R) (hR : R σ τ) (fs : List (Name × Value
 
 theorem isConstructorSteps_eq (E : Env M) (v : Value M) : Prim.isConstructorSteps (F.env E) (F.val v) = Prim.isConstructorSteps E v := by by_kind v
 
+/-- Whether the address of a new Symbol is that of no unknown. -/
+def makesSymbol : Check M := fun K _ args σ => match args with
+  | [description] => K.clear (.sym (M.alloc σ n%"Symbol" [(n%"Description", description)]).1)
+  | _ => true
+
 /-! ## Keys -/
+
+/-- Whether no key of an object is an unknown. -/
+def hasClearKeys : Check M := fun K _ args σ => match args with
+  | [.obj o] => K.clears (Prim.symbolKeys (M.propKeys σ o))
+  | _ => true
 
 /-- A key beside its index. -/
 def Filling.indexed (F : Filling M.toSorts) (p : Nat × Value M) : Nat × Value M := (p.1, F.val p.2)
@@ -91,6 +101,11 @@ theorem symbolKeys_map (hF : F.Knows K) : ∀ {ks : List (Key M.toSorts)}, K.cle
     rw [hF.sym (hF.clear_sym h.1), symbolKeys_map hF h.2]
 
 /-! ## The text of a function -/
+
+/-- Whether the name of a function is no unknown: a function with a name that is no String has a text without one. -/
+def hasClearName : Check M := fun K _ args σ => match args with
+  | [.obj f] => K.clear (M.field σ f n%"InitialName")
+  | _ => true
 
 theorem algorithmOf_eq (h : Fills M F R) (hR : R σ τ) (f : Ref) : Prim.algorithmOf τ (F.addr f) = Prim.algorithmOf σ f := by
   have hc : (match M.field τ (F.addr f) n%"Call" with | .alg a => some a | _ => none) = (match M.field σ f n%"Call" with | .alg a => some a | _ => none : Option Name) := by
@@ -231,11 +246,6 @@ theorem newBuiltinFunction : Follows (M := M) Prim.newBuiltinFunction := by
         exact this
   · exact .fail
 
-/-- Whether the address of a new Symbol is that of no unknown. -/
-def makesSymbol : Check M := fun K _ args σ => match args with
-  | [description] => K.clear (.sym (M.alloc σ n%"Symbol" [(n%"Description", description)]).1)
-  | _ => true
-
 theorem newSymbol : CarriesIf (M := M) makesSymbol Prim.newSymbol := by
   intro F K R h hF E σ τ hR args hc hs
   unfold Prim.newSymbol
@@ -271,11 +281,6 @@ theorem ownStringKeys : Follows (M := M) Prim.ownStringKeys := by
     exact newList_alike h hR _
   · exact .fail
 
-/-- Whether no key of an object is an unknown. -/
-def hasClearKeys : Check M := fun K _ args σ => match args with
-  | [.obj o] => K.clears (Prim.symbolKeys (M.propKeys σ o))
-  | _ => true
-
 theorem ownSymbolKeys : CarriesIf (M := M) hasClearKeys Prim.ownSymbolKeys := by
   intro F K R h hF E σ τ hR args hc hs
   unfold Prim.ownSymbolKeys
@@ -301,7 +306,7 @@ theorem slotsOf : Follows (M := M) Prim.slotsOf := by
   intro F R h E σ τ hR args hk
   unfold Prim.slotsOf
   split
-  · simp only [List.map_cons, List.map_nil, Filling.val, env_prog]
+  · simp only [List.map_cons, List.map_nil, Filling.val, Filling.env_prog]
     split
     · exact newList_alike' h hR (by rw [List.map_map]; rfl)
     · exact .fail
@@ -318,7 +323,7 @@ theorem propertyName : Follows (M := M) Prim.propertyName := by
   intro F R h E σ τ hR args hk
   unfold Prim.propertyName
   split
-  · simp only [List.map_cons, List.map_nil, Filling.val, keyOf_eq h hR, env_prog]
+  · simp only [List.map_cons, List.map_nil, Filling.val, keyOf_eq h hR, Filling.env_prog]
     split
     · exact .ok hR
     · exact .fail
@@ -329,7 +334,7 @@ theorem propertyDescriptor : Follows (M := M) Prim.propertyDescriptor := by
   unfold Prim.propertyDescriptor
   split
   · next i realm =>
-    simp only [List.map_cons, List.map_nil, Filling.val, globalValue_eq h hR, env_prog]
+    simp only [List.map_cons, List.map_nil, Filling.val, globalValue_eq h hR, Filling.env_prog]
     split
     · next k v w e c _ =>
       cases Prim.globalValue realm σ v with
@@ -337,11 +342,6 @@ theorem propertyDescriptor : Follows (M := M) Prim.propertyDescriptor := by
       | some v => exact alloc_alike h hR _ [(n%"Value", v), (n%"Writable", .bool w), (n%"Enumerable", .bool e), (n%"Configurable", .bool c)] .record fun _ => rfl
     · exact .fail
   · exact .fail
-
-/-- Whether the name of a function is no unknown. -/
-def hasClearName : Check M := fun K _ args σ => match args with
-  | [.obj f] => K.clear (M.field σ f n%"InitialName")
-  | _ => true
 
 theorem nativeFunctionSource : CarriesIf (M := M) hasClearName Prim.nativeFunctionSource := by
   intro F K R h hF E σ τ hR args hc hs
@@ -375,7 +375,7 @@ theorem tableValue : CarriesIf (M := M) tellsKeys Prim.tableValue := by
   unfold Prim.tableValue
   split
   · next table key more =>
-    simp only [List.map_cons, Filling.val, List.isEmpty_map, env_prog]
+    simp only [List.map_cons, Filling.val, List.isEmpty_map, Filling.env_prog]
     split
     · next rows ht =>
       refine lookUp_alike h hF hR _ key rows fun row hr k hk => ?_

@@ -13,8 +13,16 @@ namespace Facts
 
 open Ecma Ecma.Machine
 
-/-- What the operations of a store do with unknowns: `R σ τ` when `τ` is `σ` with its unknowns filled in, each cell at the
-address where it really is. -/
+/-- What an implementation answers (`Ops.implementation`) beside what it answers with the unknowns filled in: the value and the store go along, and where there is no answer
+there is none. Where the first one says that something is missing, nothing is said, since the run stops there. -/
+inductive AnswerFilled {S : Sorts} {Store : Type} (F : Filling S) (R : Store → Store → Prop) :
+    Option (Except Name (Val S × Store)) → Option (Except Name (Val S × Store)) → Prop where
+  | none : AnswerFilled F R .none .none
+  | ok {v : Val S} {σ τ : Store} (h : R σ τ) : AnswerFilled F R (.some (.ok (v, σ))) (.some (.ok (F.val v, τ)))
+  | error {what : Name} {y : Option (Except Name (Val S × Store))} : AnswerFilled F R (.some (.error what)) y
+
+/-- What the operations of a model do with unknowns: `R σ τ` when `τ` is `σ` with its unknowns filled in, each cell at the
+address where it really is. What the implementation is asked goes along, too, when no argument is an unknown. -/
 structure Fills (M : Model) (F : Filling M.toSorts) (R : M.Store → M.Store → Prop) : Prop where
   kind : ∀ {σ τ} r, R σ τ → M.kind τ (F.addr r) = M.kind σ r
   field : ∀ {σ τ} r f, R σ τ → M.field τ (F.addr r) f = F.val (M.field σ r f)
@@ -39,6 +47,7 @@ structure Fills (M : Model) (F : Filling M.toSorts) (R : M.Store → M.Store →
   setBinding : ∀ {σ τ} r n b, R σ τ → R (M.setBinding σ r n b) (M.setBinding τ (F.addr r) n (F.binding b))
   removeBinding : ∀ {σ τ} r n, R σ τ → R (M.removeBinding σ r n) (M.removeBinding τ (F.addr r) n)
   setSuspended : ∀ {σ τ} r fs, R σ τ → R (M.setSuspended σ r fs) (M.setSuspended τ (F.addr r) (fs.map F.frame))
+  implementation : ∀ {σ τ} what args, R σ τ → (∀ v ∈ args, F.isUnknown v = false) → AnswerFilled F R (M.implementation what args σ) (M.implementation what (args.map F.val) τ)
 
 theorem foldl_keeps {Store β γ : Type} {R : Store → Store → Prop} {f : Store → β → Store} {g : Store → γ → Store} {to : β → γ}
     (hf : ∀ {σ τ} b, R σ τ → R (f σ b) (g τ (to b))) : ∀ (bs : List β) {σ τ : Store}, R σ τ → R (bs.foldl f σ) ((bs.map to).foldl g τ)
@@ -264,11 +273,21 @@ theorem removeFirst (h : Filled F σ τ) (r : Ref) : Filled F (σ.removeFirst r)
   h.changeElems r (fun c => c.elems.removeFirst) (fun c => c.elems.removeFirst) fun c d hc => by
     rw [Row.toList_removeFirst, Row.toList_removeFirst, hc.elems, List.map_tail]
 
+theorem alloc_ref (h : Filled F σ τ) (k : Name) (fs : List (Name × Val sorts)) : (τ.alloc k (F.fields fs)).1 = F.addr (σ.alloc k fs).1 := (h.next 0).symm
+
+theorem alloc (h : Filled F σ τ) (k : Name) (fs : List (Name × Val sorts)) : Filled F (σ.alloc k fs).2 (τ.alloc k (F.fields fs)).2 :=
+  h.add { kind := rfl, fields := (F.fields_present fs).symm, elems := rfl, props := rfl, bindings := rfl, suspended := rfl }
+
 end Filled
 
-/-- spec 020 FR8
-: every operation of the exact store does with unknowns what it does with the values in their place. -/
-theorem fills (p : Profile) (answers : Answers) (F : Filling sorts) : Fills (withAnswers p answers) F (Filled F) where
+/-- Answers of an implementation that go along with a filling. -/
+def AnswersFilled (F : Filling sorts) (answers : Answers) : Prop :=
+  ∀ {σ τ : Store} (what : Name) (args : List (Val sorts)), Filled F σ τ → (∀ v ∈ args, F.isUnknown v = false) →
+    AnswerFilled F (Filled F) (answers what args σ) (answers what (args.map F.val) τ)
+
+/-- spec 020 FR8: every operation of the exact store does with unknowns what it does with the values in their place, when the answers of the implementation go along. -/
+theorem fills (p : Profile) (answers : Answers) (F : Filling sorts) (ha : AnswersFilled F (withAnswers p answers).implementation) :
+    Fills (withAnswers p answers) F (Filled F) where
   kind r h := h.ask r id (fun c => match c with | some c => some c.kind | none => none) (fun c => match c with | some c => some c.kind | none => none)
     rfl fun c d hc => congrArg some hc.kind
   field r f h := h.field r f
@@ -283,8 +302,8 @@ theorem fills (p : Profile) (answers : Answers) (F : Filling sorts) : Fills (wit
   bindings r h := h.bindings r
   suspended r h := h.ask r (List.map F.frame) (fun c => match c with | some c => c.suspended | none => [])
     (fun c => match c with | some c => c.suspended | none => []) rfl fun c d hc => hc.suspended
-  alloc_ref k fs h := (h.next 0).symm
-  alloc k fs h := h.add { kind := rfl, fields := (F.fields_present fs).symm, elems := rfl, props := rfl, bindings := rfl, suspended := rfl }
+  alloc_ref k fs h := h.alloc_ref k fs
+  alloc k fs h := h.alloc k fs
   setField r f v h := h.setField r f v
   setElems r vs h := h.setElems r vs
   extend r other vs h := h.extend r other vs
@@ -296,6 +315,7 @@ theorem fills (p : Profile) (answers : Answers) (F : Filling sorts) : Fills (wit
   setBinding r n b h := h.setBinding r n b
   removeBinding r n h := h.removeBinding r n
   setSuspended r fs h := h.change r fun c d hc => { hc with suspended := rfl }
+  implementation what args h hk := ha what args h hk
 
 end Exact
 

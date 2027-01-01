@@ -3,7 +3,7 @@ import Facts.Lists
 /-!
 # More primitives on Records and execution contexts, with unknowns
 
-And those that lowering turns into something else, or that nobody has written yet: these stop every run (spec 020 FR8).
+And those that ask the implementation, and those that stop every run, since lowering turns them into something else or nobody has written them yet (spec 020 FR8).
 -/
 
 namespace Facts
@@ -34,6 +34,28 @@ theorem scriptContext_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀
     | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
     | _ => rfl
 
+/-! ## What the implementation is asked for -/
+
+/-- An answer of the implementation, as a result; `other` is what comes of none. -/
+def ofAnswer (other : Res M (Value M)) (σ : M.Store) : Option (Except Name (Value M × M.Store)) → Res M (Value M)
+  | some (.ok (v, σ)) => .ok v σ
+  | some (.error what) => .fail (.unsupported what) σ
+  | none => other
+
+theorem ofAnswer_alike {x y : Option (Except Name (Value M × M.Store))} (ha : AnswerFilled F R x y) {a b : Res M (Value M)} (hn : Alike F R F.val a b) :
+    Alike F R F.val (ofAnswer a σ x) (ofAnswer b τ y) := by
+  cases ha with
+  | none => exact hn
+  | ok hR => exact .ok hR
+  | error => exact .fail
+
+theorem askedField_alike (h : Fills M F R) (hR : R σ τ) (record f : Name) : Alike F R F.val (Prim.askedField record f σ) (Prim.askedField record f τ) := by
+  have is (ρ : M.Store) : Prim.askedField record f ρ = ofAnswer (.fail (.unsupported record) ρ) ρ (M.implementation record [.enum f] ρ) := by
+    unfold Prim.askedField ofAnswer
+    rcases M.implementation record [.enum f] ρ with _ | _ | ⟨_, _⟩ <;> rfl
+  rw [is, is]
+  exact ofAnswer_alike (h.implementation record [.enum f] hR fun v hv => by rw [List.mem_singleton.1 hv]; rfl) .fail
+
 /-! ## Fields by a computed name -/
 
 theorem fieldName_eq {v : Value M} (hv : F.isUnknown v = false) : Prim.fieldName (F.val v) = Prim.fieldName v := by
@@ -48,23 +70,6 @@ theorem fieldNameOf_eq {v n : Value M} (hv : F.isUnknown v = false) (hn : F.isUn
   cases Prim.fieldName n <;> cases v <;> first
     | rfl
     | (rw [F.val_known hv]; rfl)
-
-/-- Whether a field with a computed name is there. Where it isn't, the implementation may be asked for it, and of what that answers nothing is known here. -/
-def hasNamedField : Check M := fun _ _ args σ => match args with
-  | [v, n] => match Prim.fieldNameOf v n with
-    | some (r, f) => !(M.field σ r f).isAbsent
-    | none => true
-  | _ => true
-
-theorem fieldNamed_there {E : Env M} {v n : Value M} {r : Ref} {f : Name} (hn : Prim.fieldNameOf v n = some (r, f)) (hf : M.field σ r f ≠ .absent) :
-    Prim.fieldNamed E [v, n] σ = .ok (M.field σ r f) σ := by
-  simp only [Prim.fieldNamed, hn]
-  revert hf
-  generalize M.field σ r f = u
-  intro hf
-  cases u <;> first
-    | rfl
-    | exact absurd rfl hf
 
 /-! ## Cells of a FinalizationRegistry -/
 
@@ -154,23 +159,31 @@ theorem seenAsCaller : Follows (M := M) Prim.seenAsCaller := by
     | _ => exact .fail
   · exact .fail
 
-/-- spec 025 FR2: "the field named" by a value, when the Record itself has it. -/
-theorem fieldNamed : CarriesIf (M := M) hasNamedField Prim.fieldNamed := by
-  intro F K R h hF E σ τ hR args hc hs
-  have hk := hF.of_clears hc
-  rcases args with _ | ⟨v, _ | ⟨n, _ | ⟨w, ws⟩⟩⟩
-  · exact .fail
-  · exact .fail
-  · have he := fieldNameOf_eq hk.head hk.tail.head
-    cases hn : Prim.fieldNameOf v n with
-    | none => simp only [Prim.fieldNamed, hn]; exact .fail
+/-- "the field named" by a value, which the Record has, or the implementation has in its place. -/
+theorem fieldNamed : Follows (M := M) Prim.fieldNamed := by
+  intro F R h E σ τ hR args hk
+  unfold Prim.fieldNamed
+  split
+  · next v n =>
+    simp only [List.map_cons, List.map_nil, fieldNameOf_eq hk.head hk.tail.head]
+    cases Prim.fieldNameOf v n with
+    | none => exact .fail
     | some p =>
       obtain ⟨r, f⟩ := p
-      simp only [hasNamedField, hn, Bool.not_eq_true'] at hs
-      have hf : M.field σ r f ≠ .absent := fun e => by rw [e] at hs; cases hs
-      have hf' : M.field τ (F.addr r) f ≠ .absent := fun e => hf ((F.val_absent_iff _).1 ((h.field r f hR).symm.trans e))
-      rw [fieldNamed_there hn hf, List.map_cons, List.map_cons, List.map_nil, fieldNamed_there (he.trans (by rw [hn]; rfl)) hf', h.field r f hR]
-      exact .ok hR
+      simp only [Option.map_some, h.field r _ hR]
+      generalize M.field σ r f = u, M.field σ r Prim.askedBy = w
+      cases u with
+      | absent => cases w <;> first
+        | exact .fail
+        | exact askedField_alike h hR _ f
+      | sym s =>
+        have := Alike.ok (F := F) (to := F.val) (a := (.sym s : Value M)) hR
+        obtain ⟨⟨u, hu⟩, e⟩ := F.val_sym_lang s
+        rw [e] at this ⊢
+        cases u <;> first
+          | (cases hu; done)
+          | exact this
+      | _ => exact .ok hR
   · exact .fail
 
 theorem anyEmptyCell : Follows (M := M) Prim.anyEmptyCell := by
@@ -189,6 +202,28 @@ theorem lowered : Follows (M := M) Prim.lowered := fun _ _ _ _ _ _ _ => .fail
 
 /-- Nobody has written these yet. -/
 theorem notYet {name : Name} : Follows (M := M) (Prim.notYet name) := fun _ _ _ _ _ _ _ => .fail
+
+/-- What the implementation is asked for by the name of the primitive. -/
+theorem asked {name : Name} : Follows (M := M) (Prim.asked name) := by
+  intro F R h E σ τ hR args hk
+  have is (E : Env M) (args : List (Value M)) (ρ : M.Store) : Prim.asked name E args ρ = ofAnswer (.fail (.unsupported name) ρ) ρ (M.implementation name args ρ) := by
+    unfold Prim.asked ofAnswer
+    rcases M.implementation name args ρ with _ | _ | ⟨_, _⟩ <;> rfl
+  rw [is, is]
+  exact ofAnswer_alike (h.implementation name args hR hk) .fail
+
+/-- The name of the time zone of the environment: that of UTC when the implementation has no other. -/
+theorem timeZoneName : Follows (M := M) Prim.timeZoneName := by
+  intro F R h E σ τ hR args hk
+  cases args with
+  | nil =>
+    have is (E : Env M) (ρ : M.Store) : Prim.timeZoneName E [] ρ = ofAnswer (.ok (.str (M.strLit M.utcName)) ρ) ρ (M.implementation n%"timeZoneName" [] ρ) := by
+      unfold Prim.timeZoneName ofAnswer
+      simp only
+      rcases M.implementation n%"timeZoneName" [] ρ with _ | _ | ⟨_, _⟩ <;> rfl
+    rw [List.map_nil, is, is]
+    exact ofAnswer_alike (h.implementation _ [] hR fun _ hv => by cases hv) (.ok hR)
+  | cons v vs => exact .fail
 
 end Prims
 
