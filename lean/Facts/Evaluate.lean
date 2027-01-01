@@ -46,10 +46,10 @@ def Knowledge.concat (K : Knowledge M.toSorts) (vs : List (Value M)) (σ : M.Sto
     | _, _ => .fail unknownFault σ
   | none => .fail unknownFault σ
 
-/-- A primitive of evaluated arguments. It has to have a proof (`carries?`). -/
+/-- A primitive of evaluated arguments. It has to have a proof, and what that asks for is checked first (`Knowledge.canRun`). -/
 def Knowledge.runPrim (K : Knowledge M.toSorts) (p : Notation.Prim) (E : Env M) : Res M (List (Value M)) → Res M (Value M)
   | .ok vs σ => match K.clears vs, p with
-    | true, _ => match (carries? M p).isSome with
+    | true, _ => match K.canRun p E vs σ with
       | true => Prim.run p E vs σ
       | false => .fail unknownFault σ
     | false, .stringConcat => K.concat vs σ
@@ -411,7 +411,7 @@ theorem runPrim_alike (h : Fills M F R) (hF : F.Knows K) {p : Notation.Prim} {x 
     split
     · next hc =>
       split
-      · next hp => exact carries_of hp h hF hR vs hc
+      · next hp => exact carries_of hp h hF hR hc
       · exact .fail
     · exact concat_alike h hF hR vs (F.env E)
     · exact .fail

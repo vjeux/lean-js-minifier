@@ -18,9 +18,19 @@ macro "by_kind" v:ident : tactic => `(tactic| (cases $v:ident <;> first
        | (cases hw; done)
        | rfl)))
 
+/-- The same for a Symbol that the goal has already. -/
+macro "by_unknown" : tactic => `(tactic| (
+  obtain ⟨⟨w, hw⟩, e⟩ := Filling.val_sym_lang _ _
+  rw [e]
+  cases w <;> first
+    | (cases hw; done)
+    | rfl))
+
 variable {M : Model} {F : Filling M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store}
 
 /-! ## What the frames say -/
+
+theorem env_prog (E : Env M) : (F.env E).prog = E.prog := rfl
 
 theorem aliasOf_frame (P : Machine.Program) (x : Name) (f : Frame M.toSorts) : aliasOf P x (F.frame f) = F.val (aliasOf P x f) := by
   cases f with

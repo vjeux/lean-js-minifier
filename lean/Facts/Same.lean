@@ -219,6 +219,18 @@ def Carries (p : Env M → List (Value M) → M.Store → Res M (Value M)) : Pro
 theorem Follows.carries {p : Env M → List (Value M) → M.Store → Res M (Value M)} (h : Follows p) : Carries p :=
   fun hs hF _ _ _ hR args hc => h hs hR args (hF.of_clears hc)
 
+/-- What has to be checked before a primitive runs, besides that no unknown is in its arguments. -/
+abbrev Check (M : Model) : Type := Knowledge M.toSorts → Env M → List (Value M) → M.Store → Bool
+
+/-- The same for a primitive that compares or reads what is in the store: it does with the unknowns filled in what it did, when `check` says that no unknown matters there. -/
+def CarriesIf (check : Check M) (p : Env M → List (Value M) → M.Store → Res M (Value M)) : Prop :=
+  ∀ {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.Store → M.Store → Prop} (_ : Fills M F R) (_ : F.Knows K) {E : Env M} {σ τ : M.Store} (_ : R σ τ)
+    (args : List (Value M)), K.clears args = true → check K E args σ = true → Alike F R F.val (p E args σ) (p (F.env E) (args.map F.val) τ)
+
+/-- Where nothing else matters, nothing else is checked. -/
+theorem Carries.always {p : Env M → List (Value M) → M.Store → Res M (Value M)} (h : Carries p) : CarriesIf (fun _ _ _ _ => true) p :=
+  fun hs hF _ _ _ hR args hc _ => h hs hF hR args hc
+
 theorem propertyOf_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (o : Ref) {k : Value M} (hk : K.clear k = true) :
     Prim.propertyOf τ (F.addr o) (F.val k) = (Prim.propertyOf σ o k).map F.property := by
   unfold Prim.propertyOf
