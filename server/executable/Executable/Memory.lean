@@ -12,11 +12,14 @@ open X86.Insn
 
 variable {s : WpEnv} {a : IntRegs} {x : InstrState} {r : Regs} {g src base : Gpr}
 
-/-- `movzx g, byte [base]` -/
-def loadByte (g base : Gpr) : Instr := .move (.extend .unsigned .b64 g .b8 (.mem (.inReg .ds base .b64)))
+/-- `[base + start]` -/
+def place (base : Gpr) (start : U64) : Address := ⟨.ds, .regs (some base) none, start, .b64⟩
 
-/-- `mov byte [base], src` -/
-def storeByte (base src : Gpr) : Instr := .move (.mov .b8 (.mem (.inReg .ds base .b64) (.reg (.low src))))
+/-- `movzx g, byte [base + start]` -/
+def loadByte (g base : Gpr) (start : U64) : Instr := .move (.extend .unsigned .b64 g .b8 (.mem (place base start)))
+
+/-- `mov byte [base + start], src` -/
+def storeByte (base : Gpr) (start : U64) (src : Gpr) : Instr := .move (.mov .b8 (.mem (place base start) (.reg (.low src))))
 
 /-- `cmp g, v` -/
 def compareWith (g : Gpr) (v : U64) : Instr := .arithmetic (.cmp .b64 (.reg (.low g) (.imm v)))
@@ -85,8 +88,8 @@ theorem Runs.storeOne {p : PAddr} {la : Nat} {b : Byte} {Q} (found : s.space.loo
     simp [AddressSpace.loc, Loc.place, lane_zero]
   rwa [this] at k
 
-theorem address {base : Gpr} {env} : effectiveAddress (.inReg .ds base .b64) env r = .ret (r.gpr.get base, r) := by
-  simp [effectiveAddress, AddrOrigin.value, bind, pure, Sem.regs, Prog.bind, Bits.zext, Size16Up.bits]
+theorem address {base : Gpr} {start : U64} {env} : effectiveAddress (place base start) env r = .ret (r.gpr.get base + start, r) := by
+  simp [effectiveAddress, place, AddrOrigin.value, bind, pure, Sem.regs, Prog.bind, Bits.zext, Size16Up.bits]
 
 /-! ## Comparisons -/
 
@@ -118,21 +121,21 @@ theorem equal (a b : U64) : (a - b == 0#64) = true ↔ a = b := by
 
 variable {Q : IntRegs → Contents → Prop}
 
-theorem Computes.loadByte {la : U64} {b : Byte} (plain : Plain x.saved.user) (restarts : s.Restarts x) (at_ : a.gpr.get base = la)
-    (held : PointsTo s.space s.footprint x.mem .read la.toNat [b]) (low : la.toNat < 2 ^ 47) (k : Q (a.set g (b.zext 64)) x.mem) : s.Computes (loadByte g base) a x Q := by
+theorem Computes.loadByte {la start : U64} {b : Byte} (plain : Plain x.saved.user) (restarts : s.Restarts x) (at_ : a.gpr.get base + start = la)
+    (held : PointsTo s.space s.footprint x.mem .read la.toNat [b]) (low : la.toNat < 2 ^ 47) (k : Q (a.set g (b.zext 64)) x.mem) : s.Computes (loadByte g base start) a x Q := by
   rintro r o rfl
   refine .bind (.done rfl (.bind (.bind (.bind (.done address ?_)))))
-  rw [show r.gpr.get base = la from at_]
+  rw [show r.gpr.get base + start = la from at_]
   refine .place o plain restarts held low fun p found value allowed => ?_
   refine .loadOne found value allowed ?_
   exact .bind (.done rfl (.done rfl ⟨rfl, _, rfl, k⟩))
 
-theorem Computes.storeByte {la : U64} {old b : Byte} (plain : Plain x.saved.user) (restarts : s.Restarts x) (at_ : a.gpr.get base = la) (value : (a.gpr.get src).zext 8 = b)
+theorem Computes.storeByte {la start : U64} {old b : Byte} (plain : Plain x.saved.user) (restarts : s.Restarts x) (at_ : a.gpr.get base + start = la) (value : (a.gpr.get src).zext 8 = b)
     (held : PointsTo s.space s.footprint x.mem .write la.toNat [old]) (low : la.toNat < 2 ^ 47) (k : Q a (s.space.store x.mem la.toNat [b])) :
-    s.Computes (storeByte base src) a x Q := by
+    s.Computes (storeByte base start src) a x Q := by
   rintro r o rfl
   refine .bind (.done rfl (.bind (.bind (.done rfl (.done rfl (.bind (.bind (.done address ?_))))))))
-  rw [show r.gpr.get base = la from at_]
+  rw [show r.gpr.get base + start = la from at_]
   refine .place o plain restarts held low fun p found _ allowed => ?_
   subst value
   refine .storeOne (b := Bits.zext 8 (r.gpr.get src)) found allowed.2 ?_
