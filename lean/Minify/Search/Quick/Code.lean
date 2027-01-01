@@ -1,5 +1,5 @@
 import Minify.Search.Usage
-import Minify.Search.Quick.Natives
+import Minify.Search.Quick.Start
 
 /-!
 # A quick evaluator: scripts
@@ -335,7 +335,9 @@ partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
   | .str s =>
     let s := Source.toText s
     return fun _ => return .str s
-  | .regex _ => return fun _ => unknown "a regular expression"
+  | .regex text =>
+    let (flags, source) := (Source.toText text).toList.reverse.span (· != '/')
+    return fun _ => regexp r (.ofList (source.drop 1).reverse.tail) (.ofList flags.reverse)
   | .template ts es =>
     let ts := ts.map Source.toText
     let es ← es.mapM (expr p)
@@ -1726,6 +1728,10 @@ def object (base : Nat) (o : Obj) : W Unit := do
   | .weak m => do add 28; entries base m
   | .box v => do add 29; value base v
   | .iter .. => add 30
+  | .regexp s f => do add 35; add s.hash.toNat; add f.hash.toNat
+  | .date _ => add 36
+  | .buffer bytes => do add 37; add bytes.size
+  | .view t b start n => do add 38; add t.size; value base (.obj b); add start; add n
   | .promise _ => add 31
   | .settler _ b => do add 32; add (if b then 1 else 0)
   | .generator _ => add 33
