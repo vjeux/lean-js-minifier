@@ -809,7 +809,7 @@ partial def unary (p : Place σ) (op : UnaryOp) (e : Expr) : M σ (Code σ) := d
       let o ← o env
       let k ← k env
       let .obj i := o | return .bool true
-      let some q ← r.getOwn i k | return .bool true
+      let some q ← r.askOwn i k | return .bool true
       unless q.configurable do if strict then r.typeError else return .bool false
       r.heap.modify fun h => h.modify i fun o =>
         match o.kind, k with

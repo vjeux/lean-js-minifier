@@ -153,12 +153,56 @@ inductive Kind where
   | host (name : String)
 deriving Inhabited
 
+/-- Engines have more on built-in objects than the standard says, and where a script asks for that, the machine stops (`Run/BuiltIns.lean`). So it isn't known here,
+either. This says which names of an object are concerned. -/
+inductive Guard where
+  /-- An object that the script has made, or one of the standard that isn't on the list there. -/
+  | none
+  /-- `Object.prototype`: none of its names, but all of them together aren't known. -/
+  | plain
+  /-- `Math` and `Map`: every name that the standard doesn't know. -/
+  | shared
+  /-- `Map.prototype`: the same. -/
+  | prototype
+  /-- `Error.prototype`: what engines say of an error. -/
+  | errors
+  /-- `Function.prototype`: who called the function, and with what. -/
+  | functions
+deriving BEq, Inhabited
+
+/-- Names that the steps of the standard ask for. No engine has more of these. -/
+def namesOfTheSteps : List String := ["then", "toJSON", "next", "return", "throw", "length", "prototype", "cause", "raw"]
+
+/-- Names that engines do have on built-in objects. -/
+def namesOfEngines : List String := ["captureStackTrace", "prepareStackTrace", "stackTraceLimit", "toSource", "BYTES_PER_ELEMENT", "parse", "pause", "wake", "cleanupSome", "sumPrecise",
+  "dispose", "asyncDispose", "allKeyed", "allSettledKeyed", "zip", "zipKeyed", "chunks", "windows", "includes", "join", "toTemporalInstant", "input", "$_", "lastMatch", "$&", "lastParen",
+  "$+", "leftContext", "$`", "rightContext", "$'", "multiline", "$*", "$1", "$2", "$3", "$4", "$5", "$6", "$7", "$8", "$9"]
+
+/-- What an engine gives an error. -/
+def namesOfErrors : List String := ["message", "stack", "fileName", "lineNumber", "columnNumber", "line", "column", "sourceURL", "toSource"]
+
+/-- Whether an engine may have a property of that name where the standard has none. An index or a Symbol is never one. -/
+def isOpen (k : Key) : Bool := match k with
+  | .str s =>
+    let isNumber := (s.toList.all fun c => "0123456789.-+eInfinityNaN".toList.contains c) && !["a", "e", "f", "i", "n", "t", "y"].any fun c => s.startsWith c
+    !isNumber && !s.startsWith "\x00" && !namesOfTheSteps.contains s
+  | _ => false
+
+/-- Whether a name is one that only engines know there, if the standard has it or not. -/
+def Guard.hides (g : Guard) (k : Key) : Bool := match g, k with
+  | .errors, .str s => namesOfErrors.contains s
+  | .functions, .str s => s == "caller" || s == "arguments"
+  | _, _ => false
+
+def Guard.isOpen (g : Guard) (k : Key) : Bool := (g == .shared || g == .prototype) && Quick.isOpen k
+
 structure Obj where
   proto : Option Nat
   kind : Kind := .plain
   props : Table := {}
   /-- 0: as new, 1: no more properties, 2: sealed, 3: frozen. -/
   level : Nat := 0
+  guard : Guard := .none
 deriving Inhabited
 
 /-- Why a run stops before its end. -/
@@ -474,7 +518,7 @@ def readView (t : ElementType) (buffer start length i : Nat) : M σ (Option Valu
 
 def writeView (t : ElementType) (buffer start length i : Nat) (e : Element) : M σ Unit := do
   if i < length then r.heap.modify fun h => h.modify buffer fun o => match o with
-    | ⟨proto, .buffer bytes, props, level⟩ => ⟨proto, .buffer (t.write bytes (start + i * t.size) e), props, level⟩
+    | ⟨proto, .buffer bytes, props, level, guard⟩ => ⟨proto, .buffer (t.write bytes (start + i * t.size) e), props, level, guard⟩
     | o => o
 
 /-- The elements of a typed array, if it is one. -/
@@ -517,7 +561,9 @@ def ownSpecial (i : Nat) (o : Obj) (k : Key) : M σ (Option Property) := do
   | .native _, .str s | .bound .., .str s => if s == "name" || s == "length" then unknown s!"the {s} of a function" else return none
   | .error false, .str s => if s == "message" || s == "stack" then unknown "the message of an error" else return none
   | .error true, .str s => if s == "stack" then unknown "the stack of an error" else return none
+  -- Also what it inherits isn't known, as its tag.
   | .host n, .str s => unknown s!"{n}.{s}"
+  | .host n, .sym _ => unknown s!"what {n} is"
   | _, _ => return none
 
 def getOwn (i : Nat) (k : Key) : M σ (Option Property) := do
@@ -527,11 +573,43 @@ def getOwn (i : Nat) (k : Key) : M σ (Option Property) := do
   | none => r.ownSpecial i o k
 
 partial def lookup (i : Nat) (k : Key) : M σ (Option Property) := do
+  let guard := (← r.obj i).guard
+  if guard.hides k then unknown "what an engine says of an error or a function"
   match ← r.getOwn i k with
   | some p => return some p
-  | none => match (← r.obj i).proto with
-    | some j => lookup j k
-    | none => return none
+  | none =>
+    let above ← match (← r.obj i).proto with
+      | some j => lookup j k
+      | none => pure none
+    if above.isNone && guard.isOpen k then unknown "a property that only engines may have"
+    return above
+
+/-- A property of the object itself, for a script that asks whether it has one. -/
+def askOwn (i : Nat) (k : Key) : M σ (Option Property) := do
+  let o ← r.obj i
+  let isHidden : Bool := match o.kind, k with
+    | .func _, .str s | .native _, .str s | .bound .., .str s => s == "caller" || s == "arguments"
+    | _, _ => false
+  if isHidden || o.guard.hides k then unknown "what an engine says of an error or a function"
+  let own ← r.getOwn i k
+  if own.isNone then
+    if o.guard.isOpen k then discard (r.lookup i k)
+    if let (.error _, .str s) := (o.kind, k) then if namesOfErrors.contains s then unknown "what an engine says of an error"
+  return own
+
+/-- What an object inherits by a name, for somebody who sets that. Only names that engines do have stop the machine here. -/
+partial def lookupToSet (i : Nat) (k : Key) : M σ (Option Property) := do
+  let o ← r.obj i
+  let .str s := k | r.lookup i k
+  if o.guard == .errors && (s == "stack" || s == "toSource") || o.guard == .functions && (s == "caller" || s == "arguments") then unknown "what an engine says of an error or a function"
+  match ← r.getOwn i k with
+  | some p => return some p
+  | none =>
+    let above ← match o.proto with
+      | some j => lookupToSet j k
+      | none => pure none
+    if above.isNone && (o.guard == .shared || o.guard == .prototype) && namesOfEngines.contains s then unknown "a property that engines have"
+    return above
 
 def valueOfProperty (this : Value) (p : Property) : M σ Value :=
   match p.value with
@@ -579,22 +657,22 @@ def define (i : Nat) (k : Key) (p : Property) : M σ Bool := do
       let h := h.set i default
       let isPlain := !p.isAccessor && p.writable && p.enumerable && p.configurable
       let (ok, o) := match o with
-        | ⟨proto, .array es, props, level⟩ =>
+        | ⟨proto, .array es, props, level, guard⟩ =>
           match k with
           | .str s =>
             match indexOfName s with
             | some n =>
-              if !isPlain || level > 0 then (false, ⟨proto, .array es, props, level⟩)
-              else if n < es.size then (true, ⟨proto, .array (es.set! n p.value), props, level⟩)
-              else if n == es.size then (true, ⟨proto, .array (es.push p.value), props, level⟩)
-              else if n < es.size + 100000 then (true, ⟨proto, .array ((es ++ Array.replicate (n - es.size) Value.none).push p.value), props, level⟩)
-              else (false, ⟨proto, .array es, props, level⟩)
-            | none => if level > 0 then (false, ⟨proto, .array es, props, level⟩) else (true, ⟨proto, .array es, props.set k p, level⟩)
-          | _ => (true, ⟨proto, .array es, props.set k p, level⟩)
-        | ⟨proto, kind, props, level⟩ =>
+              if !isPlain || level > 0 then (false, ⟨proto, .array es, props, level, guard⟩)
+              else if n < es.size then (true, ⟨proto, .array (es.set! n p.value), props, level, guard⟩)
+              else if n == es.size then (true, ⟨proto, .array (es.push p.value), props, level, guard⟩)
+              else if n < es.size + 100000 then (true, ⟨proto, .array ((es ++ Array.replicate (n - es.size) Value.none).push p.value), props, level, guard⟩)
+              else (false, ⟨proto, .array es, props, level, guard⟩)
+            | none => if level > 0 then (false, ⟨proto, .array es, props, level, guard⟩) else (true, ⟨proto, .array es, props.set k p, level, guard⟩)
+          | _ => (true, ⟨proto, .array es, props.set k p, level, guard⟩)
+        | ⟨proto, kind, props, level, guard⟩ =>
           match props.get? k with
-          | some q => if q.configurable || (q.writable && !p.isAccessor) then (true, ⟨proto, kind, props.set k p, level⟩) else (false, ⟨proto, kind, props, level⟩)
-          | none => if level > 0 then (false, ⟨proto, kind, props, level⟩) else (true, ⟨proto, kind, props.set k p, level⟩)
+          | some q => if q.configurable || (q.writable && !p.isAccessor) then (true, ⟨proto, kind, props.set k p, level, guard⟩) else (false, ⟨proto, kind, props, level, guard⟩)
+          | none => if level > 0 then (false, ⟨proto, kind, props, level, guard⟩) else (true, ⟨proto, kind, props.set k p, level, guard⟩)
       (ok, h.set! i o)
     else (false, h)
 
@@ -603,7 +681,11 @@ partial def setWith (toElement : ElementType → Value → M σ Element) (v : Va
   match v with
   | .obj i =>
     let o ← r.obj i
-    if let .host n := o.kind then unknown s!"{n} is changed"
+    if let .host n := o.kind then
+      match o.props.get? k with
+      | some p => if p.isAccessor then own i p; return
+      | none => pure ()
+      unknown s!"{n} is changed"
     if let .array es := o.kind then
       if let .str "length" := k then
         let .num n := x | unknown "the length of an array"
@@ -624,9 +706,7 @@ partial def setWith (toElement : ElementType → Value → M σ Element) (v : Va
       | some p => own i p
       | none =>
         -- A property of a prototype can have a setter, or be read only.
-        let inherited ← match o.proto with
-          | some j => r.lookup j k
-          | none => pure none
+        let inherited ← r.lookupToSet i k
         match inherited with
         | some p =>
           if p.isAccessor then own i p
@@ -665,12 +745,19 @@ def ownKeys (i : Nat) : M σ (Array Key) := do
   | _ => pure ()
   return special ++ places.map (fun p => .str p.2) ++ names ++ symbols
 
+/-- Engines may list more of a constructor, and less of an error. -/
+def mustBeListed (o : Obj) : M σ Unit := do
+  if o.guard == .shared then unknown "the properties of a built-in object"
+  if let .error _ := o.kind then
+    if o.props.items.any fun (k, p) => p.enumerable && (match k with | .str s => namesOfErrors.contains s | _ => false) then unknown "the properties of an error"
+
 /-- The names of the own properties that are listed. -/
 def enumerableNames (v : Value) : M σ (Array String) := do
   match v with
   | .obj i =>
     let keys ← r.ownKeys i
     let o ← r.obj i
+    mustBeListed o
     return keys.filterMap fun
       | .str s => match o.props.get? (.str s) with
         | some p => if p.enumerable then some s else none

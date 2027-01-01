@@ -1,3 +1,4 @@
+import Minify.Run.BuiltIns
 import Minify.Search.Names
 import Minify.Search.Quick.Bytes
 import Minify.Search.Quick.Dates
@@ -45,7 +46,7 @@ def start : Array Obj × Std.HashMap String Value := Id.run do
   let hidden (v : Value) : Property := { value := v, enumerable := false }
   for ns in ["Math", "JSON", "document", "button"] do
     names := names.insert ns heap.size
-    heap := heap.push { proto := some Known.objectProto.at }
+    heap := heap.push { proto := some Known.objectProto.at, kind := if ns == "document" || ns == "button" then .host ns else .plain }
   let order := (natives.toList.zipIdx.map fun (n, i) => (n.name, i)).mergeSort fun a b => (a.1.splitOn ".").length ≤ (b.1.splitOn ".").length
   for (name, id) in order do
     let parts := name.splitOn "."
@@ -99,6 +100,17 @@ def start : Array Obj × Std.HashMap String Value := Id.run do
   for (owner, keys) in ofTheStandard do
     if let some i := [owner, s!"%{owner}%", if owner == "Iterator.prototype" then "%IteratorPrototype%" else ""].findSome? (names[·]?) then
       heap := heap.modify i fun o => { o with props := keys.foldl (fun t k => if (t.get? (.str k)).isSome then t else t.set (.str k) { value := .none, enumerable := false }) o.props }
+  -- Which of these objects have more in an engine.
+  for (name, role) in Minify.BuiltIns.objects do
+    let n := String.ofList (name.bytes.map Char.ofNat)
+    if let some i := [n, n.replace "TypedArray" "%TypedArray%", if n == "Iterator.prototype" then "%IteratorPrototype%" else ""].findSome? (names[·]?) then
+      let guard : Guard := match role with
+        | .shared => .shared
+        | .prototype _ => .prototype
+        | .ofErrors => .errors
+        | .ofFunctions => .functions
+        | .plain => .plain
+      heap := heap.modify i fun o => { o with guard }
   for x in ["Math", "JSON"] do globals := globals.insert x (methodOf x)
   globals := globals.insert "undefined" .undef
   globals := globals.insert "NaN" (.num nan)
