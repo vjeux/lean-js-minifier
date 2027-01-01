@@ -494,6 +494,8 @@ inductive Properties.Choice where
   /-- Those that the script gives to objects that it makes itself. -/
   | own
   | all
+  /-- All but these. -/
+  | but (kept : List String)
 deriving BEq, Hashable, Repr, Inhabited
 
 /-- Short names for the properties of a script, those that stand most often first. One that the standard has, or that a String has in it, keeps its name. `wishes` are names of
@@ -501,7 +503,10 @@ variables that are put into a property. -/
 def propertyNames (ps : Properties) (variables : Names) (choice : Properties.Choice) : Names := Id.run do
   if choice == .none then return {}
   let standard := standardNames
-  let isKept (x : String) : Bool := standard.contains x || ps.quoted.contains x || (choice == .own && !ps.defined.contains x)
+  let isKept (x : String) : Bool := match choice with
+    | .own => standard.contains x || ps.quoted.contains x || !ps.defined.contains x
+    | .but kept => kept.contains x
+    | _ => standard.contains x || ps.quoted.contains x
   let mut taken : NameSet := standard.insertMany (ps.order.toList.filter isKept)
   let mut wishes : Std.HashMap String (List String) := {}
   for (p, v) in ps.likes do

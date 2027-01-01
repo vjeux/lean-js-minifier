@@ -4,16 +4,16 @@ import Minify.Search.Certify
 /-!
 # Minifying a script for a page that waits for its visitor
 
-`Pages.minify` tries what the search proposes, the shortest first, and takes the first script for which a certificate is found that `Watch.verify` says yes to, in the engine of each
-browser. Its theorem is about everything that the visitor can do, however often (spec 001 FR2, spec 010 FR7).
+`Pages.minify` lets the search look for a short script for which a certificate is found that `Watch.verify` says yes to, in the engine of each browser. Its theorem is about everything that the visitor can do, however often (spec 001 FR2, spec 010 FR7).
 -/
 
 namespace Minify
 
-/-- A page that waits for its visitor, in the engine of each browser, and how its states are copied. -/
+/-- A page that waits for its visitor, in the engine of each browser, how its states are copied, and how the quick evaluator of the search shows it to a script. -/
 structure Pages where
   watch : (p : EcmaEngine.Profile) → p ∈ Page.browsers → Watch p
   copies : ∀ p hp, Search.Copies (watch p hp)
+  quick : Search.Quick.Page
 
 /-- How many states a page can have at most when the search lists them. -/
 def mostStates : Nat := 64
@@ -79,7 +79,7 @@ theorem agrees_sound {W : Pages} {src out : Source} (h : agrees (W.loadAll src) 
 def minify (W : Pages) (src : Source) : Source :=
   let loaded := W.loadAll src
   match loaded.all fun l => l.waiting.isSome with
-  | true => firstOf (agrees loaded) src (shorter src none)
+  | true => (Search.best W.quick (agrees loaded) none src).val
   | false => src
 
 /-- spec 001 FR2: the script comes out as it is, or as one that can stand for it on the page, whatever the visitor does and however often. -/
@@ -87,7 +87,7 @@ theorem minify_correct (W : Pages) (src : Source) : W.minify src = src ∨ W.Sam
   unfold minify
   simp only
   split
-  · exact (firstOf_spec (shorter src none)).imp id agrees_sound
+  · exact (Search.best W.quick (agrees (W.loadAll src)) none src).property.imp id agrees_sound
   · exact .inl rfl
 
 end Pages

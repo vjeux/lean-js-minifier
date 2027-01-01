@@ -20,7 +20,7 @@ structure Usage where
   reads : Std.HashMap String Nat := {}
   /-- Assignments with `=`, declarations with a value, and parameters. -/
   writes : Std.HashMap String Nat := {}
-  /-- `x+=1` and `x++`. -/
+  /-- `x+=1` and `x++`. Where the value is used, it is read, too. -/
   updates : Std.HashMap String Nat := {}
   /-- Variables of one function that stand in another one. -/
   captured : NameSet := {}
@@ -79,11 +79,19 @@ partial def class_ (c : Class) : U Unit := do
     | .field _ k init => discard ((visit ()).key k); inFunction (init.forM expr)
     | .block ss => inFunction (ss.forM stmt)
 
-partial def expr (e : Expr) : U Unit := do
+partial def expr (e : Expr) (isVoid : Bool := false) : U Unit := do
   match e with
   | .name x => read x
-  | .assign (some _) (.target (.name x)) e => update x; expr e
-  | .update _ _ (.name x) => update x
+  | .assign (some _) (.target (.name x)) e =>
+    update x
+    unless isVoid do read x
+    expr e
+  | .update _ _ (.name x) =>
+    update x
+    unless isVoid do read x
+  | .seq (e :: es) => seq e es isVoid
+  | .cond c a b => expr c; expr a isVoid; expr b isVoid
+  | .binary op a b => expr a; expr b (isVoid && (op == .and || op == .or || op == .coalesce))
   | .func f => f.name.forM write; func f
   | .class_ c => class_ c
   | .object ps =>
@@ -94,6 +102,11 @@ partial def expr (e : Expr) : U Unit := do
       | .spread e => expr e
   | e => discard ((visit ()).inExpr e)
 
+partial def seq (e : Expr) (es : List Expr) (isVoid : Bool) : U Unit := do
+  match es with
+  | [] => expr e isVoid
+  | f :: fs => expr e true; seq f fs isVoid
+
 partial def slots (ds : List Slot) : U Unit := do
   for d in ds do
     match d with
@@ -102,6 +115,12 @@ partial def slots (ds : List Slot) : U Unit := do
 
 partial def stmt (s : Stmt) : U Unit := do
   match s with
+  | .expr e => expr e true
+  | .for_ start test step body =>
+    start.forM stmt
+    test.forM expr
+    step.forM (expr · true)
+    stmt body
   | .decl _ ds => slots ds
   | .func f => f.name.forM write; func f
   | .class_ c => class_ c

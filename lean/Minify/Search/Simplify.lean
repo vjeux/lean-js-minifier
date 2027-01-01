@@ -743,27 +743,54 @@ def asBlock : List Stmt → Stmt
   | [s] => s
   | ss => .block ss
 
-/-- Values that are assigned and then read go where they are read. -/
-partial def collapsed (c : Ctx) (isLocal : String → Bool) : List Expr → List Expr
+mutual
+partial def shortVisit (isOwn : String → Bool) : Visit Id where
+  expr := short isOwn
+  stmt := shortStmt isOwn
+  stmts ss := ss.map (shortStmt isOwn)
+  target := short isOwn
+partial def short (isOwn : String → Bool) (e : Expr) : Expr :=
+  match e with
+  | .name x => if isOwn x then .name "x" else e
+  | .member o opt (.name k) => .member (short isOwn o) opt (.name k)
+  | e => (shortVisit isOwn).inExpr e
+partial def shortStmt (isOwn : String → Bool) (s : Stmt) : Stmt := (shortVisit isOwn).inStmt s
+end
+
+/-- How long an expression is when its variables have short names. -/
+def measured (c : Ctx) (e : Expr) : Nat := (Minify.Syntax.print [.expr (short (fun x => c.usage.writesOf x + c.usage.updatesOf x > 0) e)]).length
+
+/-- Values that are assigned and then read go where they are read. `wrapped`: a sequence needs parentheses here, and one expression doesn't. -/
+partial def collapsed (c : Ctx) (wrapped : Bool) : List Expr → List Expr
   | [] => []
   | e :: es =>
-    let es := collapsed c isLocal es
+    let es := collapsed c wrapped es
+    -- `f(x),x++` is `f(x++)`.
+    let es := match es with
+      | .update _ up (.name x) :: rest =>
+        if occurs x e == 1 then
+          match (Move.of c.usage x (.update false up (.name x))).into [e] with
+          | some [e'] => e' :: rest
+          | _ => e :: es
+        else e :: es
+      | _ => e :: es
+    let (e, es) := (es.headD e, es.tail)
     let u := c.usage
     match e with
     | .assign none (.target (.name x)) v =>
-      if !isLocal x then e :: es
-      else if u.readsOf x == 1 && u.writesOf x == 1 && u.updatesOf x == 0 then
+      if u.readsOf x == 1 && u.writesOf x == 1 && u.updatesOf x == 0 then
         ((Move.of u x v).into es).getD (move e es x e)
       else move e es x e
-    | .assign (some _) (.target (.name x)) _ => if isLocal x then move e es x e else e :: es
-    | .update _ up (.name x) => if isLocal x then move e es x (.update true up (.name x)) else e :: es
+    | .assign (some _) (.target (.name x)) _ => move e es x e
+    | .update _ up (.name x) => move e es x (.update true up (.name x))
     | _ => e :: es
 where
   /-- Only when that is shorter. -/
   move (e : Expr) (es : List Expr) (x : String) (by_ : Expr) : List Expr :=
     match (Move.of c.usage x by_).into es with
-    | some es' => if (Minify.Syntax.print [.expr (seqOf es')]).length < (Minify.Syntax.print [.expr (seqOf (e :: es))]).length then es' else e :: es
+    | some es' => if size es' < size (e :: es) then es' else e :: es
     | none => e :: es
+  size (es : List Expr) : Nat := measured c (if wrapped then .array [.expr (seqOf es)] else seqOf es)
 
 /-- The parameters of a function that is called at once become variables, and its body stands for the call. -/
 def unfolded (c : Ctx) (f : Func) (args : List Item) : Option (List String × List Expr × List Stmt) := do
@@ -795,7 +822,10 @@ partial def visit (c : Ctx) : Visit S where
 /-- An expression in its simplest form. -/
 partial def simp (c : Ctx) (e : Expr) : S Expr := do
   match e with
-  | .func f => return ruled c (.func (← func c f (c.silent.contains "") none))
+  | .func f =>
+    -- A name that nobody reads isn't needed.
+    let f := if f.name.any fun x => c.usage.readsOf x == 0 then { f with name := none } else f
+    return ruled c (.func (← func c f false none))
   | .assign none (.target (.name x)) (.func f) => return .assign none (.target (.name x)) (ruled c (.func (← func c f (c.silent.contains x) c.called[x]?)))
   | .class_ cl => .class_ <$> class_ c cl
   | .object ps => .object <$> ps.mapM fun
@@ -821,7 +851,7 @@ partial def simp (c : Ctx) (e : Expr) : S Expr := do
           modify (· ++ vars)
           let value := (t.value.getD none).getD .undefined
           let es := sets ++ t.es ++ [value]
-          return ruled c (seqOf (collapsed c (fun _ => true) es))
+          return ruled c (seqOf (collapsed c false es))
         | none => return ruled c (.call f false as)
       | none => return ruled c (.call f false as)
     | _ => return ruled c (.call f false as)
@@ -829,7 +859,7 @@ partial def simp (c : Ctx) (e : Expr) : S Expr := do
     let e := ruled c (← (visit c).inExpr e)
     match e with
     | .seq [e] => return .seq [e]
-    | .seq es => return ruled c (seqOf (collapsed c (fun _ => true) es))
+    | .seq es => return ruled c (seqOf (collapsed c false es))
     | e => return e
 
 /-- The inside of a function. `silent`: nobody uses what it gives. `most`: how many arguments it gets, when that is known. -/
@@ -845,8 +875,13 @@ partial def func (c : Ctx) (f : Func) (silent : Bool) (most : Option Nat) : S Fu
   set outer
   -- Nobody sees what these give.
   let isSilent := silent || (c.lib.results && f.arrow)
+  -- An arrow function with one expression needs no parentheses for it.
+  let single (e : Expr) : Expr := match e with
+    | .seq [e] => .seq [e]
+    | e => seqOf (collapsed c true (partsOf e))
   let body := match body with
-    | [.expr e] => if f.arrow && isSilent && !f.async then [.return_ (some e)] else body
+    | [.expr e] => if f.arrow && isSilent && !f.async then [.return_ (some (single e))] else body
+    | [.return_ (some e)] => if f.arrow then [.return_ (some (single e))] else body
     | body => body
   let bound := slotNames params ++ (rest.map patternNames).getD []
   let vars := (vars ++ added).eraseDups.filter fun x => !bound.contains x && occursIn x body + occurs x (.func { f with params, rest, body := [] }) > 0
@@ -886,14 +921,14 @@ where
       | none => s :: tailed exit leave ss
   /-- Assignments in the first expression of a statement go where they are read. -/
   heads (s : Stmt) : List Stmt :=
-    let on (e : Expr) : Expr := seqOf (collapsed c (fun _ => true) (partsOf e))
+    let on (e : Expr) : Expr := seqOf (collapsed c false (partsOf e))
     match s with
-    | .expr e => headed (collapsed c (fun _ => true) ((partsOf e).flatMap (voided c)))
+    | .expr e => headed (collapsed c false ((partsOf e).flatMap (voided c)))
     | .return_ (some e) => [.return_ (some (on e))]
     | .throw e => [.throw (on e)]
     | .if_ t a b => [.if_ (on t) a b]
     | .switch e cs => [.switch (on e) cs]
-    | .for_ (some (.expr e)) t st b => [.for_ (headed (collapsed c (fun _ => true) ((partsOf e).flatMap (voided c)))).head? t st b]
+    | .for_ (some (.expr e)) t st b => [.for_ (headed (collapsed c false ((partsOf e).flatMap (voided c)))).head? t st b]
     | .forIn start e b => [.forIn start (on e) b]
     | .forOf a start e b => [.forOf a start (on e) b]
     | s => [s]
@@ -967,7 +1002,7 @@ partial def stmt (c : Ctx) (s : Stmt) : S (List Stmt) := do
     let (body, steps) := match body.reverse with
       | .expr e :: [s] => if hasContinue s then (body, steps) else ([s], partsOf e ++ steps)
       | _ => (body, steps)
-    return [.for_ start test (if steps.isEmpty then none else some (seqOf (collapsed c (fun _ => true) steps))) (asBlock body)]
+    return [.for_ start test (if steps.isEmpty then none else some (seqOf (collapsed c false steps))) (asBlock body)]
   | .doWhile body t => return [.doWhile (asBlock (← stmts c [body])) (asCondition (← simp c t))]
   | .forIn start e body => return [.forIn (← (visit c).forStart start) (← simp c e) (asBlock (loopBody c (← stmts c [body])))]
   | .forOf a start e body => return [.forOf a (← (visit c).forStart start) (← simp c e) (asBlock (loopBody c (← stmts c [body])))]

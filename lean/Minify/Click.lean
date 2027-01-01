@@ -13,6 +13,7 @@ namespace Minify.Click
 def pages : Pages where
   watch p hp := watch p hp (program p).plain rfl
   copies _ _ := { refs := fun _ => [], moved := fun _ s => { s with log := [] }, taken := fun s => { causes := s.ledger.causes, current := s.ledger.current } }
+  quick := .button 8
 
 /-- Two scripts can stand for each other on the page with a button: in the engine of each browser and however often the visitor clicks they show the same,
 in the same order, and no run of either ends because the model gives up. -/

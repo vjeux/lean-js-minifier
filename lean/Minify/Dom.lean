@@ -16,6 +16,7 @@ def pages : Pages where
     { refs := fun s => s.document.toList
       moved := fun F s => Facts.Filling.page (M := Page.M p) F s ⟨[], [], [], [], {}⟩
       taken := fun s => { s with ledger := { s.ledger with effects := [], errors := [] } } }
+  quick := .button 8
 
 /-- Two scripts can stand for each other on this page: in the engine of each browser, whatever the visitor clicks and however often, the document looks the same and the same errors
 are reported, and no run of either ends because the model gives up. -/
