@@ -291,6 +291,52 @@ theorem page_goes (h : Fills M F R) (hF : F.Knows K) {O : Nat → Nat → Outsid
       exact onStore_alike (hfg hR) (hO.lasts_page 0 hh) (k + 1) (k' + 1)
     · exact .stop
 
+/-! ## The page's agent
+
+The declarations are in the Record of the agent, so the host of a real page is made for the address where that one is. -/
+
+theorem AnswersAlike.imp {State State' Choice Choice' : Type} {to : Choice' → Choice} {HR HR' : State → State' → Prop} {x : HostAnswer M State Choice}
+    {y : HostAnswer M State' Choice'} (h : AnswersAlike to F R HR x y) (hi : ∀ {s t}, HR s t → HR' s t) : AnswersAlike to F R HR' x y := by
+  cases h with
+  | value hR hh => exact .value hR (hi hh)
+  | call hR hh => exact .call hR (hi hh)
+  | stop => exact .stop
+  | choose h =>
+    exact .choose fun ch => (h ch).imp id fun ⟨v, σ, τ, s, t, h₁, h₂, hR, hh⟩ => ⟨v, σ, τ, s, t, h₁, h₂, hR, hi hh⟩
+
+/-- What the state of the host with unknowns and that of the real page have to do with each other, for a run as it goes on: the page's agent is where the filling says, and its
+state is the other one filled in. What `O` says of the outside can depend on what the unknowns are. -/
+structure PageUnder (agent agent' : Ref) (O : (Ref → Option (LanguageValue M.toSorts)) → Nat → Nat → Outside → Outside → Prop) (F : Filling M.toSorts) (k k' : Nat)
+    (s t : Web.State M) : Prop where
+  agent : F.addr agent = agent'
+  page : PageFilled F (O F.unknown k k') s t
+
+/-- Whether the addresses that the host has are below `n`. -/
+def Knowledge.insidePage (K : Knowledge M.toSorts) (agent : Ref) (n : Nat) (s : Web.State M) : Bool := Nat.blt agent n && K.withinPage n s
+
+namespace PageUnder
+
+variable {agent agent' : Ref} {O : (Ref → Option (LanguageValue M.toSorts)) → Nat → Nat → Outside → Outside → Prop} (hO : ∀ u, Outsides (O u))
+
+include hO in
+theorem lasts : Lasts (PageUnder (M := M) agent agent' O F) := fun j hh => ⟨hh.agent, (hO _).lasts_page j hh.page⟩
+
+theorem agree {n k k' : Nat} {s t : Web.State M} {G : Filling M.toSorts} (hh : PageUnder agent agent' O F k k' s t) (hG : G.unknown = F.unknown) (hA : Agree K n F G)
+    (hi : K.insidePage agent n s = true) : PageUnder agent agent' O G k k' s t := by
+  simp only [Knowledge.insidePage, Bool.and_eq_true, Nat.blt_eq] at hi
+  exact ⟨(hA.addr agent hi.1).symm.trans hh.agent, by rw [hG]; exact hh.page.agree hA hi.2⟩
+
+include hO in
+/-- spec 025 FR2: `page_goes` for a page whose host is made for its own agent. -/
+theorem goes (h : Fills M F R) (hF : F.Knows K) (S : Web.Bindings.Source) {more : Web.StoreOps M} {assembly : Web.AssemblyOps M}
+    (hm : ∀ {alg args g}, Web.Bindings.bindings S agent' alg args = some g → more alg args = some g) (ha : ∀ args, ∀ alg ∈ bindingNames, assembly alg args = none) :
+    HostGoes (K.page M (K.bindings S agent)) (Web.environment M more assembly).toOps id F R (PageUnder agent agent' O F) := by
+  intro alg args σ τ s t k k' hR hh
+  obtain ⟨rfl, hh⟩ := hh
+  exact (page_goes h hF (hO F.unknown) S agent hm ha k k' hR hh).imp fun hh => ⟨rfl, hh⟩
+
+end PageUnder
+
 /-! ## A page inside of another host -/
 
 /-- The answer of a host that is a part of another one, when `f` puts its state where it is in that one's. A shell has operations of its own beside those of a page. -/
