@@ -24,6 +24,7 @@ structure Fills (M : Model) (F : Filling M.toSorts) (R : M.Store → M.Store →
   propKeys : ∀ {σ τ} r, R σ τ → M.propKeys τ (F.addr r) = (M.propKeys σ r).map F.key
   props : ∀ {σ τ} r, R σ τ → M.props τ (F.addr r) = (M.props σ r).map fun p => (F.key p.1, F.property p.2)
   binding : ∀ {σ τ} r n, R σ τ → M.binding τ (F.addr r) n = (M.binding σ r n).map F.binding
+  bindings : ∀ {σ τ} r, R σ τ → M.bindings τ (F.addr r) = (M.bindings σ r).map fun p => (p.1, F.binding p.2)
   suspended : ∀ {σ τ} r, R σ τ → M.suspended τ (F.addr r) = (M.suspended σ r).map F.frame
   alloc_ref : ∀ {σ τ} k fs, R σ τ → (M.alloc τ k (F.fields fs)).1 = F.addr (M.alloc σ k fs).1
   alloc : ∀ {σ τ} k fs, R σ τ → R (M.alloc σ k fs).2 (M.alloc τ k (F.fields fs)).2
@@ -184,12 +185,13 @@ theorem props (h : Filled F σ τ) (r : Ref) : (Store.props τ (F.addr r)).toLis
     (fun c => (match c with | some c => c.props | none => .empty : Pairs (Key sorts) (Property sorts)).toList)
     (fun c => (match c with | some c => c.props | none => .empty : Pairs (Key sorts) (Property sorts)).toList) rfl fun _ _ hc => hc.props
 
+theorem bindings (h : Filled F σ τ) (r : Ref) : (Store.bindings τ (F.addr r)).toList = (Store.bindings σ r).toList.map fun p => (p.1, F.binding p.2) :=
+  h.ask r (List.map fun p => (p.1, F.binding p.2))
+    (fun c => (match c with | some c => c.bindings | none => .empty : Pairs Text (Binding sorts)).toList)
+    (fun c => (match c with | some c => c.bindings | none => .empty : Pairs Text (Binding sorts)).toList) rfl fun _ _ hc => hc.bindings
+
 theorem binding (h : Filled F σ τ) (r : Ref) (n : Text) : (Store.bindings τ (F.addr r)).get? n = ((Store.bindings σ r).get? n).map F.binding := by
-  have hb : (Store.bindings τ (F.addr r)).toList = (Store.bindings σ r).toList.map fun p => (p.1, F.binding p.2) :=
-    h.ask r (List.map fun p => (p.1, F.binding p.2))
-      (fun c => (match c with | some c => c.bindings | none => .empty : Pairs Text (Binding sorts)).toList)
-      (fun c => (match c with | some c => c.bindings | none => .empty : Pairs Text (Binding sorts)).toList) rfl fun _ _ hc => hc.bindings
-  rw [Pairs.get?_eq, Pairs.get?_eq, hb]
+  rw [Pairs.get?_eq, Pairs.get?_eq, h.bindings]
   exact lookup_map (g := id) (fun _ _ => rfl) n _
 
 theorem elems (h : Filled F σ τ) (r : Ref) : (Store.elems τ (F.addr r)).toList = (Store.elems σ r).toList.map F.val :=
@@ -278,6 +280,7 @@ theorem fills (p : Profile) (answers : Answers) (F : Filling sorts) : Fills (wit
     rw [h.props, List.map_map, List.map_map]; rfl
   props r h := h.props r
   binding r n h := h.binding r n
+  bindings r h := h.bindings r
   suspended r h := h.ask r (List.map F.frame) (fun c => match c with | some c => c.suspended | none => [])
     (fun c => match c with | some c => c.suspended | none => []) rfl fun c d hc => hc.suspended
   alloc_ref k fs h := (h.next 0).symm

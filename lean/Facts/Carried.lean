@@ -1,6 +1,7 @@
 import Lean.Elab.Command
 import Facts.Bytes
 import Facts.Contexts
+import Facts.Garbage
 import Facts.Numbers
 import Facts.Objects
 import Facts.Patterns
