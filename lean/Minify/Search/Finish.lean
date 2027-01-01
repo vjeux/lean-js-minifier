@@ -70,30 +70,30 @@ def asSum (ts : List Units) (es : List Expr) : Option Expr := do
   | [] => none
 
 mutual
-partial def shortVisit (templates : Bool) : Visit Id where
-  expr := shortExpr templates
-  stmt s := (shortVisit templates).inStmt s
-  stmts ss := ss.map (shortVisit templates).inStmt
+partial def formVisit (templates : Bool) : Visit Id where
+  expr := formExpr templates
+  stmt s := (formVisit templates).inStmt s
+  stmts ss := ss.map (formVisit templates).inStmt
   target
     | .name x => .name x
-    | e => (shortVisit templates).inExpr e
+    | e => (formVisit templates).inExpr e
 /-- An expression with the shortest forms of what it says. Without `templates` a sum stays one. -/
-partial def shortExpr (templates : Bool) (e : Expr) : Expr :=
+partial def formExpr (templates : Bool) (e : Expr) : Expr :=
   match e with
   | .bool b => .unary .not (.num (if b then 0 else 1))
   | .binary .add _ _ =>
     -- The parts first, so that a sum is looked at as a whole.
-    let parts := (sumOf e).map (shortExpr templates)
+    let parts := (sumOf e).map (formExpr templates)
     let e := parts.tail.foldl (.binary .add) (parts.headD .undefined)
     match asTemplate e with
     | some t => if templates && sizeOfExpr t ≤ sizeOfExpr e then t else e
     | none => e
   | .template ts es =>
-    let es := es.map (shortExpr templates)
+    let es := es.map (formExpr templates)
     match asSum ts es with
     | some s => if sizeOfExpr s < sizeOfExpr (.template ts es) then s else .template ts es
     | none => .template ts es
-  | e => (shortVisit templates).inExpr e
+  | e => (formVisit templates).inExpr e
 end
 
 /-! ## Where variables are declared -/
@@ -111,6 +111,33 @@ def headOf : Stmt → Option (List Expr × (List Expr → List Stmt))
   | .forOf a start e b => some (partsOf e, fun es => [.forOf a start (seqOf es) b])
   | .for_ (some (.expr e)) t st b => some (partsOf e, fun es => [.for_ (headed es).head? t st b])
   | _ => none
+
+/-- The assignment to a variable of the list that an expression does before anything else, and the expression without it. -/
+partial def pulledOut (vars : List String) (e : Expr) : Option (Expr × Expr) :=
+  match e with
+  | .assign none (.target (.name x)) v => match pulledOut vars v with
+    | some (a, v) => some (a, .assign none (.target (.name x)) v)
+    | none => if vars.contains x then some (e, .name x) else none
+  | .member o opt k => (pulledOut vars o).map fun (a, o) => (a, .member o opt k)
+  | .call (.name f) opt (.expr a :: as) => (pulledOut vars a).map fun (b, a) => (b, .call (.name f) opt (.expr a :: as))
+  | .call f opt as => (pulledOut vars f).map fun (a, f) => (a, .call f opt as)
+  | .binary op a b => (pulledOut vars a).map fun (x, a) => (x, .binary op a b)
+  | .unary op a => if op == .delete || op == .typeof then none else (pulledOut vars a).map fun (x, a) => (x, .unary op a)
+  | .cond c a b => (pulledOut vars c).map fun (x, c) => (x, .cond c a b)
+  | .assign none (.target (.member o opt k)) v => (pulledOut vars o).map fun (a, o) => (a, .assign none (.target (.member o opt k)) v)
+  | .template ts (e :: es) => (pulledOut vars e).map fun (a, e) => (a, .template ts (e :: es))
+  | .array (.expr e :: es) => (pulledOut vars e).map fun (a, e) => (a, .array (.expr e :: es))
+  | _ => none
+
+/-- Expressions with such assignments in front of them. -/
+partial def allPulled (vars : List String) : List Expr → List Expr
+  | [] => []
+  | e :: es => match e with
+    | .assign none (.target (.name _)) _ => e :: allPulled vars es
+    | _ => match pulledOut vars e with
+      | some (a, .name _) => a :: allPulled vars es
+      | some (a, e) => a :: allPulled vars (e :: es)
+      | none => e :: allPulled vars es
 
 /-- An assignment to variables of a list, as a declaration. -/
 def declared? (vars : List String) : Expr → Option (List String × Slot)
@@ -138,7 +165,12 @@ def declaredIn (vars : List String) (es : List Expr) : Option (List String × Li
   return if between.isEmpty && !slots.isEmpty then some (names, slots) else none
 
 /-- The ways to declare variables in a list of statements, as whole lists. -/
-def declarations (vars : List String) (body : List Stmt) : List (List Stmt) := Id.run do
+def declarations (vars : List String) (body : List Stmt) : List (List Stmt) :=
+  let pulled := body.flatMap fun s => match headOf s with
+    | some (es, rebuild) => let es' := allPulled vars es; if es' == es then [s] else rebuild es'
+    | none => [s]
+  go body ++ if pulled == body then [] else go pulled
+where go (body : List Stmt) : List (List Stmt) := Id.run do
   let plain (xs : List String) : List Slot := xs.map fun x => .slot (.target (.name x)) none
   let mut out := [.decl .var (plain vars) :: body]
   for (s, k) in body.zipIdx do
@@ -222,7 +254,7 @@ partial def placeStmt (s : Stmt) : Stmt :=
 end
 
 /-- A script with its final names as it is printed. -/
-def finished (ss : Script) (templates : Bool := true) : Script := placed ((ss.map (shortVisit templates).inStmt).map placeStmt)
+def finished (ss : Script) (templates : Bool := true) : Script := placed ((ss.map (formVisit templates).inStmt).map placeStmt)
 
 /-- The text of a simple script. -/
 def textFor (lib : Liberties) (ss : Script) (how : Naming := {}) (templates : Bool := true) : Source :=

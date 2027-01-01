@@ -1,0 +1,1318 @@
+import Minify.Search.Names
+import Minify.Search.Quick.Natives
+
+/-!
+# A quick evaluator: scripts
+
+A script becomes functions of Lean that are called to run it (spec 040 FR4). Each block with variables of its own has a frame, and a function sees a list of these from the inside out.
+Generators and async functions aren't known here.
+-/
+
+namespace Minify.Search.Quick
+
+open Minify.Syntax
+
+/-- How a statement ends. -/
+inductive Done where
+  | normal
+  | ret (v : Value)
+  | brk (label : Option String)
+  | cont (label : Option String)
+deriving Inhabited
+
+abbrev Env := List Nat
+abbrev Code (σ : Type) := Env → M σ Value
+abbrev Act (σ : Type) := Env → M σ Done
+
+/-- A function of the script: it gets its frames, *this*, itself, `new.target` and its arguments. -/
+structure FuncCode (σ : Type) where
+  run : Env → Value → Value → Value → Array Value → M σ Value
+
+instance {σ : Type} : Inhabited (FuncCode σ) := ⟨⟨fun _ _ _ _ _ => throw (.unknown "no code")⟩⟩
+
+structure World (σ : Type) where
+  heap : ST.Ref σ (Array Obj)
+  frames : ST.Ref σ (Array (Array Value))
+  out : ST.Ref σ (Array String)
+  fuel : ST.Ref σ Nat
+  symbols : ST.Ref σ (Array String)
+  listeners : ST.Ref σ (Array Value)
+  jobs : ST.Ref σ (Array (M σ Unit))
+  promises : ST.Ref σ (Array (Nat × Value × Array (M σ Unit)))
+  codes : ST.Ref σ (Array (FuncCode σ))
+  want : Option (Array String)
+
+section
+variable {σ : Type}
+
+def World.with_ (w : World σ) (call : Value → Value → Array Value → M σ Value) (construct : Value → Array Value → Value → M σ Value) : Rt σ :=
+  { heap := w.heap, frames := w.frames, out := w.out, fuel := w.fuel, symbols := w.symbols, listeners := w.listeners, jobs := w.jobs, promises := w.promises, want := w.want, call, construct }
+
+mutual
+
+partial def World.call (w : World σ) (f this : Value) (args : Array Value) : M σ Value := do
+  let r := w.with_ w.call w.construct
+  let .obj i := f | r.typeError
+  match (← w.heap.get)[i]!.kind with
+  | .func c =>
+    r.burn
+    if c.isClass then r.typeError
+    (← w.codes.get)[c.code]!.run c.env this f .undef args
+  | .native id =>
+    r.burn
+    natives[id]!.run σ r this args
+  | .bound g t as => w.call g t (as ++ args)
+  | _ => r.typeError
+
+/-- `new f(args)`, with `target` for `new.target`. -/
+partial def World.construct (w : World σ) (f : Value) (args : Array Value) (target : Value) : M σ Value := do
+  let r := w.with_ w.call w.construct
+  let .obj i := f | r.typeError
+  match (← r.obj i).kind with
+  | .func c =>
+    r.burn
+    unless c.isConstructor do r.typeError
+    let code := (← w.codes.get)[c.code]!
+    if c.isDerived then code.run c.env .none f target args
+    else
+      let proto := match ← r.getName target "prototype" with | .obj p => p | _ => Known.objectProto.at
+      let this ← r.alloc { proto := some proto }
+      w.makeFields c this f
+      match ← code.run c.env this f target args with
+      | .obj j => return .obj j
+      | _ => return this
+  | .native id =>
+    r.burn
+    let some make := natives[id]!.make | r.typeError
+    let v ← make σ r .undef args
+    if !strictEq f target then
+      if let (.obj j, .obj p) := (v, ← r.getName target "prototype") then r.heap.modify fun h => h.modify j fun o => { o with proto := some p }
+    return v
+  | .bound g _ as => w.construct g (as ++ args) (if strictEq f target then g else target)
+  | _ => r.typeError
+
+/-- The fields that a class gives to a new object. -/
+partial def World.makeFields (w : World σ) (c : Closure) (this f : Value) : M σ Unit := do
+  if let some id := c.fields then discard ((← w.codes.get)[id]!.run c.env this f .undef #[])
+
+end
+
+def World.rt (w : World σ) : Rt σ := w.with_ w.call w.construct
+
+/-- What is known where a piece of a script stands. Each scope has a frame when it runs. -/
+structure Scope where
+  slots : Std.HashMap String Nat := {}
+  consts : NameSet := {}
+  /-- It is a function with *this*, whose frame starts with *this*, the function, `new.target` and `arguments`. -/
+  isFunction : Bool := false
+  size : Nat := 0
+
+structure Place (σ : Type) where
+  world : World σ
+  globals : Std.HashMap String Value
+  scopes : List Scope := []
+  strict : Bool := false
+  /-- A function in which `super()` makes *this*. -/
+  isDerived : Bool := false
+
+namespace Place
+
+def find? (p : Place σ) (x : String) : Option (Nat × Nat × Bool) := go p.scopes 0
+where
+  go : List Scope → Nat → Option (Nat × Nat × Bool)
+    | [], _ => none
+    | s :: ss, d => match s.slots[x]? with
+      | some i => some (d, i, s.consts.contains x)
+      | none => go ss (d + 1)
+
+/-- How far out the function is whose *this* counts here. -/
+def functionAt (p : Place σ) : Option Nat := p.scopes.findIdx? (·.isFunction)
+
+def enter (p : Place σ) (names : List String) (consts : List String := []) (isFunction : Bool := false) : Place σ :=
+  let first := if isFunction then 4 else 0
+  let (slots, n) := names.foldl (fun (m, n) x => if m.contains x then (m, n) else (m.insert x n, n + 1)) (({} : Std.HashMap String Nat), first)
+  { p with scopes := { slots, consts := .ofList consts, isFunction, size := n } :: p.scopes }
+
+end Place
+
+def frameOf : Env → Nat → Nat
+  | [], _ => 0
+  | f :: _, 0 => f
+  | _ :: env, d + 1 => frameOf env d
+
+namespace World
+variable (w : World σ)
+
+def read (env : Env) (d i : Nat) : M σ Value := do
+  let fs ← w.frames.get
+  return fs[frameOf env d]![i]!
+
+def write (env : Env) (d i : Nat) (v : Value) : M σ Unit := w.frames.modify fun fs => fs.modify (frameOf env d) fun f => f.set! i v
+
+def push (frame : Array Value) : M σ Nat := w.frames.modifyGet fun fs => (fs.size, fs.push frame)
+
+def addCode (c : FuncCode σ) : M σ Nat := w.codes.modifyGet fun cs => (cs.size, cs.push c)
+
+end World
+
+def constsOf (ss : List Stmt) : List String := ss.flatMap fun
+  | .decl .const ds => slotNames ds
+  | _ => []
+
+mutual
+/-- Whether there is a function or a class somewhere inside. -/
+partial def functionVisit (_ : Unit) : Visit (StateM Bool) where
+  expr e := do functionExpr e; return e
+  stmt s := do functionStmt s; return s
+  stmts ss := do ss.forM functionStmt; return ss
+  target e := do functionExpr e; return e
+partial def functionExpr (e : Expr) : StateM Bool Unit := do
+  match e with
+  | .func _ | .class_ _ => set true
+  | .object ps => if ps.any (· matches .method ..) then set true else discard ((functionVisit ()).inExpr e)
+  | e => unless ← get do discard ((functionVisit ()).inExpr e)
+partial def functionStmt (s : Stmt) : StateM Bool Unit := do
+  match s with
+  | .func _ | .class_ _ => set true
+  | s => unless ← get do discard ((functionVisit ()).inStmt s)
+end
+
+/-- Names that are read from outside a frame: whether the loop around needs a new frame in each round. -/
+def hasFunction (ss : List Stmt) : Bool := ((ss.forM functionStmt).run false).2
+
+/-- A step of a chain with `?.` that found nothing has the value `none`. -/
+def isSkipped : Value → Bool
+  | .none => true
+  | _ => false
+
+mutual
+
+partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
+  let w := p.world
+  let r := w.rt
+  match e with
+  | .name x => match p.find? x with
+    | some (d, i, _) => return fun env => do
+      match ← w.read env d i with
+      | .none => r.fail .referenceErrorProto
+      | v => return v
+    | none => match p.globals[x]? with
+      | some v => return fun _ => return v
+      | none => return fun _ => unknown s!"the global {x}"
+  | .this => match p.functionAt with
+    | some d =>
+      let strict := p.strict
+      return fun env => do
+        match ← w.read env d 0 with
+        | .none => r.fail .referenceErrorProto
+        | .obj i => return .obj i
+        | v => if strict then return v else unknown "this outside of a method"
+    | none => return fun _ => unknown "the global object"
+  | .null => return fun _ => return .null
+  | .bool b => return fun _ => return .bool b
+  | .num x => return fun _ => return .num x
+  | .big n => return fun _ => return .big n
+  | .str s =>
+    let s := Source.toText s
+    return fun _ => return .str s
+  | .regex _ => return fun _ => unknown "a regular expression"
+  | .template ts es =>
+    let ts := ts.map Source.toText
+    let es ← es.mapM (expr p)
+    let first := ts.headD ""
+    let rest := es.zip ts.tail
+    return fun env => do
+      let mut out := first
+      for (e, t) in rest do out := out ++ (← r.toStr (← e env)) ++ t
+      return .str out
+  | .tagged f ts es =>
+    let es ← es.mapM (expr p)
+    let raws := ts.toArray.map fun t => Value.str (Source.toText t)
+    let values ← ts.toArray.mapM fun t => match unescaped true t with
+      | some t => pure (Value.str (Source.toText t))
+      | none => pure .undef
+    let f ← callee p f
+    return fun env => do
+      let (f, this) ← f env
+      let o ← r.array values
+      if let .obj i := o then discard (r.define i (.str "raw") { value := ← r.array raws, enumerable := false })
+      let mut args := #[o]
+      for e in es do args := args.push (← e env)
+      w.call f this args
+  | .array is =>
+    let is ← items p is
+    return fun env => do r.array (← is env)
+  | .object ps => object p ps
+  | .func f => do
+    let (q, x?) := match f.name with
+      | some x => (p.enter [x], some x)
+      | none => (p, none)
+    let make ← closure q f
+    match x? with
+    | none => return fun env => make env .undef
+    | some _ => return fun env => do
+      let env := (← w.push #[.none]) :: env
+      let v ← make env .undef
+      w.write env 0 0 v
+      return v
+  | .class_ c => class_ p c
+  | .unary op e => unary p op e
+  | .update prefixed up t =>
+    let d : Float := if up then 1 else -1
+    let step (v : Value) : M σ (Value × Value) := do
+      match v with
+      | .num x => return (v, .num (x + d))
+      | _ => match ← r.toNumeric v with
+        | .num x => return (.num x, .num (x + d))
+        | .big n => return (.big n, .big (if up then n + 1 else n - 1))
+        | _ => r.typeError
+    match t with
+    | .name x => match p.find? x with
+      | some (d, i, isConst) =>
+        return fun env => do
+          let v ← w.read env d i
+          if let .none := v then r.fail .referenceErrorProto
+          let (old, new) ← step v
+          if isConst then r.typeError
+          w.write env d i new
+          return if prefixed then new else old
+      | none => return fun _ => unknown s!"the global {x}"
+    | t =>
+      let place ← place p t
+      let strict := p.strict
+      return fun env => do
+        let (o, k) ← place env
+        let (old, new) ← step (← r.get o k)
+        r.set o k new strict
+        return if prefixed then new else old
+  | .binary op a b => binary p op a b
+  | .hasPrivate x e =>
+    let e ← expr p e
+    return fun env => do
+      let .obj i ← e env | r.typeError
+      return .bool (← r.getOwn i (.str ("\x00" ++ x))).isSome
+  | .assign none (.target (.name x)) v =>
+    let v ← expr p v
+    match p.find? x with
+    | some (d, i, isConst) => return fun env => do
+      let v ← v env
+      if isConst then r.typeError
+      w.write env d i v
+      return v
+    | none => return fun _ => unknown s!"the global {x}"
+  | .assign none (.target t) v =>
+    let place ← place p t
+    let v ← expr p v
+    let strict := p.strict
+    return fun env => do
+      let (o, k) ← place env
+      let v ← v env
+      r.set o k v strict
+      return v
+  | .assign none t v =>
+    let v ← expr p v
+    let t ← pattern p t
+    return fun env => do
+      let v ← v env
+      t env v
+      return v
+  | .assign (some op) (.target t) v =>
+    let v ← expr p v
+    -- `&&=` and the like assign only when they have to.
+    let next (old : Value) (env : Env) : M σ (Option Value) := do
+      match op with
+      | .and => if truthy old then some <$> v env else return none
+      | .or => if truthy old then return none else some <$> v env
+      | .coalesce => match old with
+        | .undef | .null => some <$> v env
+        | _ => return none
+      | .add => some <$> do r.add old (← v env)
+      | op => some <$> do r.arith op old (← v env)
+    match t with
+    | .name x => match p.find? x with
+      | some (d, i, isConst) => return fun env => do
+        let old ← w.read env d i
+        if let .none := old then r.fail .referenceErrorProto
+        match ← next old env with
+        | some v =>
+          if isConst then r.typeError
+          w.write env d i v
+          return v
+        | none => return old
+      | none => return fun _ => unknown s!"the global {x}"
+    | t =>
+      let place ← place p t
+      let strict := p.strict
+      return fun env => do
+        let (o, k) ← place env
+        let old ← r.get o k
+        match ← next old env with
+        | some v => r.set o k v strict; return v
+        | none => return old
+  | .assign (some _) _ _ => return fun _ => unknown "an assignment to a pattern"
+  | .cond c a b =>
+    let c ← condition p c
+    let a ← expr p a
+    let b ← expr p b
+    return fun env => do if ← c env then a env else b env
+  | .seq [e] => expr p e
+  | .seq es =>
+    let es ← es.mapM (expr p)
+    match es.reverse with
+    | [] => return fun _ => return .undef
+    | last :: before =>
+      let before := before.reverse
+      return fun env => do
+        for e in before do discard (e env)
+        last env
+  | .member .super _ k =>
+    let k ← key p k
+    let some d := p.functionAt | return fun _ => unknown "super"
+    return fun env => do
+      let this ← w.read env d 0
+      let some i ← home w env d | return .undef
+      let k ← k env
+      match ← r.lookup i k with
+      | some q => r.valueOfProperty this q
+      | none => return .undef
+  | .member o opt (.name "length") =>
+    let o ← expr p o
+    return fun env => do
+      match ← o env with
+      | .str s => return .num (sizeOfText s).toFloat
+      | .none => return .none
+      | v =>
+        if opt then
+          if isNullish v then return .none
+        if let some es ← r.elements? v then return .num es.size.toFloat
+        r.get v (.str "length")
+  | .member o opt (.computed k) =>
+    let o ← expr p o
+    let k ← expr p k
+    return fun env => do
+      let o ← o env
+      match o with
+      | .none => return .none
+      | .undef | .null => if opt then return .none else discard (k env); r.typeError
+      | o =>
+        let k ← k env
+        match k, o with
+        | .num x, .obj i =>
+          if let .array es := (← w.heap.get)[i]!.kind then
+            if x ≥ 0 && x < es.size.toFloat && x == x.floor then
+              match es[x.toUInt64.toNat]! with
+              | .none => return .undef
+              | v => return v
+          r.get o (← r.toKey k)
+        | _, _ => r.get o (← r.toKey k)
+  | .member o opt k =>
+    let o ← expr p o
+    let k ← key p k
+    return fun env => do
+      match ← o env with
+      | .none => return .none
+      | .undef => if opt then return .none else r.typeError
+      | .null => if opt then return .none else r.typeError
+      | o => r.get o (← k env)
+  | .call .super _ as =>
+    let as ← items p as
+    let some d := p.functionAt | return fun _ => unknown "super"
+    return fun env => do
+      let f ← w.read env d 1
+      let target ← w.read env d 2
+      let .obj i := f | unknown "super"
+      let some parent := (← r.obj i).proto | r.typeError
+      let args ← as env
+      let this ← w.construct (.obj parent) args target
+      unless isSkipped (← w.read env d 0) do r.fail .referenceErrorProto
+      w.write env d 0 this
+      if let .func c := (← r.obj i).kind then w.makeFields c this f
+      return this
+  | .call (.«import») _ _ => return fun _ => unknown "import"
+  | .call f opt as =>
+    let f ← callee p f
+    let as ← items p as
+    return fun env => do
+      let (f, this) ← f env
+      match f with
+      | .none => return .none
+      | .undef | .null => if opt then return .none else discard (as env); r.typeError
+      | f => w.call f this (← as env)
+  | .new f as =>
+    let f ← expr p f
+    let as ← items p as
+    return fun env => do
+      let f ← f env
+      w.construct f (← as env) f
+  | .chain e =>
+    let e ← expr p e
+    return fun env => do
+      match ← e env with
+      | .none => return .undef
+      | v => return v
+  | .newTarget => match p.functionAt with
+    | some d => return fun env => w.read env d 2
+    | none => return fun _ => unknown "new.target"
+  | .yield _ | .yieldAll _ | .await _ => return fun _ => unknown "a generator"
+  | .importMeta | .super | .import => return fun _ => unknown "a module"
+
+/-- The object in whose prototype `super` looks. -/
+partial def home (w : World σ) (env : Env) (d : Nat) : M σ (Option Nat) := do
+  let .obj i ← w.read env d 1 | return none
+  let .func c := (← w.rt.obj i).kind | return none
+  let .obj h := c.home | return none
+  return (← w.rt.obj h).proto
+
+/-- A condition: whether the value counts as true. -/
+partial def condition (p : Place σ) (e : Expr) : M σ (Env → M σ Bool) := do
+  match e with
+  | .unary .not e =>
+    let c ← condition p e
+    return fun env => return !(← c env)
+  | .binary .lt a b =>
+    let a ← expr p a
+    let b ← expr p b
+    let r := p.world.rt
+    return fun env => do
+      let x ← a env
+      let y ← b env
+      match x, y with
+      | .num x, .num y => return x < y
+      | x, y => return (← r.less x y) == some true
+  | e =>
+    let c ← expr p e
+    return fun env => return truthy (← c env)
+
+/-- What is called, and its *this*. -/
+partial def callee (p : Place σ) (e : Expr) : M σ (Env → M σ (Value × Value)) := do
+  let w := p.world
+  let r := w.rt
+  match e with
+  | .member .super _ _ =>
+    let f ← expr p e
+    let some d := p.functionAt | return fun _ => unknown "super"
+    return fun env => return (← f env, ← w.read env d 0)
+  | .member o opt k =>
+    let o ← expr p o
+    let k ← key p k
+    return fun env => do
+      match ← o env with
+      | .none => return (.none, .undef)
+      | .undef => if opt then return (.none, .undef) else r.typeError
+      | .null => if opt then return (.none, .undef) else r.typeError
+      | o => return (← r.get o (← k env), o)
+  | .chain (.member o opt k) =>
+    let f ← callee p (.member o opt k)
+    return fun env => do
+      match ← f env with
+      | (.none, _) => return (.undef, .undef)
+      | v => return v
+  | .seq [.member o opt k] => callee p (.member o opt k)
+  | .name "eval" => match p.find? "eval" with
+    | some _ => plain
+    | none => return fun _ => unknown "eval"
+  | _ => plain
+where
+  plain : M σ (Env → M σ (Value × Value)) := do
+    let f ← expr p e
+    return fun env => return (← f env, .undef)
+
+partial def key (p : Place σ) (k : Syntax.Key) : M σ (Env → M σ Quick.Key) := do
+  match k with
+  | .name x => return fun _ => return .str x
+  | .computed e =>
+    let e ← expr p e
+    return fun env => do p.world.rt.toKey (← e env)
+  | .hidden x => return fun _ => return .str ("\x00" ++ x)
+
+/-- The object and the key of a place. -/
+partial def place (p : Place σ) (t : Expr) : M σ (Env → M σ (Value × Quick.Key)) := do
+  match t with
+  | .member .super _ _ => return fun _ => unknown "an assignment to super"
+  | .member o _ k =>
+    let o ← expr p o
+    let r := p.world.rt
+    match k with
+    | .hidden x => return fun env => do
+      let v ← o env
+      let .obj i := v | r.typeError
+      -- A private field has to be there.
+      unless (← r.getOwn i (.str ("\x00" ++ x))).isSome do
+        unless (← r.lookup i (.str ("\x00" ++ x))).isSome do r.typeError
+      return (v, .str ("\x00" ++ x))
+    | k =>
+      let k ← key p k
+      return fun env => do
+        let o ← o env
+        let k ← k env
+        if isNullish o then r.typeError
+        return (o, k)
+  | _ => return fun _ => unknown "an assignment to something else"
+
+partial def items (p : Place σ) (is : List Item) : M σ (Env → M σ (Array Value)) := do
+  let r := p.world.rt
+  match is with
+  | [] => return fun _ => return #[]
+  | [.expr a] =>
+    let a ← expr p a
+    return fun env => return #[← a env]
+  | [.expr a, .expr b] =>
+    let a ← expr p a
+    let b ← expr p b
+    return fun env => return #[← a env, ← b env]
+  | is =>
+    let is ← is.mapM fun
+      | .hole => pure (fun (_ : Env) (out : Array Value) => (return out.push .none : M σ (Array Value)))
+      | .expr e => do
+        let e ← expr p e
+        pure fun env out => return out.push (← e env)
+      | .spread e => do
+        let e ← expr p e
+        pure fun env out => return out ++ (← r.listOf (← e env))
+    return fun env => do
+      let mut out := #[]
+      for i in is do out ← i env out
+      return out
+
+partial def object (p : Place σ) (ps : List Syntax.Property) : M σ (Code σ) := do
+  let w := p.world
+  let r := w.rt
+  let isPlain := ps.all fun | .value (.name x) _ => x != "__proto__" && (indexOfName x).isNone | _ => false
+  if isPlain then
+    let es ← ps.mapM fun
+      | .value (.name x) e => do return (Quick.Key.str x, ← expr p e)
+      | _ => do return (.str "", fun _ => return .undef)
+    return fun env => do
+      let mut t : Table := {}
+      for (k, e) in es do t := t.set k { value := ← e env }
+      r.alloc { proto := some Known.objectProto.at, props := t }
+  let ps ← ps.mapM fun
+    | .value (.name "__proto__") e => do
+      let e ← expr p e
+      pure fun (env : Env) (i : Nat) => do
+        match ← e env with
+        | .obj j => r.heap.modify fun h => h.modify i fun o => { o with proto := some j }
+        | .null => r.heap.modify fun h => h.modify i fun o => { o with proto := none }
+        | _ => pure ()
+    | .value k e => do
+      let k ← key p k
+      let e ← expr p e
+      pure fun env i => do
+        let k ← k env
+        discard (r.define i k { value := ← e env })
+    | .method k kind f => do
+      let k ← key p k
+      let f ← closure p f true
+      pure fun env i => do
+        let k ← k env
+        addMethod r i k kind (← f env (.obj i)) true
+    | .spread e => do
+      let e ← expr p e
+      pure fun env i => do
+        let v ← e env
+        if isNullish v then return
+        for x in ← r.enumerableNames v do discard (r.define i (.str x) { value := ← r.getName v x })
+  return fun env => do
+    let o ← r.object []
+    let .obj i := o | return o
+    for q in ps do q env i
+    return o
+
+partial def addMethod (r : Rt σ) (i : Nat) (k : Quick.Key) (kind : MethodKind) (f : Value) (enumerable : Bool) : M σ Unit := do
+  match kind with
+  | .method => discard (r.define i k { value := f, enumerable })
+  | kind =>
+    let old := ((← r.obj i).props.get? k).filter (·.isAccessor)
+    let old := old.getD { isAccessor := true, enumerable }
+    discard (r.define i k (if kind == .get then { old with value := f } else { old with setter := f }))
+
+partial def unary (p : Place σ) (op : UnaryOp) (e : Expr) : M σ (Code σ) := do
+  let r := p.world.rt
+  match op, e with
+  | .typeof, .name x =>
+    if (p.find? x).isNone && !p.globals.contains x then return fun _ => unknown s!"the global {x}"
+    let e ← expr p e
+    return fun env => do let v ← e env; return .str (typeName (← r.isCallable v) v)
+  | .delete, .member o _ k =>
+    let o ← expr p o
+    let k ← key p k
+    let strict := p.strict
+    return fun env => do
+      let o ← o env
+      let k ← k env
+      let .obj i := o | return .bool true
+      let some q ← r.getOwn i k | return .bool true
+      unless q.configurable do if strict then r.typeError else return .bool false
+      r.heap.modify fun h => h.modify i fun o =>
+        match o.kind, k with
+        | .array es, .str s => match indexOfName s with
+          | some n => { o with kind := .array (es.set! n .none) }
+          | none => { o with props := o.props.erase k }
+        | _, _ => { o with props := o.props.erase k }
+      return .bool true
+  | .delete, _ => return fun _ => unknown "delete"
+  | op, e =>
+    let e ← expr p e
+    match op with
+    | .not => return fun env => return .bool !(truthy (← e env))
+    | .void => return fun env => do discard (e env); return .undef
+    | .typeof => return fun env => do let v ← e env; return .str (typeName (← r.isCallable v) v)
+    | .plus => return fun env => do return .num (← r.toNumber (← e env))
+    | .minus => return fun env => do
+      match ← r.toNumeric (← e env) with
+      | .num x => return .num (-x)
+      | .big n => return .big (-n)
+      | _ => r.typeError
+    | _ => return fun env => do
+      match ← r.toNumeric (← e env) with
+      | .num x => return .num (ofInt32 (~~~ toUint32 x))
+      | .big n => return .big (-n - 1)
+      | _ => r.typeError
+
+partial def binary (p : Place σ) (op : BinaryOp) (a b : Expr) : M σ (Code σ) := do
+  let r := p.world.rt
+  let a ← expr p a
+  let b ← expr p b
+  let both (f : Value → Value → M σ Value) : Code σ := fun env => do
+    let x ← a env
+    let y ← b env
+    f x y
+  let numbers (f : Float → Float → Float) : Code σ := both fun x y => match x, y with
+    | .num x, .num y => return .num (f x y)
+    | x, y => r.arith op x y
+  let compare (f : Float → Float → Bool) (swap negated : Bool) : Code σ := both fun x y => match x, y with
+    | .num x, .num y => return .bool (f x y)
+    | x, y => do
+      -- `a>b` is `b<a`, and `a<=b` is not `b<a`, but for NaN.
+      match ← if swap then r.less y x else r.less x y with
+      | none => return .bool false
+      | some v => return .bool (v != negated)
+  return match op with
+  | .add => both fun x y => match x, y with
+    | .num x, .num y => return .num (x + y)
+    | x, y => r.add x y
+  | .sub => numbers (· - ·)
+  | .mul => numbers (· * ·)
+  | .div => numbers (· / ·)
+  | .rem => numbers remainder
+  | .lt => compare (fun x y => x < y) false false
+  | .gt => compare (fun x y => x > y) true false
+  | .le => compare (fun x y => x ≤ y) true true
+  | .ge => compare (fun x y => x ≥ y) false true
+  | .same => both fun x y => return .bool (strictEq x y)
+  | .notSame => both fun x y => return .bool !(strictEq x y)
+  | .eq => both fun x y => return .bool (← r.looseEq x y)
+  | .ne => both fun x y => return .bool !(← r.looseEq x y)
+  | .and => fun env => do let x ← a env; if truthy x then b env else return x
+  | .or => fun env => do let x ← a env; if truthy x then return x else b env
+  | .coalesce => fun env => do match ← a env with
+    | .undef | .null => b env
+    | x => return x
+  | .instanceOf => both fun x y => return .bool (← r.instanceOf x y)
+  | .isIn => both fun x y => do
+    let .obj i := y | r.typeError
+    return .bool (← r.lookup i (← r.toKey x)).isSome
+  | op => both (r.arith op)
+
+/-- What makes a function of the script, with the object that `super` starts from. -/
+partial def closure (p : Place σ) (f : Func) (isMethod : Bool := false) : M σ (Env → Value → M σ Value) := do
+  let w := p.world
+  let id ← w.addCode (← function p f false)
+  let isConstructor := !f.arrow && !isMethod && !f.async && !f.generator
+  return fun env home => w.rt.alloc { proto := some Known.functionProto.at, kind := .func { code := id, env, home, isConstructor } }
+
+/-- The code of a function. -/
+partial def function (p : Place σ) (f : Func) (isDerived : Bool) : M σ (FuncCode σ) := do
+  if f.async || f.generator then return ⟨fun _ _ _ _ _ => unknown "a generator"⟩
+  let w := p.world
+  let r := w.rt
+  let bound := slotNames f.params ++ (f.rest.map patternNames).getD []
+  let lexical := lexicalNames f.body
+  let strict := p.strict || f.body.any fun | .directive t => t.drop 1 |>.dropLast |> (· == Source.ofString "use strict") | _ => false
+  let usesArguments := !f.arrow && occursArguments f
+  let names := bound ++ varNames f.body ++ lexical ++ (if usesArguments then ["arguments"] else [])
+  let q := { p.enter names (constsOf f.body) !f.arrow with strict, isDerived }
+  let scope := q.scopes.headD {}
+  let n := scope.size
+  let slot (x : String) : Nat := scope.slots.getD x 0
+  -- `let` and `const` have no value until they are declared.
+  let frame := lexical.foldl (fun (a : Array Value) x => if bound.contains x then a else a.set! (slot x) .none) (Array.replicate n .undef)
+  let simple := f.params.mapM fun | .slot (.target (.name x)) none => some (slot x) | _ => none
+  let params : Array (Env → Value → M σ Unit) ← match simple with
+    | some _ => pure #[]
+    | none => f.params.toArray.mapM (slotCode q)
+  let simple := simple.map List.toArray
+  let rest ← f.rest.mapM (pattern q)
+  let count := f.params.length
+  let body := f.body.filter fun | .directive _ => false | _ => true
+  let hoisted ← functions q body
+  let isArrow := f.arrow
+  let argumentsAt := slot "arguments"
+  let enter (env : Env) (this self target : Value) (args : Array Value) : M σ Env := do
+    let mut fr := frame
+    unless isArrow do fr := ((fr.set! 0 this).set! 1 self).set! 2 target
+    if let some slots := simple then
+      for h : i in [0:slots.size] do
+        if h' : i < args.size then fr := fr.set! slots[i] (match args[i] with | .none => .undef | v => v)
+    let env := (← w.push fr) :: env
+    if usesArguments then
+      let ps := args.toList.zipIdx.map fun (v, i) => (Quick.Key.str (toString i), ({ value := v } : Quick.Property))
+      let o ← r.alloc { proto := some Known.objectProto.at, props := .ofList (ps ++ [(.str "length", { value := .num args.size.toFloat, enumerable := false }),
+        (.sym 0, { value := ← r.get (.obj Known.arrayProto.at) (.sym 0), enumerable := false })]) }
+      w.write env 0 argumentsAt o
+    for (s, i) in params.zipIdx do s env (arg args i)
+    if let some rest := rest then rest env (← r.array (args.extract count args.size))
+    for h in hoisted do h env
+    return env
+  match body with
+  | [.return_ (some e)] =>
+    let e ← expr q e
+    if isDerived then return ⟨fun _ _ _ _ _ => unknown "a strange constructor"⟩
+    return ⟨fun env this self target args => do e (← enter env this self target args)⟩
+  | body =>
+    let body ← statements q body
+    return ⟨fun env this self target args => do
+      let env ← enter env this self target args
+      let v ← match ← body env with
+        | .ret v => pure v
+        | _ => pure .undef
+      if isDerived then
+        if let .obj _ := v then return v
+        match ← w.read env 0 0 with
+        | .none => r.fail .referenceErrorProto
+        | v => return v
+      return v⟩
+
+/-- Whether a function looks at `arguments`. -/
+partial def occursArguments (f : Func) : Bool :=
+  let (_, scopes) := Resolve.script [.expr (.func { f with arrow := false })] {}
+  scopes.free.contains "arguments"
+
+/-- The functions that a list of statements declares are made before it runs. -/
+partial def functions (p : Place σ) (ss : List Stmt) : M σ (Array (Env → M σ Unit)) := do
+  let mut out : Array (Env → M σ Unit) := #[]
+  for s in ss do
+    if let .func f := s then
+      if let some (d, i, _) := f.name.bind p.find? then
+        let make ← closure p { f with name := none }
+        let act : Env → M σ Unit := fun env => do p.world.write env d i (← make env .undef)
+        out := out.push act
+  return out
+
+/-- Binds or assigns a value to a pattern. -/
+partial def pattern (p : Place σ) (t : Pattern) : M σ (Env → Value → M σ Unit) := do
+  let w := p.world
+  let r := w.rt
+  match t with
+  | .target (.name x) => match p.find? x with
+    | some (d, i, _) => return fun env v => w.write env d i v
+    | none => return fun _ _ => unknown s!"the global {x}"
+  | .target t =>
+    let place ← place p t
+    let strict := p.strict
+    return fun env v => do
+      let (o, k) ← place env
+      r.set o k v strict
+  | .object ps rest =>
+    let ps ← ps.mapM fun | .mk k q init => do return (← key p k, ← slotCode p (.slot q init))
+    let rest ← rest.mapM (pattern p)
+    return fun env v => do
+      if isNullish v then r.typeError
+      let mut seen : Array Quick.Key := #[]
+      for (k, s) in ps do
+        let k ← k env
+        seen := seen.push k
+        s env (← r.get v k)
+      if let some rest := rest then
+        let o ← r.object []
+        if let .obj i := o then
+          for x in ← r.enumerableNames v do
+            unless seen.contains (.str x) do discard (r.define i (.str x) { value := ← r.getName v x })
+        rest env o
+  | .array ps rest =>
+    let ps ← ps.mapM fun
+      | .hole => pure none
+      | s => some <$> slotCode p s
+    let rest ← rest.mapM (pattern p)
+    return fun env v => do
+      match ← r.elements? v with
+      | some es =>
+        for (s, i) in ps.toArray.zipIdx do
+          if let some s := s then s env (readAt es i)
+        if let some rest := rest then rest env (← r.array (Rt.filled (es.extract ps.length es.size)))
+      | none =>
+        let it ← r.iteratorOf v
+        for s in ps do
+          let v := (← r.nextOf it).getD .undef
+          if let some s := s then s env v
+        if let some rest := rest then
+          let mut out := #[]
+          repeat
+            r.burn
+            match ← r.nextOf it with
+            | some v => out := out.push v
+            | none => break
+          rest env (← r.array out)
+
+/-- A pattern with its default. -/
+partial def slotCode (p : Place σ) (s : Slot) : M σ (Env → Value → M σ Unit) := do
+  match s with
+  | .hole => return fun _ _ => return ()
+  | .slot q none => pattern p q
+  | .slot q (some e) =>
+    let q ← pattern p q
+    let e ← expr p e
+    return fun env v => do
+      match v with
+      | .undef | .none => q env (← e env)
+      | v => q env v
+
+partial def class_ (p : Place σ) (c : Class) : M σ (Code σ) := do
+  let p := { p with strict := true }
+  let w := p.world
+  let r := w.rt
+  let inner := c.name.isSome
+  let p := if inner then p.enter c.name.toList else p
+  let parent ← c.extends_.mapM (expr p)
+  let isDerived := c.extends_.isSome
+  let ctor := c.elements.findSome? fun | .method false (.name "constructor") .method f => some f | _ => none
+  let code ← match ctor with
+    | some f => function p f isDerived
+    | none =>
+      if isDerived then
+        -- constructor(...args) { super(...args) }
+        function p { name := none, arrow := false, async := false, generator := false, params := [], rest := some (.target (.name "%args")),
+                     body := [.expr (.call .super false [.spread (.name "%args")])] } true
+      else pure ⟨fun _ _ _ _ _ => return .undef⟩
+  let code ← w.addCode code
+  let methods ← c.elements.filterMapM fun
+    | .method s k kind f => do
+      if (match k with | .name "constructor" => !s | _ => false) then return none
+      let k ← key p k
+      let f ← closure p f true
+      return some fun (env : Env) (proto self : Nat) => do
+        let at_ := if s then self else proto
+        addMethod r at_ (← k env) kind (← f env (.obj at_)) false
+    | _ => return none
+  let fieldsOf (static : Bool) : M σ (Option Nat) := do
+    let parts := c.elements.filter fun
+      | .field s _ _ => s == static
+      | .block _ => static
+      | _ => false
+    if parts.isEmpty then return none
+    let q := p.enter [] [] true
+    let parts ← parts.mapM fun
+      | .field _ k init => do
+        let k ← key q k
+        let init ← init.mapM (expr q)
+        pure fun (env : Env) (this : Value) => do
+          let .obj i := this | r.typeError
+          let v ← match init with | some e => e env | none => pure .undef
+          discard (r.define i (← k env) { value := v })
+      | .block ss => do
+        let q := q.enter (varNames ss ++ lexicalNames ss) (constsOf ss)
+        let n := (q.scopes.headD {}).size
+        let hoisted ← functions q ss
+        let b ← statements q ss
+        pure fun env _ => do
+          let env := (← w.push (Array.replicate n .undef)) :: env
+          for h in hoisted do h env
+          discard (b env)
+      | _ => pure fun _ _ => return ()
+    some <$> w.addCode ⟨fun env this self _ _ => do
+      let env := (← w.push #[this, self, .undef, .undef]) :: env
+      for q in parts do q env this
+      return .undef⟩
+  let fields ← fieldsOf false
+  let statics ← fieldsOf true
+  return fun env => do
+    let env ← if inner then pure ((← w.push #[.none]) :: env) else pure env
+    let (protoParent, self) : Option Nat × Nat ← match parent with
+      | none => pure (some Known.objectProto.at, Known.functionProto.at)
+      | some e => do
+        match ← e env with
+        | .null => pure (none, Known.functionProto.at)
+        | .obj i => do
+          unless ← r.isCallable (.obj i) do r.typeError
+          match ← r.getName (.obj i) "prototype" with
+          | .obj j => pure (some j, i)
+          | .null => pure (none, i)
+          | _ => r.typeError
+        | _ => r.typeError
+    let .obj proto ← r.alloc { proto := protoParent } | unknown "a class"
+    let f ← r.alloc { proto := some self, props := .ofList [(.str "prototype", { value := .obj proto, writable := false, enumerable := false, configurable := false })]
+                      kind := .func { code, env, home := .obj proto, isConstructor := true, isClass := true, isDerived, fields } }
+    let .obj i := f | return f
+    discard (r.define proto (.str "constructor") { value := f, enumerable := false })
+    for m in methods do m env proto i
+    if inner then w.write env 0 0 f
+    if let some id := statics then discard ((← w.codes.get)[id]!.run env f f .undef #[])
+    return f
+
+/-- Statements in a row. -/
+partial def statements (p : Place σ) (ss : List Stmt) : M σ (Act σ) := do
+  let acts ← (ss.filter fun | .func _ | .empty | .directive _ => false | _ => true).mapM (stmt p · [])
+  match acts with
+  | [] => return fun _ => return .normal
+  | [a] => return a
+  | acts => return go acts
+where
+  go : List (Act σ) → Act σ
+    | [], _ => return .normal
+    | a :: as, env => do
+      match ← a env with
+      | .normal => go as env
+      | d => return d
+
+/-- Statements between braces, with variables of their own. -/
+partial def block (p : Place σ) (ss : List Stmt) : M σ (Act σ) := do
+  let names := lexicalNames ss
+  if names.isEmpty then
+    let hoisted ← functions p ss
+    let b ← statements p ss
+    if hoisted.isEmpty then return b
+    return fun env => do
+      for h in hoisted do h env
+      b env
+  let q := p.enter names (constsOf ss)
+  let frame := Array.replicate (q.scopes.headD {}).size Value.none
+  let hoisted ← functions q ss
+  let b ← statements q ss
+  return fun env => do
+    let env := (← p.world.push frame) :: env
+    for h in hoisted do h env
+    b env
+
+partial def declare (p : Place σ) (isVar : Bool) (ds : List Slot) : M σ (Env → M σ Unit) := do
+  let ds ← ds.filterMapM fun
+    | .slot t (some e) => do
+      let t ← pattern p t
+      let e ← expr p e
+      return some fun (env : Env) => do t env (← e env)
+    | .slot t none => do
+      if isVar then return none
+      let t ← pattern p t
+      return some fun env => t env .undef
+    | .hole => return none
+  match ds with
+  | [d] => return d
+  | ds => return fun env => for d in ds do d env
+
+partial def stmt (p : Place σ) (s : Stmt) (labels : List String) : M σ (Act σ) := do
+  let w := p.world
+  let r := w.rt
+  match s with
+  | .expr e =>
+    let e ← expr p e
+    return fun env => do discard (e env); return .normal
+  | .decl kind ds =>
+    let d ← declare p (kind == .var) ds
+    return fun env => do d env; return .normal
+  | .class_ c =>
+    let e ← class_ p c
+    match c.name.bind p.find? with
+    | some (d, i, _) => return fun env => do w.write env d i (← e env); return .normal
+    | none => return fun _ => unknown "a class without a name"
+  | .block ss => block p ss
+  | .func _ | .empty | .directive _ => return fun _ => return .normal
+  | .if_ c a b =>
+    let c ← condition p c
+    let a ← stmt p a []
+    match b with
+    | none => return fun env => do if ← c env then a env else return .normal
+    | some b =>
+      let b ← stmt p b []
+      return fun env => do if ← c env then a env else b env
+  | .for_ start test step body =>
+    let names := match start with
+      | some (.decl .let_ ds) | some (.decl .const ds) => slotNames ds
+      | _ => []
+    if names.isEmpty then
+      let start ← start.mapM (stmt p · [])
+      let loop ← loop p labels test step body (pure ·)
+      return fun env => do
+        if let some s := start then discard (s env)
+        loop env
+    let q := p.enter names (match start with | some (.decl .const _) => names | _ => [])
+    let n := (q.scopes.headD {}).size
+    let start ← start.mapM (stmt q · [])
+    -- A function that is made in the loop keeps the variables of its round.
+    let needsCopy := hasFunction (body :: (test.toList ++ step.toList).map .expr)
+    let next (env : Env) : M σ Env := do
+      match env with
+      | f :: rest => do
+        let fr := (← w.frames.get)[f]!
+        return (← w.push fr) :: rest
+      | [] => return []
+    let loop ← loop q labels test step body (if needsCopy then next else pure)
+    return fun env => do
+      let env := (← w.push (Array.replicate n .none)) :: env
+      if let some s := start then discard (s env)
+      loop env
+  | .while_ c body => loop p labels (some c) none body (pure ·)
+  | .doWhile body c =>
+    let body ← stmt p body []
+    let c ← condition p c
+    return fun env => do
+      repeat
+        r.burn
+        match ← body env with
+        | .normal => pure ()
+        | .brk none => return .normal
+        | .cont none => pure ()
+        | .cont (some l) => unless labels.contains l do return .cont (some l)
+        | d => return d
+        unless ← c env do break
+      return .normal
+  | .forIn start e body =>
+    let (q, bind) ← head p start
+    let e ← expr p e
+    let body ← stmt q body []
+    return fun env => do
+      let v ← e env
+      for x in ← r.inNames v do
+        r.burn
+        -- One that was deleted meanwhile isn't visited.
+        if let .obj i := v then
+          unless (← r.lookup i (.str x)).isSome do continue
+        let env ← bind env (.str x)
+        match ← body env with
+        | .normal | .cont none => pure ()
+        | .brk none => return .normal
+        | .cont (some l) => unless labels.contains l do return .cont (some l)
+        | d => return d
+      return .normal
+  | .forOf false start e body =>
+    let (q, bind) ← head p start
+    let e ← expr p e
+    let body ← stmt q body []
+    let run (env : Env) (v : Value) : M σ (Option Done) := do
+      r.burn
+      let env ← bind env v
+      match ← body env with
+      | .normal | .cont none => return none
+      | .brk none => return some .normal
+      | .cont (some l) => if labels.contains l then return none else return some (.cont (some l))
+      | d => return some d
+    return fun env => do
+      let v ← e env
+      match ← r.elements? v with
+      | some _ =>
+        let .obj i := v | return .normal
+        let mut j := 0
+        repeat
+          let some es ← r.elements? (.obj i) | break
+          if j ≥ es.size then break
+          if let some d ← run env (readAt es j) then return d
+          j := j + 1
+        return .normal
+      | none =>
+        let it ← r.iteratorOf v
+        repeat
+          let some x ← r.nextOf it | break
+          if let some d ← run env x then
+            -- The iterator is told that nobody asks any more.
+            if let .other o _ := it then
+              let f ← r.getName o "return"
+              unless isNullish f do discard (r.call f o #[])
+            return d
+        return .normal
+  | .forOf true .. => return fun _ => unknown "for await"
+  | .return_ none => return fun _ => return .ret .undef
+  | .return_ (some e) =>
+    let e ← expr p e
+    return fun env => return .ret (← e env)
+  | .break_ l => return fun _ => return .brk l
+  | .continue_ l => return fun _ => return .cont l
+  | .throw e =>
+    let e ← expr p e
+    return fun env => do throw (.thrown (← e env))
+  | .try_ body handler finalizer =>
+    let body ← block p body
+    let handler ← handler.mapM fun h => do
+      let names := (h.param.map patternNames).getD []
+      let q := if names.isEmpty then p else p.enter names
+      let bind ← h.param.mapM (pattern q)
+      let n := (q.scopes.headD {}).size
+      let b ← block q h.body
+      pure fun (env : Env) (v : Value) => do
+        let env ← if names.isEmpty then pure env else pure ((← w.push (Array.replicate n .undef)) :: env)
+        if let some bind := bind then bind env v
+        b env
+    let finalizer ← finalizer.mapM (block p)
+    let caught (env : Env) : M σ Done := match handler with
+      | none => body env
+      | some h => tryCatch (body env) fun
+        | .thrown v => h env v
+        | e => throw e
+    match finalizer with
+    | none => return caught
+    | some f => return fun env => do
+      let d ← tryCatch (Except.ok <$> caught env) fun
+        | .thrown v => return .error v
+        | e => throw e
+      match ← f env with
+      | .normal => match d with
+        | .ok d => return d
+        | .error v => throw (.thrown v)
+      | d => return d
+  | .switch e cases =>
+    let e ← expr p e
+    let all := cases.flatMap (·.body)
+    let names := lexicalNames all
+    let q := if names.isEmpty then p else p.enter names (constsOf all)
+    let n := (q.scopes.headD {}).size
+    let hoisted ← functions q all
+    let tests ← cases.mapM fun c => c.test.mapM (expr q)
+    let bodies ← cases.mapM fun c => statements q c.body
+    let default := cases.findIdx? (·.test.isNone)
+    return fun env => do
+      let v ← e env
+      let env ← if names.isEmpty then pure env else pure ((← w.push (Array.replicate n .none)) :: env)
+      for h in hoisted do h env
+      let mut start := default
+      for (t, i) in tests.zipIdx do
+        if let some t := t then
+          if strictEq v (← t env) then
+            start := some i
+            break
+      if let some i := start then
+        for b in bodies.drop i do
+          match ← b env with
+          | .normal => pure ()
+          | .brk none => return .normal
+          | d => return d
+      return .normal
+  | .labelled l s =>
+    let s ← stmt p s (l :: labels)
+    return fun env => do
+      match ← s env with
+      | .brk (some l') => if l' == l then return .normal else return .brk (some l')
+      | d => return d
+  | _ => return fun _ => unknown "a statement"
+
+/-- A loop with a condition at its start. `next` makes the frame of the next round. -/
+partial def loop (p : Place σ) (labels : List String) (test step : Option Expr) (body : Stmt) (next : Env → M σ Env) : M σ (Act σ) := do
+  let r := p.world.rt
+  let test ← test.mapM (condition p)
+  let step ← step.mapM (expr p)
+  let body ← stmt p body []
+  return fun env => do
+    let mut env := env
+    repeat
+      r.burn
+      if let some t := test then unless ← t env do break
+      match ← body env with
+      | .normal | .cont none => pure ()
+      | .brk none => return .normal
+      | .cont (some l) => unless labels.contains l do return .cont (some l)
+      | d => return d
+      env ← next env
+      if let some s := step then discard (s env)
+    return .normal
+
+/-- The start of `for`-`in` and `for`-`of`: where its body stands, and what gives the variables a value. -/
+partial def head (p : Place σ) (start : ForStart) : M σ (Place σ × (Env → Value → M σ Env)) := do
+  match start with
+  | .decl .var t _ | .assign t =>
+    let t ← pattern p t
+    return (p, fun env v => do t env v; return env)
+  | .decl kind t _ =>
+    let names := patternNames t
+    let q := p.enter names (if kind == .const then names else [])
+    let n := (q.scopes.headD {}).size
+    let t ← pattern q t
+    return (q, fun env v => do
+      let env := (← p.world.push (Array.replicate n .none)) :: env
+      t env v
+      return env)
+
+end
+
+end
+
+/-! ## Running -/
+
+/-- How a run ended. -/
+inductive Ending where
+  | normal
+  | threw (what : String)
+  | unknown (why : String)
+  | fuel
+deriving BEq, Repr, Inhabited
+
+structure Report where
+  /-- What was shown, in its order. -/
+  shown : Array String
+  ending : Ending
+  /-- How much was done. -/
+  used : Nat
+deriving Inhabited
+
+/-- The pages that the minifier knows. -/
+inductive Page where
+  | print
+  /-- A page with a button that is clicked so many times. -/
+  | button (clicks : Nat)
+
+/-- What an error says that nobody caught. -/
+def describe {σ : Type} (r : Rt σ) (v : Value) : M σ String := do
+  match v with
+  | .obj i =>
+    match (← r.obj i).kind with
+    | .error known =>
+      let n ← r.toStr (← r.getName v "name")
+      if known then return s!"{n}: {← r.toStr (← r.getName v "message")}" else return s!"{n} of the engine"
+    | _ => unknown "an object that was thrown"
+  | .sym _ => unknown "a Symbol that was thrown"
+  | v => return s!"{typeName false v} {← r.toStr v}"
+
+/-- Runs a script on a page with so much fuel. When `want` says what has to be shown, a run that shows something else stops there. -/
+def run (page : Page) (fuel : Nat) (ss : Script) (want : Option (Array String) := none) : Report :=
+  match runEST (ε := Exc) (α := Report) fun σ => do
+    let (heap, globals) := start
+    let w : World σ := { heap := ← ST.mkRef heap, frames := ← ST.mkRef #[], out := ← ST.mkRef #[], fuel := ← ST.mkRef fuel, symbols := ← ST.mkRef #[], listeners := ← ST.mkRef #[]
+                         jobs := ← ST.mkRef #[], promises := ← ST.mkRef #[], codes := ← ST.mkRef #[], want }
+    let r := w.rt
+    let globals := match page with
+      | .print => globals.insert "print" (globals.getD "%print" .undef)
+      | .button _ => globals.insert "document" (globals.getD "%document" .undef)
+    let attempt (act : M σ Unit) : M σ Ending := tryCatch (do act; return .normal) fun
+      | .thrown v => tryCatch (do return .threw (← describe r v)) fun
+        | .thrown _ => return .unknown "an error of an error"
+        | .unknown why => return .unknown why
+        | .fuel => return .fuel
+      | .unknown why => return .unknown why
+      | .fuel => return .fuel
+    let ending ← attempt do
+      let names := varNames ss ++ lexicalNames ss
+      let p := { ({ world := w, globals } : Place σ).enter names (constsOf ss) with strict := ss.any fun | .directive t => t.drop 1 |>.dropLast |> (· == Source.ofString "use strict") | _ => false }
+      let scope := p.scopes.headD {}
+      let frame := (lexicalNames ss).foldl (fun (a : Array Value) x => a.set! (scope.slots.getD x 0) .none) (Array.replicate scope.size .undef)
+      let hoisted ← functions p ss
+      let body ← statements p ss
+      let env : Env := [← w.push frame]
+      for h in hoisted do h env
+      discard (body env)
+    let mut ending := ending
+    if let .button clicks := page then
+      if let .threw what := ending then r.append s!"\x00error {what}"; ending := .normal
+      let button := globals.getD "%button" .undef
+      for _ in [0:clicks] do
+        unless ending == .normal do break
+        r.append "\x00click"
+        for f in ← w.listeners.get do
+          match ← attempt (discard (r.call f button #[])) with
+          | .threw what => r.append s!"\x00error {what}"
+          | .normal => pure ()
+          | e => ending := e; break
+    return { shown := ← w.out.get, ending, used := fuel - (← w.fuel.get) }
+  with
+  | .ok r => r
+  | .error _ => { shown := #[], ending := .unknown "nothing", used := 0 }
+
+/-- Whether two runs are known to the end and show the same. -/
+def Report.same (a b : Report) : Bool :=
+  a.ending == b.ending && (match a.ending with | .normal | .threw _ => true | _ => false) && a.shown == b.shown
+
+end Minify.Search.Quick

@@ -8,7 +8,7 @@ A JavaScript minifier written in Lean. The goal is an output smaller than that o
 
 ### Scripts that end
 
-Scripts that run from start to end and take nothing from outside. `minify` runs the script in lean-web's machine, once with the answers of each of three engines (V8, SpiderMonkey, JavaScriptCore), tries shorter scripts, runs those too, and keeps the shortest one that shows the same. How a shorter script was found doesn't matter, so the search needs no proof.
+Scripts that run from start to end and take nothing from outside. `minify` runs the script in lean-web's machine, once with the answers of each of three engines (V8, SpiderMonkey, JavaScriptCore), looks for shorter scripts, runs those too, and keeps the shortest one that shows the same. How a shorter script was found doesn't matter, so the search needs no proof.
 
 `theorem Minify.minify_correct` says that the output prints the same and throws the same, in the same order, **on the page of `Minify.Page`**: ECMA-262 with Annex B and a function `print`, in lean-web's model of each engine. It rests on `propext`, `Quot.sound` and `Classical.choice`.
 
@@ -16,9 +16,28 @@ Sizes in bytes of the programs in `tests/samples`:
 
 - `shop.js`, 1,309: here 53, Terser 723, esbuild 740, UglifyJS 745. Closure Compiler doesn't read its private field.
 - `shop-without-private.js`, 1,284: here 53, Closure Compiler (advanced) 514, UglifyJS 691, Terser 696, esbuild 713.
-- `list.js`, 1,409: here 375, Closure Compiler (advanced) 485, UglifyJS 595, Terser 644, esbuild 667.
+- `list.js`, 1,409: here 335, Closure Compiler (advanced) 485, UglifyJS 595, Terser 644, esbuild 651.
 
 The 53 bytes are what the program prints: it has no input, so its answers are known. That can't be done for a program that has one.
+
+The programs in `tests/shapes` have other shapes. The best of the other four minifiers is next to ours. "Printed" means that our output only prints the answers:
+
+| | input | here | best of the others |
+|---|---|---|---|
+| `account.js`, closures and errors | 1,696 | 256, printed | 767 |
+| `calculator.js`, a parser | 2,476 | 225, printed | 986 |
+| `checksum.js`, CRC-32 and Adler-32 | 1,309 | 280, printed | 542 |
+| `figures.js`, classes that inherit | 1,320 | 294, printed | 657 |
+| `hanoi.js`, recursion | 733 | 304 | 320 |
+| `life.js`, a cellular automaton | 1,160 | 371 | 464 |
+| `matrix.js`, loops and callbacks | 1,334 | 375 | 470 |
+| `paths.js`, Maps and Sets | 1,647 | 290, printed | 765 |
+| `primes.js`, a sieve | 786 | 251 | 257 |
+| `promises.js`, async functions | 999 | 484 | 505 |
+| `streams.js`, generators | 757 | 66, printed | 285 |
+| `todo.js`, a reducer | 1,571 | 775 | 865 |
+| `tree.js`, constructors and prototypes | 1,465 | 192, printed | 694 |
+| `words.js`, counting and sorting | 964 | 294, printed | 396 |
 
 ### A page that never ends
 
@@ -28,10 +47,17 @@ It works like a proof by induction. A page that waits for its visitor is in some
 
 The states of a counter never come back: its count is another one after each click. So a state can have unknowns in it, and "the count is some number" is one state. One click from there is run with the number unknown. Both scripts have to show the same text of it, and to come to the same state again, with the count plus 1. Then that is so for every number.
 
-- `tests/click/toggle.js`, a switch that is on or off, 353 bytes: here 126, Terser and UglifyJS 138, Closure Compiler (advanced) 144, esbuild 149.
-- `tests/click/counter.js`, a button that counts its clicks, 355 bytes: here 132, Terser, UglifyJS and Closure Compiler (advanced) 146, esbuild 158.
+- `tests/click/toggle.js`, a switch that is on or off, 353 bytes: here 111, esbuild 136, Terser and UglifyJS 138, Closure Compiler (advanced) 144.
+- `tests/click/counter.js`, a button that counts its clicks, 355 bytes: here 121, esbuild 145, Terser, UglifyJS and Closure Compiler (advanced) 146.
+- `tests/click/shapes` has more: `traffic.js` here 144, best other 162; `three-steps.js` 148 and 167; `two-listeners.js` 167 and 189. **`store.js` comes out as it is, 783, where UglifyJS makes 324**: it calls functions with parameters, which the certificate can't follow yet.
+
+The switch comes out as `var t=document.getElementById("button"),e;t.addEventListener("click",e=()=>t.textContent=(e=!e)?"On":"Off"),e()`. The first call of `e` turns the function that is in `e` into `false`, and from then on it is the state of the switch.
 
 The check says yes to the outputs of all four other minifiers, too.
+
+### How short scripts are found
+
+The search works on a typed tree of the script. It brings that into a simple form first: a list of variables for each function, sequences and `?:` instead of statements, arrow functions, everything that is used once in the place of its use. Then it changes one thing after the other, mostly things that no other minifier would dare to change: it leaves out a part, puts a constant or a part in the place of a whole, makes one of two variables or of two functions. Nearly all of these are wrong. A quick evaluator, which is written for this and not proved to be right, throws those out within a fraction of a millisecond each. What is left at the end has to pass the check.
 
 The page is written by hand and knows `document.getElementById("button")`, `addEventListener("click", …)` and `textContent = …`. `lake exe minify-check click tests/click/counter.js tests/click/counter/*.js` compares the counter with four scripts that are the same and with six that are not, one of which shows its difference after 9007199254740991 clicks. `tests/click/toggle` has the same for the switch.
 

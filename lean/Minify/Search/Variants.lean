@@ -1,0 +1,434 @@
+import Minify.Search.Simplify
+
+/-!
+# Other scripts near a script
+
+Bold changes (spec 040 FR4): a part is left out, or one of its own parts or a constant takes its place, a function of the standard is exchanged for a shorter one, two variables become
+one. Most of these change what a script does. The search throws those out with the quick evaluator, and the check decides about the rest.
+-/
+
+namespace Minify.Search
+
+open Minify.Syntax
+
+/-- A thing, and others that can stand in its place, each with one change. -/
+structure Vary (α : Type) where
+  this : α
+  others : List α := []
+
+instance : Applicative Vary where
+  pure a := ⟨a, []⟩
+  map f a := ⟨f a.this, a.others.map f⟩
+  seq f a := let a := a (); ⟨f.this a.this, f.others.map (· a.this) ++ a.others.map f.this⟩
+
+instance {α : Type} [Inhabited α] : Inhabited (Vary α) := ⟨⟨default, []⟩⟩
+
+mutual
+partial def mapVisit (f : Expr → Expr) : Visit Id where
+  expr := mapExpr f
+  stmt s := (mapVisit f).inStmt s
+  stmts ss := ss.map (mapVisit f).inStmt
+  target
+    | .name x => .name x
+    | e => (mapVisit f).inExpr e
+partial def mapExpr (f : Expr → Expr) (e : Expr) : Expr := f ((mapVisit f).inExpr e)
+end
+
+/-- A script with every expression changed, those inside of others first. -/
+def mapped (f : Expr → Expr) (ss : Script) : Script := ss.map (mapVisit f).inStmt
+
+mutual
+partial def gatherVisit {α : Type} (f : Expr → List α) : Visit (StateM (Array α)) where
+  expr := gatherExpr f
+  stmt s := (gatherVisit f).inStmt s
+  stmts ss := ss.mapM (gatherVisit f).inStmt
+  target
+    | .name x => pure (.name x)
+    | e => (gatherVisit f).inExpr e
+partial def gatherExpr {α : Type} (f : Expr → List α) (e : Expr) : StateM (Array α) Expr := do
+  modify (· ++ (f e).toArray)
+  (gatherVisit f).inExpr e
+end
+
+/-- What is found in all expressions of a script. -/
+def gathered {α : Type} (f : Expr → List α) (ss : Script) : Array α := ((ss.forM fun s => discard ((gatherVisit f).inStmt s)).run #[]).2
+
+mutual
+partial def readsVisit (x : String) (by_ : Nat → Option Expr) : Visit (StateM Nat) where
+  expr := readsExpr x by_
+  stmt s := (readsVisit x by_).inStmt s
+  stmts ss := ss.mapM (readsVisit x by_).inStmt
+  target
+    | .name y => pure (.name y)
+    | e => (readsVisit x by_).inExpr e
+partial def readsExpr (x : String) (by_ : Nat → Option Expr) (e : Expr) : StateM Nat Expr := do
+  match e with
+  | .name y =>
+    if x != y then return e
+    let n ← modifyGet fun n => (n, n + 1)
+    return (by_ n).getD e
+  | e => (readsVisit x by_).inExpr e
+end
+
+/-- An expression with another one where a variable is read last, by the order of evaluation. -/
+def atLastRead (x : String) (by_ e : Expr) : Option Expr :=
+  let n := ((readsExpr x (fun _ => none) e).run 0).2
+  if n == 0 then none else some ((readsExpr x (fun i => if i + 1 == n then some by_ else none) e).run 0).1
+
+/-- A list without one of its elements, for each. -/
+def without {α : Type} (as : List α) : List (List α) := (List.range as.length).map fun i => as.eraseIdx i
+
+/-- A list with one element changed, in all given ways. -/
+def changing {α : Type} (f : α → List α) (as : List α) : List (List α) :=
+  as.zipIdx.flatMap fun (a, i) => (f a).map fun b => as.set i b
+
+def zero : Expr := .num 0
+def one : Expr := .num 1
+
+/-- Numbers that could stand for one. -/
+def otherNumbers (x : Float) : List Expr :=
+  let small := [0, 1, 2, x - 1, x + 1].filter fun y => y != x && y ≥ 0
+  let signed := if x ≥ 2147483648 && x < 4294967296 then [negative (x - 4294967296)] else []
+  -- A power of two, and one less.
+  let powers := if x ≥ 1024 && x == x.floor && x < 1e300 then
+      (let k := x.log2.round
+       if Float.pow 2 k == x then [Expr.binary .exp (.num 2) (.num k)] else if Float.pow 2 (x + 1).log2.round == x + 1 then [.binary .sub (.binary .exp (.num 2) (.num (x + 1).log2.round)) one] else [])
+    else []
+  powers ++ signed ++ small.map negative ++ (if x == 1 then [.unary .minus one] else [])
+
+/-- The expressions that an expression is made of. -/
+def childrenOf (e : Expr) : List Expr :=
+  let note : Visit (StateM (List Expr)) := { expr := fun e => do modify (e :: ·); return e, stmt := pure, stmts := pure, target := pure }
+  ((note.inExpr e).run []).2.reverse
+
+/-- Methods, each with a shorter one that often does the same. -/
+def shorterMethods : List (String × List String) := [
+  ("forEach", ["map"]), ("substring", ["slice"]), ("substr", ["slice"]), ("trimStart", ["trim"]), ("trimEnd", ["trim"]), ("lastIndexOf", ["indexOf"]), ("findLast", ["find"]),
+  ("findIndex", ["find"]), ("replaceAll", ["replace"]), ("filter", ["map", "find"]), ("unshift", ["push"]), ("every", ["map"]), ("some", ["find", "map"]), ("concat", ["push"]),
+  ("toString", ["at"]), ("entries", ["keys"]), ("reduce", ["map"]), ("charCodeAt", ["at"]), ("startsWith", ["includes"]), ("endsWith", ["includes"])]
+
+/-- Calls of the standard that are shorter as something else. -/
+def otherCalls (f : Expr) (as : List Item) : List Expr :=
+  match f, as with
+  | .member (.name "Math") _ (.name "floor"), [.expr a] => [.unary .bitNot (.unary .bitNot a), .binary .bitOr a zero]
+  | .member (.name "Math") _ (.name "trunc"), [.expr a] => [.unary .bitNot (.unary .bitNot a), .binary .bitOr a zero]
+  | .member (.name "Math") _ (.name "pow"), [.expr a, .expr b] => [.binary .exp a b]
+  | .member (.name "Math") _ (.name "sqrt"), [.expr a] => [.binary .exp a (.num 0.5)]
+  | .member (.name "Math") _ (.name "max"), [.expr a, .expr b] => [.cond (.binary .gt a b) a b]
+  | .member (.name "Math") _ (.name "min"), [.expr a, .expr b] => [.cond (.binary .lt a b) a b]
+  | .name "String", [.expr a] => [.template [[], []] [a], .binary .add a (.str [])]
+  | .name "Number", [.expr a] | .name "parseInt", .expr a :: _ | .name "parseFloat", [.expr a] => [.unary .plus a]
+  | .name "Boolean", [.expr a] => [.unary .not (.unary .not a)]
+  | .member (.name "Array") _ (.name "from"), [.expr a] => [.array [.spread a]]
+  | .member (.name "Array") _ (.name "from"), [.expr a, .expr g] => [.call (.member (.array [.spread a]) false (.name "map")) false [.expr g]]
+  | .member (.name "Object") _ (.name "assign"), .expr (.object ps) :: as =>
+    [.object (ps ++ as.filterMap fun | .expr e => some (.spread e) | _ => none)]
+  | .member a _ (.name "slice"), [] => [.array [.spread a]]
+  | .member a _ (.name "concat"), as => [.array (.spread a :: as.map fun | .expr e => .spread e | i => i), .array (.spread a :: as)]
+  | .member a _ (.name "charAt"), [.expr i] => [.member a false (.computed i)]
+  | .member a _ (.name "push"), [.expr x] => [.assign none (.target (.member a false (.computed (.member a false (.name "length"))))) x]
+  | .member a _ (.name "hasOwnProperty"), [.expr k] => [.binary .isIn k a]
+  | .member a _ (.name "join"), [.expr (.str [0x2C])] => [.call (.member a false (.name "join")) false [], .binary .add a (.str [])]
+  | .member a _ (.name "has"), as => [.call (.member a false (.name "get")) false as]
+  | .member a _ (.name "indexOf"), as => [.call (.member a false (.name "includes")) false as]
+  | .member a _ (.name "toString"), [] => [.binary .add a (.str [])]
+  | .member a _ (.name "split"), [.expr (.str [])] => [.array [.spread a]]
+  | _, _ => []
+
+def arrowOf (params : List Slot) (e : Expr) : Func := { name := none, arrow := true, async := false, generator := false, params, rest := none, body := [.return_ (some e)] }
+
+/-- What can stand for an expression. -/
+def otherExprs (e : Expr) : List Expr :=
+  let parts := childrenOf e
+  let simple : List Expr := match e with
+    | .name _ | .num _ | .null | .bool _ => []
+    | _ => [zero]
+  let own : List Expr := match e with
+    | .num x => otherNumbers x
+    | .null => [zero, .undefined]
+    | .bool b => [if b then one else zero]
+    | .str s => if s.isEmpty then [zero] else [.str []]
+    | .name _ => [zero, one]
+    | .this => [zero]
+    | .template ts es => (List.range es.length).map (fun i => .template (ts.eraseIdx i) (es.eraseIdx i)) ++ (List.range es.length).map (fun i => .template (ts.eraseIdx (i + 1)) (es.eraseIdx i)) ++
+        (if (ts.any fun t => !t.isEmpty) then (ts.zipIdx.filter fun p => !p.1.isEmpty).map (fun (_, i) => .template (ts.set i []) es) else [])
+    | .array is => (without is).map .array
+    | .object ps => (without ps).map .object
+    | .call f opt as =>
+      (match f with | .member o _ _ => [o] | _ => []) ++ (without as).map (.call f opt ·) ++ otherCalls f as ++
+        (match f with
+          | .member o opt' (.name m) => ((shorterMethods.find? (·.1 == m)).map fun p => p.2.map fun m' => Expr.call (.member o opt' (.name m')) opt as).getD []
+          | _ => []) ++
+        -- A list of values can be given as one.
+        (match as with | [.spread a] => [.call f opt [.expr a]] | _ => [])
+    | .new f as => (without as).map (.new f ·) ++ [.call f false as]
+    | .unary .not a => [a]
+    | .unary .minus (.num x) => [.num x, .unary .minus one, zero, one]
+    | .binary op a b =>
+      (match op with
+        | .same => [.binary .eq a b, .unary .not (.binary .sub a b), .unary .not a, .unary .not b]
+        | .eq => [.unary .not (.binary .sub a b), .unary .not a, .binary .lt a b, .binary .gt a b]
+        | .notSame | .ne => [.binary .sub a b, .binary .ne a b, .binary .lt a b, .binary .gt a b]
+        | .le => [.binary .lt a b, .binary .sub b a]
+        | .ge => [.binary .gt a b, .unary .bitNot a, .binary .sub a b]
+        | .lt => [.binary .sub a b, .binary .gt b a, .binary .le a b]
+        | .gt => [.binary .sub a b, .binary .lt b a, .binary .ge a b]
+        | .and => [.binary .bitAnd a b, .binary .mul a b, .binary .lt a b]
+        | .or => [.binary .bitOr a b, .binary .add a b, .binary .coalesce a b]
+        | .coalesce => [.binary .or a b]
+        | .add => [.binary .sub a b]
+        | .sub => [.binary .lt a b]
+        | .div => [.binary .mul a b]
+        | .shr => [.binary .sar a b]
+        | .rem => [.binary .bitAnd a (match b with | .num x => .num (x - 1) | b => b)]
+        | _ => [])
+    | .cond c a b => [.binary .and c a, .binary .or c b, .cond c b a] ++ (if b matches .num _ then [.binary .mul c a] else [])
+    | .seq es => (without es).map seqOf ++ (List.range es.length).filterMap fun i =>
+      -- `f(x),x++` is `f(x++)`, and `a,f()` is `f(a)`.
+      match (es[i]? : Option Expr), (es[i + 1]? : Option Expr) with
+      | some a, some (.update _ up (.name x)) => (atLastRead x (.update false up (.name x)) a).map fun a => seqOf (es.take i ++ [a] ++ es.drop (i + 2))
+      | some a, some (.call f false []) => some (seqOf (es.take i ++ [.call f false [.expr a]] ++ es.drop (i + 2)))
+      | _, _ => none
+    | .assign op t v =>
+      (match op with
+        | some .add => [.assign none t v, .assign (some .sub) t v]
+        | some _ => [.assign none t v]
+        | none => []) ++ (match t with
+        | .object ps rest => (without ps).map fun ps => .assign op (.object ps rest) v
+        | .array ps rest => (without ps).map fun ps => .assign op (.array ps rest) v
+        | _ => [])
+    | .update p up t => [.update (!p) up t, t]
+    | .member o _ (.name "length") => [o]
+    | .member o opt k => if opt then [.member o false k] else []
+    | .chain e => [e]
+    | .func f =>
+      (without f.params).map (fun ps => .func { f with params := ps }) ++ (if f.body.isEmpty then [] else [.func { f with body := [] }]) ++
+        -- `x=>f(x)` is `f`.
+        (match f.params, f.body with
+          | [.slot (.target (.name x)) none], [.return_ (some (.call g false [.expr (.name y)]))] => if x == y then [g] else []
+          | _, _ => [])
+    | .class_ c => (without c.elements).map (fun es => .class_ { c with elements := es }) ++ (if c.extends_.isSome then [.class_ { c with extends_ := none }] else [])
+    | _ => []
+  let children := parts.filter fun p => p != zero
+  simple ++ children ++ own
+
+/-- What can stand for a statement, as lists of statements. -/
+def otherStmts (s : Stmt) : List (List Stmt) :=
+  [[]] ++ match s with
+  | .if_ c a b =>
+    [[a]] ++ (b.map fun b => [b]).toList ++ [[.expr c]] ++ (if b.isSome then [[.if_ c a none]] else [])
+  | .for_ start test step body =>
+    [start.toList ++ [body]] ++ (if step.isSome then [[.for_ start test none body]] else []) ++ (if test.isSome then [[.for_ start none step body]] else []) ++
+      (if start.isSome then [[.for_ none test step body]] else []) ++
+      -- The step at the last use of what it changes.
+      (match step, body with
+        | some (.update _ up (.name x)), .expr e => ((atLastRead x (.update false up (.name x)) e).map fun e => [Stmt.for_ start test none (.expr e)]).toList
+        | _, _ => []) ++
+      -- Through the elements instead of their places.
+      (match start, test, step with
+        | some (.expr (.assign none (.target (.name i)) (.num 0))), some (.binary .lt (.name i') (.member a false (.name "length"))), some (.update _ true (.name i'')) =>
+          if i == i' && i == i'' then
+            let inside : Visit Id := mapVisit fun e => if e == .member a false (.computed (.name i)) then .name i else e
+            [[.forOf false (.assign (.target (.name i))) a (inside.inStmt body)]]
+          else []
+        | _, _, _ => []) ++
+      (match step, start with
+        | some (.update _ up (.name x)), some (.expr (.assign none (.target (.name y)) v)) =>
+          if x == y && up then
+            -- The other way round, from the end to zero.
+            (match test with
+              | some (.binary .lt (.name z) n) => if z == x then [[.for_ (some (.expr (.assign none (.target (.name x)) n))) (some (.update false false (.name x))) none body]] else []
+              | _ => [])
+          else if x == y && !up then
+            (match v with
+              | .binary .sub v' (.num 1) => [[.for_ (some (.expr (.assign none (.target (.name x)) v'))) (some (.update false false (.name x))) none body]]
+              | _ => [])
+          else []
+        | _, _ => [])
+  | .forOf false (.assign p) a (.expr e) => [[.expr e], [.expr (.call (.member a false (.name "map")) false [.expr (.func (arrowOf [.slot p none] e))])]]
+  | .forIn _ _ body | .forOf _ _ _ body | .while_ _ body | .doWhile body _ | .labelled _ body => [[body]]
+  | .block ss => [ss]
+  | .return_ (some e) => [[.return_ none], [.expr e]]
+  | .throw e => [[.expr e]]
+  | .try_ b h f => [b, b ++ f.getD []] ++ (h.map fun h => h.body).toList ++ (h.map fun h => [Stmt.try_ b (some { h with body := [] }) f]).toList ++
+      (if f.isSome && h.isSome then [[.try_ b h none]] else []) ++ (h.bind fun h => h.param.map fun _ => [Stmt.try_ b (some { h with param := none }) f]).toList
+  | .switch e cs => (without cs).map (fun cs => [.switch e cs]) ++ cs.map (·.body.filter fun | .break_ none => false | _ => true)
+  | .class_ c => (without c.elements).map fun es => [.class_ { c with elements := es }]
+  | .func f => (without f.params).map fun ps => [.func { f with params := ps }]
+  | .decl kind ds => (without ds).map fun ds => if ds.isEmpty then [] else [.decl kind ds]
+  | _ => []
+
+mutual
+partial def varyVisit (_ : Unit) : Visit Vary where
+  expr := varyExpr
+  stmt s := ⟨s, (varyStmt s).map fun ss => match ss with | [s] => s | ss => .block ss⟩
+  stmts := varyStmts
+  target
+    | .name x => ⟨.name x, []⟩
+    | e => (varyVisit ()).inExpr e
+
+/-- An expression with one change in it, in all ways. -/
+partial def varyExpr (e : Expr) : Vary Expr := ⟨e, otherExprs e ++ ((varyVisit ()).inExpr e).others⟩
+
+partial def varyStmt (s : Stmt) : List (List Stmt) := otherStmts s ++ ((varyVisit ()).inStmt s).others.map fun s => [s]
+
+partial def varyStmts (ss : List Stmt) : Vary (List Stmt) :=
+  ⟨ss, ss.zipIdx.flatMap fun (s, i) => (varyStmt s).map fun new => ss.take i ++ new ++ ss.drop (i + 1)⟩
+end
+
+/-! ## Changes in more than one place -/
+
+/-- The variables that get a value once, each with that value. -/
+def constantsIn (c : Ctx) (ss : Script) : List (String × Expr) :=
+  ((ss.forM settingStmt).run #[]).2.toList.filter fun (x, _) => c.usage.isConst x && c.usage.writesOf x == 1
+
+/-- The values that a variable gets. -/
+def settingsOf (x : String) (ss : Script) : List Expr := (((ss.forM settingStmt).run #[]).2.toList.filter (·.1 == x)).map (·.2)
+
+mutual
+/-- Another variable for one, wherever it stands. -/
+partial def mergeVisit (x y : String) : Visit Id where
+  expr := mergeExpr x y
+  stmt := mergeStmt x y
+  stmts ss := ss.map (mergeStmt x y)
+  target := mergeExpr x y
+partial def mergeExpr (x y : String) (e : Expr) : Expr :=
+  match e with
+  | .name z => if z == x then .name y else e
+  | e => (mergeVisit x y).inExpr e
+partial def mergeStmt (x y : String) (s : Stmt) : Stmt :=
+  match s with
+  | .func f => .func { (mergeVisit x y).func f with name := f.name.map fun z => if z == x then y else z }
+  | .class_ c => .class_ { (mergeVisit x y).class_ c with name := c.name.map fun z => if z == x then y else z }
+  | s => (mergeVisit x y).inStmt s
+end
+
+/-- The names that each scope binds. -/
+def groupsOf (scopes : Scopes) : List (List String) := Id.run do
+  let mut m : Std.HashMap Nat (List String) := {}
+  for x in scopes.order do
+    if let some v := scopes.variables[x]? then m := m.insert v.scope (m.getD v.scope [] ++ [x])
+  return m.toList.map (·.2)
+
+def isConstant (v : Expr) : Bool := match v with
+  | .num _ | .bool _ | .str _ | .null | .unary .minus (.num _) | .unary .not (.num _) => true
+  | v => isUndefined v
+
+/-- Other values that a variable could start with. -/
+def otherStarts (v : Expr) : List Expr := match v with
+  | .num x => [negative (x - 1), negative (x + 1), zero, one, .num 2, .unary .minus one].filter (· != v)
+  | .bool b => [if b then zero else one]
+  | .unary .not (.num x) => [if x == 0 then zero else one]
+  | _ => [zero, one]
+
+/-- A function that ends with a call of another one becomes that one, which does first what the function did before the call, or does it last. Then the first call of the other one
+starts one step too early, so other first values of the variables are tried. -/
+def rotations (c : Ctx) (ss : Script) : List Script :=
+  let fs := (constantsIn c ss).filterMap fun (x, v) => match v with | .func f => some (x, f) | _ => none
+  (gathered (fun | .func g => [g] | _ => []) ss).toList.flatMap fun g =>
+    let (before, last) := match g.body with
+      | [.return_ (some e)] | [.expr e] => splitLast (partsOf e)
+      | _ => ([], zero)
+    match last with
+    | .call (.name f) false [] =>
+      if before.isEmpty then [] else
+      match fs.find? (·.1 == f) with
+      | none => []
+      | some (_, h) =>
+        if h == g then [] else
+        let own := match h.body with
+          | [.return_ (some b)] | [.expr b] => some (partsOf b)
+          | _ => none
+        match own with
+        | none => []
+        | some own =>
+          let put (es : List Expr) : Script := mapped (fun e => match e with
+            | .func g' => if g' == g then .name f else e
+            | .assign none (.target (.name f')) (.func _) => if f' == f then .assign none (.target (.name f)) (.func { h with body := [.return_ (some (seqOf es))] }) else e
+            | e => e) ss
+          let first := put (before ++ own)
+          let written := (before.flatMap fun e => (effectOf e).writes).eraseDups
+          let starts := written.filterMap fun x => ((settingsOf x ss).find? isConstant).map fun v => (x, v)
+          let withStarts := starts.foldl (fun (all : List Script) (x, v) => all ++ all.flatMap fun ss => (otherStarts v).map fun w =>
+            mapped (fun e => if e == .assign none (.target (.name x)) v then .assign none (.target (.name x)) w else e) ss) [first]
+          put (own ++ before) :: withStarts
+    | _ => []
+
+/-- A function without one of its parameters, and its calls without that argument. Where every call gives the same, the function knows it. -/
+def parameterless (c : Ctx) (ss : Script) : List Script :=
+  (constantsIn c ss).flatMap fun (x, v) => match v with
+    | .func f =>
+      if c.called[x]?.isNone then [] else
+      (List.range f.params.length).flatMap fun i =>
+        let given := (gathered (fun | .call (.name g) _ as => if g == x then [as[i]?] else [] | _ => []) ss).toList
+        let p := match f.params[i]? with | some (.slot (.target (.name p)) _) => p | _ => ""
+        let others := given.filter fun | some (.expr (.name q)) => q != p | _ => true
+        let known := match others with
+          | some (.expr a) :: rest => if rest.all (· == some (.expr a)) && isTimeless c.usage a then some a else none
+          | _ => none
+        let body := match known with
+          | some a => f.body.map (substStmt fun y => if y == p then some a else none)
+          | none => if occursIn p f.body > 0 then .decl .var [.slot (.target (.name p)) none] :: f.body else f.body
+        [mapped (fun e => match e with
+          | .call (.name g) opt as => if g == x then .call (.name g) opt (as.eraseIdx i) else e
+          | .assign none (.target (.name g)) (.func h) => if g == x then .assign none (.target (.name g)) (.func { h with params := h.params.eraseIdx i, body }) else e
+          | e => e) ss]
+    | _ => []
+
+/-- A variable with its value in every place where it is read. -/
+def spread (c : Ctx) (ss : Script) : List Script :=
+  (constantsIn c ss).filterMap fun (x, v) =>
+    let n := c.usage.readsOf x
+    if n == 0 || occurs x v > 0 || n * lengthOf v > 400 then none
+    else some (mapped (fun e => match e with
+      | .name y => if y == x then v else e
+      | e => e) ss)
+
+/-- Two variables of one function as one. -/
+def mergedVariables (ss : Script) (scopes : Scopes) : List Script :=
+  (groupsOf scopes).flatMap fun xs => xs.flatMap fun x => xs.filterMap fun y => if x == y then none else some (ss.map (mergeStmt x y))
+
+/-- What stands more than once, as a variable. -/
+def shared (c : Ctx) (ss : Script) : List Script :=
+  let key (e : Expr) : String := Source.toText (Minify.Syntax.print [.expr e])
+  let isGood (e : Expr) : Bool := match e with
+    | .str s => s.length ≥ 3
+    | .name x => c.usage.writesOf x == 0 && x.length ≥ 4 && x != "arguments" && x != "undefined"
+    | .member (.name x) false (.name y) => c.usage.writesOf x == 0 && y.length + x.length ≥ 5
+    | _ => false
+  let found := gathered (fun e => if isGood e then [e] else []) ss
+  let counts := found.foldl (fun (m : Std.HashMap String (Nat × Expr)) e => let k := key e; m.insert k ((m.getD k (0, e)).1 + 1, e)) {}
+  let whole := counts.toList.filterMap fun (k, n, e) => if n ≥ 2 && (n - 1) * k.length > n + 5 then some e else none
+  let add (e : Expr) (ss : Script) : Script := .expr (.assign none (.target (.name "%shared")) e) :: .decl .var [.slot (.target (.name "%shared")) none] :: ss
+  -- The name of a property that stands often.
+  let names := (gathered (fun | .member _ _ (.name x) => [x] | _ => []) ss).foldl (fun (m : Std.HashMap String Nat) x => m.insert x (m.getD x 0 + 1)) {}
+  let long := names.toList.filterMap fun (x, n) => if n ≥ 3 && n * x.length > 3 * n + x.length + 4 then some x else none
+  whole.map (fun e => add e (mapped (fun f => if f == e then .name "%shared" else f) ss)) ++
+    long.map fun x => add (.text x) (mapped (fun | .member o opt (.name y) => if y == x then .member o opt (.computed (.name "%shared")) else .member o opt (.name y) | e => e) ss)
+
+/-- An object that only its properties are asked of, as variables. -/
+def dissolved (c : Ctx) (ss : Script) : List Script :=
+  (constantsIn c ss).filterMap fun (x, v) => match v with
+    | .object ps =>
+      let fields := ps.filterMap fun | .value (.name k) e => some (k, e) | _ => none
+      let uses := (gathered (fun | .member (.name y) false (.name _) => if y == x then [()] else [] | _ => []) ss).size
+      if fields.length != ps.length || uses < c.usage.readsOf x then none
+      else
+        let name (k : String) : String := x ++ "%" ++ k
+        let set (k : String) (e : Expr) : Expr := .assign none (.target (.name (name k))) e
+        some (.decl .var (fields.map fun (k, _) => .slot (.target (.name (name k))) none) :: mapped (fun e => match e with
+          | .member (.name y) false (.name k) => if y == x then .name (name k) else e
+          | .assign op (.target (.member (.name y) false (.name k))) v => if y == x then .assign op (.target (.name (name k))) v else e
+          | .update p up (.member (.name y) false (.name k)) => if y == x then .update p up (.name (name k)) else e
+          | .assign none (.target (.name y)) (.object _) => if y == x then seqOf (fields.map fun (k, e) => set k e) else e
+          | e => e) ss)
+    | _ => none
+
+/-- All changes that touch more than one place. -/
+def wideVariants (c : Ctx) (scopes : Scopes) (ss : Script) : List Script :=
+  rotations c ss ++ parameterless c ss ++ spread c ss ++ dissolved c ss ++ shared c ss ++ mergedVariables ss scopes
+
+/-- All changes in one place. -/
+def narrowVariants (ss : Script) : List Script := (varyStmts ss).others
+
+end Minify.Search

@@ -4,8 +4,7 @@ import Minify.Search.Certify
 /-!
 # Minifying a script for the page with a button
 
-`Click.minify` tries what the search proposes, the shortest first, and takes the first script for which a certificate is found that `verify` says yes to, in
-the engine of each browser. Its theorem is about any number of clicks (spec 001 FR2, spec 010 FR7).
+`Click.minify` lets the search look for a short script for which a certificate is found that `verify` says yes to, in the engine of each browser. Its theorem is about any number of clicks (spec 001 FR2, spec 010 FR7).
 -/
 
 namespace Minify.Click
@@ -46,9 +45,9 @@ theorem agrees_sound {budget : Nat} {src out : Source} (h : agrees budget src ou
   · cases this
 
 /-- The minifier for this page. -/
-def minify (src : Source) : Source := firstOf (agrees budget src) src (shorter src none)
+def minify (src : Source) : Source := (Search.best (.button 8) (agrees budget src) none src).val
 
 /-- spec 001 FR2: the script comes out as it is, or as one that can stand for it on this page, however often the visitor clicks. -/
-theorem minify_correct (src : Source) : minify src = src ∨ Same src (minify src) := (firstOf_spec (shorter src none)).imp id agrees_sound
+theorem minify_correct (src : Source) : minify src = src ∨ Same src (minify src) := (Search.best (.button 8) (agrees budget src) none src).property.imp id agrees_sound
 
 end Minify.Click

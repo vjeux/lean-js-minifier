@@ -1,0 +1,100 @@
+import Minify.Search.Climb
+import Minify.Search.Proposals
+
+/-!
+# The best script that passes the check
+
+The quick evaluator finds short scripts, and the check of the page decides about them (spec 040 FR4). It is asked as few times as possible: about the shortest script first, and when it
+says no, about some on the way to that one. Then the search goes on from the shortest one that passed, without the step that was refused.
+
+What comes out carries the answer of the check, so the theorem of a page needs to know nothing of what is done here.
+-/
+
+namespace Minify.Search
+
+open Minify.Syntax
+
+/-- The given script, or one that the check said yes to. -/
+def Checked (is : Source → Bool) (src : Source) : Type := { out : Source // out = src ∨ is out = true }
+
+section
+variable {is : Source → Bool} {src : Source}
+
+instance : Inhabited (Checked is src) := ⟨⟨src, .inl rfl⟩⟩
+
+/-- Asks the check. -/
+def askedOf (is : Source → Bool) (src out : Source) : Option (Checked is src) := if h : is out = true then some ⟨out, .inr h⟩ else none
+
+/-- What has been found, and how many more questions there are. -/
+structure Progress' (is : Source → Bool) (src : Source) where
+  best : Checked is src
+  left : Nat
+
+abbrev Ask (is : Source → Bool) (src : Source) := StateM (Progress' is src)
+
+/-- Whether the check says yes to a script. The shortest one is kept. -/
+def ask (out : Source) : Ask is src Bool := do
+  let s ← get
+  if s.left == 0 then return false
+  match askedOf is src out with
+  | some c =>
+    set { s with left := s.left - 1, best := if out.length < s.best.val.length then c else s.best }
+    return true
+  | none =>
+    set { s with left := s.left - 1 }
+    return false
+
+/-- The first place in a row of scripts, each shorter than the one behind it, from which on all pass. The last one has passed. -/
+partial def bisect (row : Array Source) (bad good : Nat) : Ask is src Nat := do
+  if good ≤ bad + 1 then return good
+  let mid := (bad + good) / 2
+  if ← ask row[mid]! then bisect row bad mid else bisect row mid good
+
+/-- Searches, asks, and goes on from what passed without the step that didn't. -/
+partial def improve (g : Goal) (naming : Naming) (from_ : Candidate) (isSure : Bool) (banned : List Source) (rounds : Nat) : Ask is src Unit := do
+  let (_, trace) := climb g naming g.limit from_ banned
+  let row := trace.toArray
+  let some first := row[0]? | return ()
+  if first.text.length ≥ (← get).best.val.length then return ()
+  if ← ask first.text then return ()
+  if rounds == 0 || (← get).left == 0 || row.size ≤ 1 then return ()
+  -- The one that it started from comes last.
+  unless isSure do
+    unless ← ask from_.text do return ()
+  let i ← bisect (row.map (·.text)) 0 (row.size - 1)
+  let some good := row[i]? | return ()
+  let some refused := row[i - 1]? | return ()
+  improve g naming good true (refused.text :: banned) (rounds - 1)
+
+/-- Asks about scripts from the shortest to the longest, until one passes. -/
+def firstOf (outs : List Source) : Ask is src Unit := do
+  for out in (outs.mergeSort fun a b => a.length ≤ b.length).eraseDups do
+    let s ← get
+    if out.length ≥ s.best.val.length || s.left == 0 then return
+    if ← ask out then return
+
+/-- The lines that a run has shown, if `print` can show them. -/
+def linesOf (shown : Option Shown) : Option (List String) := do (← shown).log.mapM lineOf
+
+/-- The best script for a page that a limited number of questions finds. `shown` is what the given one shows, when the page ends. -/
+def best (page : Quick.Page) (is : Source → Bool) (shown : Option Shown) (src : Source) : Checked is src :=
+  let act : Ask is src Unit := do
+    firstOf (computed shown).toList
+    let some (_, view) := viewOfSource src | return ()
+    let want := Quick.run page 20000000 view
+    let isKnown := (want.ending matches .normal | .threw _) && (match page with | .print => linesOf shown == some want.shown.toList | .button _ => true)
+    if isKnown then
+      for lib in liberties do
+        let g : Goal := { page, lib, want, fuel := want.used * 2 + 1000 }
+        let naming : Naming := { properties := .but (keptNames g (resolve view).1) }
+        if let some first := g.try_ naming (src.length + 1) view then
+          let before := (← get).best.val.length
+          improve g naming first false [] 6
+          -- The other liberties are for scripts of which the check wants more.
+          if (← get).best.val.length < before then return ()
+    firstOf (proposals src none)
+  (act.run { best := default, left := 40 }).2.best
+
+end
+
+end Minify.Search
