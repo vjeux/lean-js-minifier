@@ -1125,6 +1125,12 @@ def objectMethods : List Native := [
     for x in ← r.enumerableNames (arg args 1) do
       unless ← r.define i (.str x) (← r.descriptorOf (← r.getName (arg args 1) x) (← r.getOwn i (.str x))) do unknown "a property that can't be defined"
     return arg args 0, none⟩,
+  ⟨"Object.getOwnPropertyDescriptor", fun _ r _ args => do
+    let .obj i ← r.toObject (arg args 0) | r.typeError
+    let some p ← r.askOwn i (← r.toKey (arg args 1)) | return .undef
+    if p.value matches .none then unknown "something of the standard"
+    let values := if p.isAccessor then [("get", p.value), ("set", p.setter)] else [("value", p.value), ("writable", .bool p.writable)]
+    r.object (values ++ [("enumerable", .bool p.enumerable), ("configurable", .bool p.configurable)]), none⟩,
   ⟨"Object.getOwnPropertyNames", fun _ r _ args => do
     let .obj i ← r.toObject (arg args 0) | r.typeError
     if ← r.isCallable (.obj i) then unknown "the properties of a function"
@@ -1313,6 +1319,17 @@ def otherMethods : List Native := [
   ⟨"Symbol", fun _ r _ args => do
     let s ← if isUndef (arg args 0) then pure "" else r.toStr (arg args 0)
     r.symbols.modifyGet fun t => (.sym (t.size + 16), t.push s), none⟩,
+  ⟨"Symbol.for", fun _ r _ args => do
+    let key ← r.toStr (arg args 0)
+    match (← r.registry.get).find? (·.1 == key) with
+    | some (_, i) => return .sym i
+    | none =>
+      let i ← r.symbols.modifyGet fun t => (t.size + 16, t.push key)
+      r.registry.modify (·.push (key, i))
+      return .sym i, none⟩,
+  ⟨"Symbol.keyFor", fun _ r _ args => do
+    let .sym i := arg args 0 | r.typeError
+    return match (← r.registry.get).find? (·.2 == i) with | some (key, _) => .str key | none => .undef, none⟩,
   ⟨"Symbol.prototype.toString", fun _ r this _ => do
     let .sym i ← r.unboxed this | r.typeError
     if i < 16 then unknown "the name of a Symbol"

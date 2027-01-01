@@ -113,6 +113,9 @@ structure Closure where
   isDerived : Bool := false
   /-- The code that makes the fields of an object of the class. -/
   fields : Option Nat := none
+  /-- What its `name` is, where that is known, and its `length`. -/
+  name : Option String := none
+  length : Nat := 0
 deriving Inhabited
 
 /-- What an iterator goes through. -/
@@ -302,6 +305,8 @@ structure State (σ : Type) where
   /-- How many calls are open. -/
   depth : ST.Ref σ Nat
   symbols : ST.Ref σ (Array String)
+  /-- The Symbols that `Symbol.for` has made, by their keys. -/
+  registry : ST.Ref σ (Array (String × Nat))
   listeners : ST.Ref σ (Array Value)
   jobs : ST.Ref σ (Array (M σ Unit))
   promises : ST.Ref σ (Array (PromiseState σ))
@@ -596,7 +601,10 @@ def ownSpecial (i : Nat) (o : Obj) (k : Key) : M σ (Option Property) := do
       let prop : Property := { value := p, enumerable := false, configurable := false }
       r.heap.modify fun h => h.modify i fun o => { o with props := o.props.set k prop }
       return some prop
-    if s == "name" || s == "length" then unknown s!"the {s} of a function"
+    if s == "length" then return some { value := .num f.length.toFloat, writable := false, enumerable := false }
+    if s == "name" then match f.name with
+      | some x => return some { value := .str x, writable := false, enumerable := false }
+      | none => unknown "the name of a function"
     if s == "caller" || s == "arguments" then unknown s
     return none
   | .native _, .str s | .bound .., .str s => if s == "name" || s == "length" then unknown s!"the {s} of a function" else return none
@@ -654,7 +662,7 @@ partial def lookupToSet (i : Nat) (k : Key) : M σ (Option Property) := do
 
 def valueOfProperty (this : Value) (p : Property) : M σ Value :=
   match p.value with
-  | .none => unknown "a property of the standard"
+  | .none => unknown "something of the standard"
   | v => if p.isAccessor then (if v matches .undef then return .undef else r.call v this #[]) else return v
 
 /-- GetV. -/
