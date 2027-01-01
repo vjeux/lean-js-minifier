@@ -24,7 +24,7 @@ The sizes of the programs in `tests/samples` and `tests/shapes`, in bytes. "Prin
 | `life.js`, a cellular automaton | 1,160 | 225, printed | 464, UglifyJS |
 | `list.js`, merge sort on a linked list | 1,408 | 307 | 485, Closure Compiler |
 | `machine.js`, an assembler and its machine | 5,397 | 392, printed | 3,477, esbuild |
-| `markup.js`, a converter for a small markup language | 4,857 | 4,857, as it is | 2,570, Closure Compiler |
+| `markup.js`, a converter for a small markup language | 4,857 | 482, printed | 2,570, Closure Compiler |
 | `matrix.js`, loops and callbacks | 1,334 | 319 | 466, UglifyJS |
 | `paths.js`, Maps and Sets | 1,647 | 214, printed | 765, Closure Compiler |
 | `primes.js`, a sieve | 786 | 192 | 257, Closure Compiler |
@@ -36,7 +36,7 @@ The sizes of the programs in `tests/samples` and `tests/shapes`, in bytes. "Prin
 | `tree.js`, constructors and prototypes | 1,465 | 192, printed | 694, Closure Compiler |
 | `words.js`, counting and sorting | 964 | 169, printed | 396, Closure Compiler |
 
-Ours is the shortest for all of them but `markup.js`. That one gives `globalThis` a new property, the machine stops there, and it comes out as it is.
+Ours is the shortest for all of them.
 
 The others are Terser 5.51.4, UglifyJS 3.19.3, esbuild 0.28.2 and Closure Compiler 20261216 (`ADVANCED`). Terser and UglifyJS count with the better one of two ways to call them, with and without `unsafe`. esbuild gets a function around the script, which isn't counted, as it shortens names only there. Closure Compiler doesn't read `shop.js` and `machine.js`, which have private fields.
 

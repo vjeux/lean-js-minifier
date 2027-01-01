@@ -260,8 +260,9 @@ theorem string_shown {v : Value M} {most : Nat} (h : K.shapeOf v = some (.string
     cases K.ofReal x <;> exact fun h => by cases h
   | _ => rfl
 
-/-- lean-web-facts spec 025 FR2: the real host does what the other one does, with values in the place of the unknowns, whatever it had logged before. -/
-theorem host_goes (hs : Fills M F R) (hF : F.Knows K) (es : List Entry) :
+/-- lean-web-facts spec 025 FR2: the real host does what the other one does, with values in the place of the unknowns, whatever it had logged before. Where the other one refuses
+something, nothing is said of it. -/
+theorem host_goes (nb : F.both = false) (hs : Fills M F R) (hF : F.Knows K) (es : List Entry) :
     HostGoes (unknownHost M K) (hostOps M) (fun _ _ => standsFor) F R (HostUnder es F.unknown) := by
   intro a args σ τ s t k k' hR hh
   rcases args with _ | ⟨v, _ | ⟨w, ws⟩⟩
@@ -373,7 +374,7 @@ def watch (p : EcmaEngine.Profile) (hp : p ∈ Page.browsers) (P : Machine.Progr
   right := hP ▸ Summary.all_right (has_steps p) (has_room p hp) (has_bits p hp)
   lasts es _ F := HostUnder.lasts (M := Page.M p) es F.unknown
   agrees _ hu _ h := HostUnder.same (M := Page.M p) h hu
-  goes hF es _ := host_goes (Exact.fills p _ _) hF es
+  goes hF nb es _ := host_goes nb (Exact.fills p _ _) hF es
   total ch := ⟨isClick ch, fun _ => rfl⟩
   no_other h := only_clicks (M := Page.M p) h
   shown _ := fun _ hh hs _ => HostUnder.shown (M := Page.M p) hh hs

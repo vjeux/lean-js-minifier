@@ -172,7 +172,7 @@ theorem isQuiet_eq {O : Outside → Outside → Prop} {s t : Web.State M} (hh : 
   rw [hh.tasks, hh.microtasks, hh.parallel, hh.registered, hh.turn, List.isEmpty_map, List.isEmpty_map, List.isEmpty_map]
 
 /-- The visitor can click the same elements in both runs. -/
-theorem theElementThatIsClicked_alike (h : Fills M F R) (hR : R σ τ) {HR : Web.State M → Web.State M → Prop} {O : Outside → Outside → Prop} {s t : Web.State M}
+theorem theElementThatIsClicked_alike (nb : F.both = false) (h : Fills M F R) (hR : R σ τ) {HR : Web.State M → Web.State M → Prop} {O : Outside → Outside → Prop} {s t : Web.State M}
     (hh : PageFilled F O s t) (hn : HR s t) (k k' : Nat) : AnswersAlike Eq F R HR (theElementThatIsClicked k σ s) (theElementThatIsClicked k' τ t) := by
   unfold theElementThatIsClicked
   rw [isQuiet_eq hh, hh.document]
@@ -239,10 +239,10 @@ def withoutChoice {State Choice : Type} (alg : AlgId) : HostAnswer M State Choic
   | answer => answer
 
 theorem withoutChoice_alike {State State' Choice Choice' : Type} {to : Choice' → Choice → Prop} {HR : State → State' → Prop} {x : HostAnswer M State Choice}
-    {y : HostAnswer M State' Choice'} (alg : AlgId) (h : AnswersAlike to F R HR x y) : AnswersAlike to F R HR (withoutChoice alg x) y := by
+    {y : HostAnswer M State' Choice'} (nb : F.both = false) (alg : AlgId) (h : AnswersAlike to F R HR x y) : AnswersAlike to F R HR (withoutChoice alg x) y := by
   cases h with
   | choose => exact .stop
-  | stop => exact .stop
+  | stop hy => exact .stop hy
   | value hR hh => exact .value hR hh
   | call hR hh => exact .call hR hh
 
@@ -255,17 +255,18 @@ variable (M) in
     | true => theElementThatIsClicked step σ s
     | false => withoutChoice alg ((K.page M (K.bindings S agent)).op alg args step σ s)
 
-/-- lean-web-facts spec 025 FR2: the page's host does what the other one does, with values in the place of the unknowns, whatever it had logged before. -/
-theorem host_goes (h : Fills M F R) (hF : F.Knows K) (S : Web.Bindings.Source) (es : List Entry) (agent agent' : Ref) :
+/-- lean-web-facts spec 025 FR2: the page's host does what the other one does, with values in the place of the unknowns, whatever it had logged before. Where the other one refuses
+something, nothing is said of it. -/
+theorem host_goes (nb : F.both = false) (h : Fills M F R) (hF : F.Knows K) (S : Web.Bindings.Source) (es : List Entry) (agent agent' : Ref) :
     HostGoes (unknownHost M S K agent) (hostOps M S agent') (fun _ _ => Eq) F R (PageUnder agent agent' (fun _ => Follows es) F) := by
   intro a args σ τ s t k k' hR hh
   cases ha : Nat.beq a n%"Dom.TheElementThatIsClicked" with
   | true =>
     simp only [unknownHost, hostOps, ha]
-    exact theElementThatIsClicked_alike h hR hh.page (PageUnder.lasts (fun _ => follows es) 0 hh) (k + 1) (k' + 1)
+    exact theElementThatIsClicked_alike nb h hR hh.page (PageUnder.lasts (fun _ => follows es) 0 hh) (k + 1) (k' + 1)
   | false =>
     simp only [unknownHost, hostOps, ha]
-    exact withoutChoice_alike a (PageUnder.goes (fun _ => follows es) h hF S (more := Web.Bindings.bindings S agent') (assembly := fun _ _ => none) (fun hg => hg)
+    exact withoutChoice_alike nb a (PageUnder.goes (fun _ => follows es) nb h hF S (more := Web.Bindings.bindings S agent') (assembly := fun _ _ => none) (fun hg => hg)
       (fun _ _ _ => rfl) k k' hR hh)
 
 /-- All that can happen where an operation waits. -/
@@ -482,7 +483,7 @@ def watch (p : EcmaEngine.Profile) (hp : p ∈ Page.browsers) (m : Made p) (hm :
   agrees hA _ hi h := by
     simp only [Knowledge.insidePage, Bool.and_eq_true, Nat.blt_eq] at hi
     exact ⟨(hA.addr _ hi.1).symm.trans h.agent, h.page.agree hA hi.2⟩
-  goes hF es agent := host_goes (Exact.fills p _ _) hF m.source es agent _
+  goes hF nb es agent := host_goes nb (Exact.fills p _ _) hF m.source es agent _
   total ch := ⟨ch, fun _ => rfl⟩
   no_other h := no_other (M := Page.M p) h
   shown _ := fun hR hh hs hx => by
