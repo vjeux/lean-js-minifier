@@ -82,6 +82,7 @@ def start : Array Obj × Std.HashMap String Value := Id.run do
   let fixed (v : Value) : Property := { value := v, writable := false, enumerable := false, configurable := false }
   let methodOf (x : String) : Value := match names[x]? with | some i => .obj i | none => .undef
   heap := add "Array.prototype" [(.sym 0, hidden (methodOf "Array.prototype.values"))] heap
+  heap := add "String.prototype" [(.str "trimLeft", hidden (methodOf "String.prototype.trimStart")), (.str "trimRight", hidden (methodOf "String.prototype.trimEnd"))] heap
   let tag (s : String) : Key × Property := (.sym 4, { value := .str s, writable := false, enumerable := false })
   heap := add "Map.prototype" [(.sym 0, hidden (methodOf "Map.prototype.entries")), tag "Map"] heap
   heap := add "Set.prototype" [(.sym 0, hidden (methodOf "Set.prototype.values")), (.str "keys", hidden (methodOf "Set.prototype.values")), tag "Set"] heap
