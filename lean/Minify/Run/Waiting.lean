@@ -279,7 +279,7 @@ theorem lands_sound {ground : Exact.Ground} {K : Knowledge sorts} {agent : Ref} 
   have filled : Exact.Filled F b.store w.store := by subst hF; exact Exact.Ground.Place.fits_sound (above_spec ha ys) hsize hback hf
   have still (r : Nat) (h : r < ground.store.size) : F.addr r = r := by rw [← hF]; exact ground.itself.addr_ground t _ h
   -- the same addresses, and for the unknowns of the state what they are
-  let N : Filling sorts := { addr := (G.comp F).addr, addr_inj := (G.comp F).addr_inj, unknown := unknowns p us (ys.map G.lang), math := (G.comp F).math }
+  let N : Filling sorts := { addr := (G.comp F).addr, addr_inj := (G.comp F).addr_inj, unknown := unknowns p us (ys.map G.lang), marks := (G.comp F).marks }
   have hN : ∀ r, N.unknown r = (F.unknown r).map G.lang := fun r => by rw [hFu]; exact unknownOf_map (M := Page.M p) G.lang us ys r
   have knows : Filling.Knows (M := Page.M p) N (knownIn p us) := free_knows (M := Page.M p) rfl fit
   have same (r : Nat) (hr' : ((knownIn p us).shape r).isSome = true ∨ r < b.store.size) : (G.comp F).val (.sym r) = N.val (.sym r) := by
@@ -389,7 +389,7 @@ theorem goTo_agree {us : List (Nat × Shape)} {cs : Cases sorts Turn} {a : W.Sta
     cases h : F.unknown r with
     | some w => exact (F.val_sym_unknown h).trans (Filling.val_sym_unknown _ (hu.trans h)).symm
     | none => exact (F.val_sym h).trans ((congrArg Val.sym ha.symm).trans (Filling.val_sym _ (hu.trans h)).symm)
-  math r hr := (Cases.goTo_math (M := Page.M p) cs F K fun t ht e => by
+  marks r hr := (Cases.goTo_marks (M := Page.M p) cs F K fun t ht e => by
     have h := List.all_eq_true.1 hn t ht
     simp only [Bool.and_eq_true, Nat.ble_eq] at h
     rcases hr with hr | hr

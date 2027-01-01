@@ -32,21 +32,33 @@ variable {M : Model}
 
 /-! ## What an error says -/
 
+/-- Whether it is known what kind of value each [[Prototype]] is on the way to a property (`dataProperty`). -/
+def _root_.Facts.Knowledge.knowsWay (K : Knowledge M.toSorts) (σ : M.Store) (key : M.Str) : (fuel : Nat) → Ref → Bool
+  | 0, _ => true
+  | n + 1, o => match M.prop σ o (.str key), M.field σ o n%"Prototype" with
+    | some _, _ => true
+    | none, .obj p => K.knowsWay σ key n p
+    | none, v => K.hasKind v
+
 /-- A property that is a String, as text, when that is known. -/
 def _root_.Facts.Knowledge.textAt (K : Knowledge M.toSorts) (σ : M.Store) (o : Ref) (key : Utf16) : Option String :=
-  match dataProperty σ (M.strLit key) 1000 o with
-  | some v => match K.of v with
+  match K.knowsWay σ (M.strLit key) 1000 o, dataProperty σ (M.strLit key) 1000 o with
+  | true, some v => match K.of v with
     | none => some (match v with | .str s => textOf s | _ => "")
     | some _ => none
-  | none => some ""
+  | true, none => some ""
+  | false, _ => none
 
 /-- What an error says: the name of its constructor, and its message. -/
 def _root_.Facts.Knowledge.describe (K : Knowledge M.toSorts) (σ : M.Store) (v : Value M) : Option (String × String) :=
   match v with
-  | .obj o => match K.textAt σ o u%"message", dataProperty σ (M.strLit u%"constructor") 1000 o with
-    | some m, some (.obj c) => (K.textAt σ c u%"name").map (·, m)
-    | some m, _ => some ("", m)
-    | none, _ => none
+  | .obj o => match K.textAt σ o u%"message", K.knowsWay σ (M.strLit u%"constructor") 1000 o, dataProperty σ (M.strLit u%"constructor") 1000 o with
+    | some m, true, some (.obj c) => (K.textAt σ c u%"name").map (·, m)
+    | some m, true, some v => match K.hasKind v with
+      | true => some ("", m)
+      | false => none
+    | some m, true, none => some ("", m)
+    | _, _, _ => none
   | v => match K.of v with
     | none => some (Host.Test.describe σ v)
     | some _ => none
@@ -87,21 +99,24 @@ theorem HostUnder.lasts (es : List Entry) (u : Ref → Option (LanguageValue M.t
 
 variable {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store}
 
-theorem dataProperty_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (key : M.Str) : ∀ (fuel : Nat) (o : Ref),
+theorem dataProperty_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (key : M.Str) : ∀ (fuel : Nat) (o : Ref), K.knowsWay σ key fuel o = true →
     dataProperty τ key fuel (F.addr o) = (dataProperty σ key fuel o).map F.val
-  | 0, _ => rfl
-  | n + 1, o => by
+  | 0, _, _ => rfl
+  | n + 1, o, hk => by
+    unfold Knowledge.knowsWay at hk
     have hp : M.prop τ (F.addr o) (.str key) = (M.prop σ o (.str key)).map F.property := h.prop o (.str key) hR
     simp only [dataProperty, hp, h.field o _ hR]
+    revert hk
+    generalize M.field σ o n%"Prototype" = v
     cases M.prop σ o (.str key) with
-    | some p => cases p <;> rfl
+    | some p => intro _; cases p <;> rfl
     | none =>
+      intro hk
       simp only [Option.map_none]
-      generalize M.field σ o n%"Prototype" = v
       cases v with
-      | obj p => exact dataProperty_eq h hF hR key n p
-      | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
-      | real x => by_real
+      | obj p => exact dataProperty_eq h hF hR key n p hk
+      | sym r => rcases hF.cases hk with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+      | real x => by_real (hF.hides (not_hidden hk))
       | _ => rfl
 
 /-- A property that is a String, as text. -/
@@ -122,9 +137,9 @@ theorem textAt_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {o : Ref}
     textAt τ (F.addr o) key = t := by
   unfold Knowledge.textAt at ht
   unfold textAt
-  rw [dataProperty_eq h hF hR]
   split at ht
-  · next v hv =>
+  · next v hk hv =>
+    rw [dataProperty_eq h hF hR _ _ _ hk]
     rw [hv]
     split at ht
     · next hn =>
@@ -134,20 +149,26 @@ theorem textAt_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {o : Ref}
         | (rw [Option.map_some, hF.sym hn]; rfl)
         | (rw [Option.map_some, hF.real_none hn]; rfl)
     · cases ht
-  · next hv => rw [hv]; cases ht; rfl
+  · next hk hv => rw [dataProperty_eq h hF hR _ _ _ hk, hv]; cases ht; rfl
+  · cases ht
 
-theorem className_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (o : Ref) : className τ (F.addr o) =
+theorem className_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {o : Ref} (hk : K.knowsWay σ (M.strLit u%"constructor") 1000 o = true)
+    (hv : ∀ v, dataProperty σ (M.strLit u%"constructor") 1000 o = some v → K.hasKind v = true) : className τ (F.addr o) =
     match dataProperty σ (M.strLit u%"constructor") 1000 o with
     | some (.obj c) => textAt τ (F.addr c) u%"name"
     | _ => "" := by
   unfold className
-  rw [dataProperty_eq h hF hR]
+  rw [dataProperty_eq h hF hR _ _ _ hk]
+  revert hv
   cases dataProperty σ (M.strLit u%"constructor") 1000 o with
-  | none => rfl
-  | some v => cases v <;> first
-    | rfl
-    | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [Option.map_some, e]; done)
-    | (rcases F.real_cases _ with e | ⟨_, e⟩ <;> rw [Option.map_some, e])
+  | none => exact fun _ => rfl
+  | some v =>
+    intro hv
+    have hv := hv v rfl
+    cases v <;> first
+      | rfl
+      | (rcases hF.cases hv with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [Option.map_some, e]; done)
+      | (rcases hF.real_cases (not_hidden hv) with e | ⟨_, e⟩ <;> rw [Option.map_some, e])
 
 theorem describe_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {v : Value M} {d : String × String} (hd : K.describe σ v = some d) :
     Host.Test.describe τ (F.val v) = d := by
@@ -164,20 +185,30 @@ theorem describe_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {v : Va
     · cases hd
   cases v with
   | obj o =>
-    simp only [Filling.val, describe_obj, className_eq h hF hR]
+    simp only [Filling.val, describe_obj]
     unfold Knowledge.describe at hd
-    cases hm : K.textAt σ o u%"message" with
-    | none => simp only [hm] at hd; cases hd
-    | some m =>
-      rw [textAt_sound h hF hR hm]
-      cases hc : dataProperty σ (M.strLit u%"constructor") 1000 o with
-      | none => simp only [hm, hc] at hd; cases hd; rfl
-      | some w => cases w with
-        | obj c =>
-          simp only [hm, hc] at hd
-          obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.1 hd
-          exact congrArg (·, m) (textAt_sound h hF hR hn)
-        | _ => simp only [hm, hc] at hd; cases hd; rfl
+    simp only at hd
+    split at hd
+    · next m c hm hk hc =>
+      obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.1 hd
+      have known : ∀ v, dataProperty σ (M.strLit u%"constructor") 1000 o = some v → K.hasKind v = true := fun v hv => by rw [hc] at hv; cases hv; rfl
+      rw [textAt_sound h hF hR hm, className_eq h hF hR hk known, hc]
+      exact congrArg (·, m) (textAt_sound h hF hR hn)
+    · next m v other hm hk hc =>
+      split at hd
+      · next hv =>
+        cases hd
+        have known : ∀ w, dataProperty σ (M.strLit u%"constructor") 1000 o = some w → K.hasKind w = true := fun w hw => by rw [hc] at hw; cases hw; exact hv
+        rw [textAt_sound h hF hR hm, className_eq h hF hR hk known, hc]
+        cases v <;> first
+          | rfl
+          | exact absurd rfl (other _)
+      · cases hd
+    · next m hm hk hc =>
+      cases hd
+      have none : ∀ v, dataProperty σ (M.strLit u%"constructor") 1000 o = some v → K.hasKind v = true := fun v hv => by rw [hc] at hv; cases hv
+      rw [textAt_sound h hF hR hm, className_eq h hF hR hk none, hc]
+    · cases hd
   | _ => exact other (fun _ e => by cases e) hd
 
 /-! ## The real host does the same -/
@@ -220,6 +251,15 @@ theorem HostUnder.report {es : List Entry} {u : Ref → Option (LanguageValue M.
 /-- The one choice of the host with unknowns that stands for a choice of the page: whether it is a click. -/
 def standsFor (ch : Host.Choice) (x : Bool) : Prop := x = isClick ch
 
+/-- What is known to be a String hides nothing. -/
+theorem string_shown {v : Value M} {most : Nat} (h : K.shapeOf v = some (.string most)) : F.hides v = false := by
+  cases v with
+  | real x =>
+    have h : (K.ofReal x).known = some (.string most) := h
+    revert h
+    cases K.ofReal x <;> exact fun h => by cases h
+  | _ => rfl
+
 /-- lean-web-facts spec 025 FR2: the real host does what the other one does, with values in the place of the unknowns, whatever it had logged before. -/
 theorem host_goes (hs : Fills M F R) (hF : F.Knows K) (es : List Entry) :
     HostGoes (unknownHost M K) (hostOps M) (fun _ _ => standsFor) F R (HostUnder es F.unknown) := by
@@ -256,7 +296,7 @@ theorem host_goes (hs : Fills M F R) (hF : F.Knows K) (es : List Entry) :
         have ht : ∃ x, F.val v = .str x := by revert hx; generalize F.val v = w; intro hx; cases hx; exact ⟨_, rfl⟩
         obtain ⟨x, hx⟩ := ht
         show AnswersAlike _ _ _ _ _ ((hostOps M).op n%"HostPrint" [F.val v] (k' + 1) τ t)
-        rw [hx, op_print, ← textUnder_val hx]
+        rw [hx, op_print, ← textUnder_val (string_shown hv) hx]
         exact .value (v := .enum _) hR (hh.log v)
       · exact .stop
     · next _ ha =>
