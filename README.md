@@ -33,7 +33,7 @@ The states of a counter never come back: its count is another one after each cli
 
 The check says yes to the outputs of all four other minifiers, too. What is missing here are only ways to write the same shorter, such as `e+=1` for `e=e+1`.
 
-The page is written by hand and knows `document.getElementById("button")`, `addEventListener("click", …)` and `textContent = …`. `lake exe minify-check click tests/click/counter.js tests/click/counter/*.js` compares the counter with a script that is the same and with five that are not, one of which shows its difference after 9007199254740991 clicks. `tests/click/toggle` has the same for the switch.
+The page is written by hand and knows `document.getElementById("button")`, `addEventListener("click", …)` and `textContent = …`. `lake exe minify-check click tests/click/counter.js tests/click/counter/*.js` compares the counter with four scripts that are the same and with six that are not, one of which shows its difference after 9007199254740991 clicks. `tests/click/toggle` has the same for the switch.
 
 ## What it leaves alone, and what is still wrong
 

@@ -1,4 +1,5 @@
 import Facts.Carried
+import Facts.Concat
 import Facts.Conditions
 
 /-!
@@ -41,7 +42,7 @@ def Knowledge.parts (K : Knowledge M.toSorts) (σ : M.Store) : List (Value M) �
 /-- A string-concatenation in which some parts are unknown. -/
 def Knowledge.concat (K : Knowledge M.toSorts) (vs : List (Value M)) (σ : M.Store) : Res M (Value M) :=
   match K.parts σ vs with
-  | some (ps, n) => match Nat.ble n M.limits.stringLength, K.make .concat ps with
+  | some (ps, n) => match Nat.ble n M.limits.stringLength, K.join ps with
     | true, some v => .ok v σ
     | _, _ => .fail unknownFault σ
   | none => .fail unknownFault σ
@@ -404,7 +405,7 @@ theorem parts_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ {vs 
       · simp only [List.map_cons, Prim.strsOfParts, ho, hos]
     · cases hp
 
-/-- spec 025 FR4: a concatenation with unknown parts is the unknown that stands for it. -/
+/-- spec 025 FR4: a concatenation with unknown parts is the value that stands for it. -/
 theorem concat_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (vs : List (Value M)) (E' : Env M) :
     Alike F R F.val (K.concat vs σ) (Machine.Prim.stringConcat E' (vs.map F.val) τ) := by
   unfold Knowledge.concat
@@ -413,7 +414,7 @@ theorem concat_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (vs : Lis
     obtain ⟨ss, hs, ho, hl⟩ := parts_sound h hF hR hp
     split
     · next v hn hv =>
-      have made := hF.made _ _ _ _ hv (show Op.concat.value (ps.map F.val) = some (.str (Prim.concatAll 64 ss)) by simp only [Op.value, hs, Option.map_some])
+      have made := join_sound hF hv hs
       have few : Prim.tooLong M (Prim.partsLength τ (vs.map F.val)) = none := by
         unfold Prim.tooLong
         rw [Nat.ble_eq] at hn

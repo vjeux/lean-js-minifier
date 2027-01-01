@@ -13,7 +13,7 @@ vjeux, Dec 31 2026: "Please write it in a way that we can build a really good li
 - **FR1 — Apart.** No module of `lean/Facts` MAY import one of `lean/Minify`.
 - **FR2 — A run with unknowns may refuse.** A function that runs with unknowns MUST be allowed to refuse any step, and then nothing is said. What it does give MUST hold for every value that the unknowns can have.
 - **FR3 — Kinds of facts.** What is known of an unknown is a `Facts.Shape`. A new shape MUST need only its answers to a fixed list of questions, each with a proof.
-- **FR4 — Terms.** What is computed of unknowns SHOULD be an entry in a table of terms (the count, the count plus 1, the text of that), so that two runs that compute the same term show the same for every value. Whoever makes the table is not trusted.
+- **FR4 — Terms.** What is computed of unknowns SHOULD be an entry in a table of terms (the count, the count plus 1, the text of that), so that two runs that compute the same term show the same for every value. Whoever makes the table is not trusted. Strings that are put together in another order of steps are the same String, so a concatenation MUST be looked up in a normal form: the parts of its parts, known Strings side by side as one, and no empty String.
 - **FR5 — Summaries.** What an algorithm of the standard returns for unknown arguments MUST be a theorem about its steps, stated once for each algorithm, for any program that has these steps. What it leaves behind in the store is garbage.
 
 ## Verification plan
@@ -23,7 +23,7 @@ vjeux, Dec 31 2026: "Please write it in a way that we can build a really good li
 | FR1 | TODO a check of the imports | integration |
 | FR2 | `inductive Facts.Alike`, `theorem Facts.eval_alike`, `theorem Facts.test_alike`, `theorem Facts.act_alike`, `theorem Facts.step_goes` | proof |
 | FR3 | `theorem Facts.Shape.isA_sound` | proof |
-| FR4 | `theorem Facts.Op.shape_sound`, `theorem Facts.Filling.Knows.withTerms` | proof |
+| FR4 | `theorem Facts.Op.shape_sound`, `theorem Facts.Filling.Knows.withTerms`, `theorem Facts.join_sound`; `tests/click/counter/same-template.js`, `same-pieces.js` and `other-space.js` | proof, conformance |
 | FR5 | `theorem Facts.Summary.sum_right`, `theorem Facts.Summary.text_right` (from `theorem Facts.string_of_number`, for every Number), `theorem Facts.Exact.follow_sound` | proof |
 
 ## Decision log

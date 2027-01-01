@@ -115,6 +115,7 @@ variable [DecidableEq (Value M)]
 def Knowledge.also (K : Knowledge M.toSorts) (t : Term M.toSorts) : Knowledge M.toSorts where
   shape r := if (r : Nat) = t.ref then some t.shape else K.shape r
   make op vs := if op = t.op ∧ vs = t.args then some (.sym t.ref) else K.make op vs
+  pieces r := if (r : Nat) = t.ref then (if t.op = .concat then some t.args else none) else K.pieces r
 
 /-- Whether a term fits what is known before it: its Symbol is new, its arguments are not, and it has the shape that its operation gives. -/
 def Term.fits (K : Knowledge M.toSorts) (t : Term M.toSorts) : Bool :=
@@ -327,6 +328,7 @@ end
 def Knowledge.free (us : List (Nat × Shape)) : Knowledge M.toSorts where
   shape r := (us.find? fun u => Nat.beq u.1 r).map (·.2)
   make _ _ := none
+  pieces _ := none
 
 theorem free_closed (us : List (Nat × Shape)) : (Knowledge.free us : Knowledge M.toSorts).Closed := fun _ _ _ h => by cases h
 

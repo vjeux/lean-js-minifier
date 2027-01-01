@@ -13,13 +13,15 @@ namespace Facts
 
 open Ecma Ecma.Machine
 
-/-- What is known of the unknowns: the shape of each, and which of them is the value that an operation gives for some others. -/
+/-- What is known of the unknowns: the shape of each, and which of them is the value that an operation gives for some others. `pieces` says of one that is a concatenation what
+it was put together from. That only helps to find it again, so nobody has to trust it (`Knowledge.partsOf`). -/
 structure Knowledge (S : Sorts) where
   shape : Ref → Option Shape
   make : Op → List (Val S) → Option (Val S)
+  pieces : Ref → Option (List (Val S))
 
 /-- Nothing is unknown. -/
-def Knowledge.nothing {S : Sorts} : Knowledge S := ⟨fun _ => none, fun _ _ => none⟩
+def Knowledge.nothing {S : Sorts} : Knowledge S := ⟨fun _ => none, fun _ _ => none, fun _ => none⟩
 
 mutual
 /-- Whether no unknown is in a value. -/
