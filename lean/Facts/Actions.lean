@@ -1,11 +1,12 @@
 import Facts.Events
 import Facts.Frames
+import Facts.Realms
 
 /-!
 # Actions
 
-The step primitives that change the store (spec 020 FR2). `Knowledge.acts` says which can be done with unknowns as the machine does them: those that have a proof here, when no unknown is in
-what they compare, which is the key of a property, or the elements of a List in which a value is looked for. The others are refused (spec 025 FR2).
+The step primitives that change the store (spec 020 FR2). `Knowledge.act` does one where some values are not known. It does what the machine does when no unknown is in what the action
+compares, which is the key of a property, or the elements of a List in which a value is looked for. Otherwise it refuses (spec 025 FR2).
 -/
 
 namespace Facts
@@ -613,65 +614,87 @@ theorem addSynchronization : ActsAlike (M := M) .addSynchronization := by
       | _ => exact .fail
   | _ => exact .fail
 
+/-! ### Calls -/
+
+/-- Lowering makes calls of four actions, so they have no meaning as a step. The machine stops there, and this says nothing of them. -/
+theorem lowered {a : Action} (ha : Act.run (M := M) a = Act.lowered) : ActsAlike (M := M) a := by
+  rintro F K R h hF E σ τ hR vs cx -
+  rw [ha]
+  exact .fail
+
 end Acts
 
 /-! ## All of them -/
 
-/-- The actions with a proof. Four have no meaning as a step, since lowering makes calls of them: the machine stops there, and nothing is said. -/
-def acts : Action → Bool
-  | .takeGarbage | .createIntrinsics => false
-  | _ => true
+/-- Does an action as the machine does it, when what it compares is known. -/
+def Knowledge.actClear (K : Knowledge M.toSorts) (a : Action) (E : Env M) (vs : List (Value M)) (σ : M.Store) (cx : List Ref) : Acted M :=
+  match K.clearFor σ a vs with
+  | true => Act.run a E vs σ cx
+  | false => .fail unknownFault σ
 
-/-- Whether an action can be done with unknowns as the machine does it: it has a proof, and what it compares is known. -/
-def Knowledge.acts (K : Knowledge M.toSorts) (σ : M.Store) (a : Action) (vs : List (Value M)) : Bool := Facts.acts a && K.clearFor σ a vs
+/-- Does an action where some values are not known. -/
+def Knowledge.act (K : Knowledge M.toSorts) (a : Action) (E : Env M) (vs : List (Value M)) (σ : M.Store) (cx : List Ref) : Acted M :=
+  match a with
+  | .createIntrinsics => K.createIntrinsics E vs σ cx
+  | .takeGarbage => .fail unknownFault σ
+  | a => K.actClear a E vs σ cx
+
+theorem actClear_alike {a : Action} (ha : ActsAlike (M := M) a) (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (vs : List (Value M)) (cx : List Ref) :
+    AlikeA F R (K.actClear a E vs σ cx) (Act.run a (F.env E) (vs.map F.val) τ (cx.map F.addr)) := by
+  unfold Knowledge.actClear
+  split
+  · next hk => exact ha h hF hR vs cx hk
+  · exact .fail
 
 /-- spec 025 FR2: what an action does with unknowns is what it does with any values in their place. -/
-theorem act_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {a : Action} {vs : List (Value M)} (ha : K.acts σ a vs = true) (cx : List Ref) :
-    AlikeA F R (Act.run a E vs σ cx) (Act.run a (F.env E) (vs.map F.val) τ (cx.map F.addr)) := by
-  simp only [Knowledge.acts, Bool.and_eq_true] at ha
-  obtain ⟨ha, hk⟩ := ha
+theorem act_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (a : Action) (vs : List (Value M)) (cx : List Ref) :
+    AlikeA F R (K.act a E vs σ cx) (Act.run a (F.env E) (vs.map F.val) τ (cx.map F.addr)) := by
   cases a with
-  | takeGarbage | createIntrinsics => cases ha
-  | enterCriticalSection | leaveCriticalSection | suspendAgent | wakeAgent => exact .fail
-  | append => exact Acts.append h hF hR vs cx hk
-  | appendAll => exact Acts.appendAll h hF hR vs cx hk
-  | prepend => exact Acts.prepend h hF hR vs cx hk
-  | insertAt => exact Acts.insertAt h hF hR vs cx hk
-  | remove => exact Acts.remove h hF hR vs cx hk
-  | removeFirst => exact Acts.removeFirst h hF hR vs cx hk
-  | removeLast => exact Acts.removeLast h hF hR vs cx hk
-  | replace => exact Acts.replace h hF hR vs cx hk
-  | sortByKey => exact Acts.sortByKey h hF hR vs cx hk
-  | setOrdinaryMethods => exact Acts.setOrdinaryMethods h hF hR vs cx hk
-  | setMethodsOf => exact Acts.setMethodsOf h hF hR vs cx hk
-  | setInternalMethod => exact Acts.setInternalMethod h hF hR vs cx hk
-  | createDataProperty => exact Acts.createDataProperty h hF hR vs cx hk
-  | createAccessorProperty => exact Acts.createAccessorProperty h hF hR vs cx hk
-  | replaceWithAccessor => exact Acts.replaceWithAccessor h hF hR vs cx hk
-  | replaceWithData => exact Acts.replaceWithData h hF hR vs cx hk
-  | setAttributes => exact Acts.setAttributes h hF hR vs cx hk
-  | removeOwnProperty => exact Acts.removeOwnProperty h hF hR vs cx hk
-  | setFieldNamed => exact Acts.setFieldNamed h hF hR vs cx hk
-  | removeField => exact Acts.removeField h hF hR vs cx hk
-  | createMutable => exact Acts.createMutable h hF hR vs cx hk
-  | createImmutable => exact Acts.createImmutable h hF hR vs cx hk
-  | setBoundValue => exact Acts.setBoundValue h hF hR vs cx hk
-  | recordInitialized => exact Acts.recordInitialized h hF hR vs cx hk
-  | removeBinding => exact Acts.removeBinding h hF hR vs cx hk
-  | createIndirect => exact Acts.createIndirect h hF hR vs cx hk
-  | pushContext => exact Acts.pushContext h hF hR vs cx hk
-  | restoreContext => exact Acts.restoreContext h hF hR vs cx hk
-  | removeContext => exact Acts.removeContext h hF hR vs cx hk
-  | suspend => exact Acts.suspend h hF hR vs cx hk
-  | setComponent => exact Acts.setComponent h hF hR vs cx hk
-  | initializeContext => exact Acts.initializeContext h hF hR vs cx hk
-  | setResumption => exact Acts.setResumption h hF hR vs cx hk
-  | replaceEvaluation => exact Acts.replaceEvaluation h hF hR vs cx hk
-  | resumeTopContext => exact Acts.resumeTopContext h hF hR vs cx hk
-  | discardResources => exact Acts.discardResources h hF hR vs cx hk
-  | zeroBytes => exact Acts.zeroBytes h hF hR vs cx hk
-  | storeBytes => exact Acts.storeBytes h hF hR vs cx hk
-  | addEvent => exact Acts.addEvent h hF hR vs cx hk
-  | addSynchronization => exact Acts.addSynchronization h hF hR vs cx hk
+  | createIntrinsics => exact createIntrinsics_alike h hF hR vs cx
+  | takeGarbage => exact .fail
+  | enterCriticalSection => exact actClear_alike (Acts.lowered (a := .enterCriticalSection) rfl) h hF hR vs cx
+  | leaveCriticalSection => exact actClear_alike (Acts.lowered (a := .leaveCriticalSection) rfl) h hF hR vs cx
+  | suspendAgent => exact actClear_alike (Acts.lowered (a := .suspendAgent) rfl) h hF hR vs cx
+  | wakeAgent => exact actClear_alike (Acts.lowered (a := .wakeAgent) rfl) h hF hR vs cx
+  | append => exact actClear_alike Acts.append h hF hR vs cx
+  | appendAll => exact actClear_alike Acts.appendAll h hF hR vs cx
+  | prepend => exact actClear_alike Acts.prepend h hF hR vs cx
+  | insertAt => exact actClear_alike Acts.insertAt h hF hR vs cx
+  | remove => exact actClear_alike Acts.remove h hF hR vs cx
+  | removeFirst => exact actClear_alike Acts.removeFirst h hF hR vs cx
+  | removeLast => exact actClear_alike Acts.removeLast h hF hR vs cx
+  | replace => exact actClear_alike Acts.replace h hF hR vs cx
+  | sortByKey => exact actClear_alike Acts.sortByKey h hF hR vs cx
+  | setOrdinaryMethods => exact actClear_alike Acts.setOrdinaryMethods h hF hR vs cx
+  | setMethodsOf => exact actClear_alike Acts.setMethodsOf h hF hR vs cx
+  | setInternalMethod => exact actClear_alike Acts.setInternalMethod h hF hR vs cx
+  | createDataProperty => exact actClear_alike Acts.createDataProperty h hF hR vs cx
+  | createAccessorProperty => exact actClear_alike Acts.createAccessorProperty h hF hR vs cx
+  | replaceWithAccessor => exact actClear_alike Acts.replaceWithAccessor h hF hR vs cx
+  | replaceWithData => exact actClear_alike Acts.replaceWithData h hF hR vs cx
+  | setAttributes => exact actClear_alike Acts.setAttributes h hF hR vs cx
+  | removeOwnProperty => exact actClear_alike Acts.removeOwnProperty h hF hR vs cx
+  | setFieldNamed => exact actClear_alike Acts.setFieldNamed h hF hR vs cx
+  | removeField => exact actClear_alike Acts.removeField h hF hR vs cx
+  | createMutable => exact actClear_alike Acts.createMutable h hF hR vs cx
+  | createImmutable => exact actClear_alike Acts.createImmutable h hF hR vs cx
+  | setBoundValue => exact actClear_alike Acts.setBoundValue h hF hR vs cx
+  | recordInitialized => exact actClear_alike Acts.recordInitialized h hF hR vs cx
+  | removeBinding => exact actClear_alike Acts.removeBinding h hF hR vs cx
+  | createIndirect => exact actClear_alike Acts.createIndirect h hF hR vs cx
+  | pushContext => exact actClear_alike Acts.pushContext h hF hR vs cx
+  | restoreContext => exact actClear_alike Acts.restoreContext h hF hR vs cx
+  | removeContext => exact actClear_alike Acts.removeContext h hF hR vs cx
+  | suspend => exact actClear_alike Acts.suspend h hF hR vs cx
+  | setComponent => exact actClear_alike Acts.setComponent h hF hR vs cx
+  | initializeContext => exact actClear_alike Acts.initializeContext h hF hR vs cx
+  | setResumption => exact actClear_alike Acts.setResumption h hF hR vs cx
+  | replaceEvaluation => exact actClear_alike Acts.replaceEvaluation h hF hR vs cx
+  | resumeTopContext => exact actClear_alike Acts.resumeTopContext h hF hR vs cx
+  | discardResources => exact actClear_alike Acts.discardResources h hF hR vs cx
+  | zeroBytes => exact actClear_alike Acts.zeroBytes h hF hR vs cx
+  | storeBytes => exact actClear_alike Acts.storeBytes h hF hR vs cx
+  | addEvent => exact actClear_alike Acts.addEvent h hF hR vs cx
+  | addSynchronization => exact actClear_alike Acts.addSynchronization h hF hR vs cx
 
 end Facts
