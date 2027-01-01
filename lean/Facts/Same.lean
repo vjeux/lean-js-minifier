@@ -179,6 +179,38 @@ theorem Knowledge.same_sound (hF : F.Knows K) {v w : Value M} {b : Bool} (h : K.
       · cases h
     · cases h
 
+/-- The Symbol that stands for an unknown is no value that is known. -/
+theorem isSame_unknown {v w : Value M} {s : Shape} (hv : K.of v = some s) (hw : K.clear w = true) : isSame v w = false ∧ isSame w v = false := by
+  cases v <;> first
+    | (cases hv; done)
+    | skip
+  rename_i r
+  cases w with
+  | sym r' =>
+    have hn : r ≠ r' := by
+      rintro rfl
+      rw [Knowledge.clear, show K.shape r = some s from hv] at hw
+      cases hw
+    exact ⟨Bool.eq_false_iff.2 fun h => hn (Nat.eq_of_beq_eq_true h), Bool.eq_false_iff.2 fun h => hn (Nat.eq_of_beq_eq_true h).symm⟩
+  | prop o k => cases k <;> exact ⟨rfl, rfl⟩
+  | _ => exact ⟨rfl, rfl⟩
+
+/-- What is so whatever the unknowns are is also what the machine says of the Symbols that stand for them. -/
+theorem Knowledge.same_here {v w : Value M} {b : Bool} (h : K.same v w = some b) : isSame v w = b := by
+  unfold Knowledge.same at h
+  split at h
+  · cases h; rfl
+  · split at h
+    · next hs _ =>
+      split at h
+      · next hd => cases h; exact (isSame_unknown hs (Bool.and_eq_true_iff.1 hd).1).1
+      · cases h
+    · next hs =>
+      split at h
+      · next hd => cases h; exact (isSame_unknown hs (Bool.and_eq_true_iff.1 hd).1).2
+      · cases h
+    · cases h
+
 /-- Whether a value is one of some, when that is so whatever the unknowns are. -/
 def Knowledge.among (K : Knowledge M.toSorts) (v : Value M) : List (Value M) → Option Bool
   | [] => some false
