@@ -26,8 +26,9 @@ def viewOfSource (src : Source) : Option (Ecma.ParseNode × Script) :=
 
 /-- What can be taken for granted, from the most to nothing. -/
 def liberties : List Liberties := [
-  {}, { types := false }, { rounds := false }, { types := false, rounds := false }, { types := false, parameters := false },
-  ⟨false, true, false, false, false⟩, ⟨false, false, false, false, false⟩]
+  {}, { jobs := false }, { types := false }, { rounds := false }, { types := false, rounds := false }, { types := false, parameters := false },
+  { results := false, parameters := false, types := false, rounds := false, jobs := false },
+  { results := false, arrows := false, parameters := false, types := false, rounds := false, jobs := false }]
 
 /-- The simple forms of a script. A text that is put together in one of them can be a template or a sum. -/
 def simpleForms (view : Script) : List Source :=

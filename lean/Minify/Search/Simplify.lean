@@ -28,6 +28,8 @@ structure Liberties where
   types : Bool := true
   /-- A function that is called in one place can have its variables there. In a loop these keep what they had in the round before. -/
   rounds : Bool := true
+  /-- Nobody counts after how many jobs a promise has its value. -/
+  jobs : Bool := true
 deriving BEq, Hashable, Repr, Inhabited
 
 /-- What kind of value an expression has, when that is known. -/
@@ -891,6 +893,17 @@ def unfolded (c : Ctx) (f : Func) (args : List Item) : Option (List String × Li
     | _, _ => none
   return (slotNames f.params ++ vars, sets ++ more, body)
 
+/-- The same for a call of an async function that is awaited: its body can stand there, since it is another async function there. -/
+def awaitedCall (c : Ctx) (e : Expr) : Option (Func × List Item) := match e with
+  | .await (.call (.func f) false as) => if c.lib.jobs && f.async && !f.generator then some ({ f with async := false }, as) else none
+  | _ => none
+
+/-- `await` of a value, where that can be a promise. -/
+def awaited (v : Expr) : Expr := match v with
+  | .null | .bool _ | .num _ | .big _ | .str _ | .template .. | .array _ | .object _ | .func _ | .unary .. | .update .. | .await _ => v
+  | .binary op .. => if op == .and || op == .or || op == .coalesce then .await v else v
+  | v => .await v
+
 /-- A name for a variable that had the name of a parameter. -/
 partial def declaredName (c : Ctx) (x : String) : String :=
   let y := x ++ "'"
@@ -925,6 +938,13 @@ partial def simp (c : Ctx) (e : Expr) : S Expr := do
     let k ← (visit c).key k
     let k := match ruled c (.member .this opt k) with | .member _ _ k => k | _ => k
     return ruled c (.call (.member o opt k) opt' (← each (visit c).item as))
+  | .await e =>
+    let e := Expr.await (← simp c e)
+    let some (g, as) := awaitedCall c e | return e
+    let some (vars, sets, body) := unfolded c g as | return e
+    let some t := tailOf (fun | .return_ v => some v | _ => none) body | return e
+    modify (· ++ vars)
+    return ruled c (seqOf (collapsed c false (sets ++ t.es ++ [awaited ((t.value.getD none).getD .undefined)])))
   | .call (.seq es) opt as => return ruled c (.call (.seq (← es.mapM (simp c))) opt (← each (visit c).item as))
   | .call f false as =>
     let f ← simp c f
@@ -1020,7 +1040,8 @@ where
           let call := match e with
             | .call (.func f) false as => some (f, as, id)
             | .assign none (.target (.name x)) (.call (.func f) false as) => some (f, as, Expr.assign none (.target (.name x)))
-            | _ => none
+            | .assign none (.target (.name x)) v => (awaitedCall c v).map fun (f, as) => (f, as, fun v => .assign none (.target (.name x)) (awaited v))
+            | e => (awaitedCall c e).map fun (f, as) => (f, as, awaited)
           match call.bind fun (f, as, put) => (unfolded c f as).map fun u => (u, put) with
           | none => go (before ++ [e]) rest
           | some ((vars, sets, body), put) =>
