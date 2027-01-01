@@ -42,7 +42,7 @@ theorem agrees_sound {budget : Nat} {src out : Source} (h : agrees budget src ou
   unfold agreesIn at this
   simp only at this
   split at this
-  · exact verify_sound (plain_plain _) this
+  · exact verify_sound (summaries_right hp) this
   · cases this
 
 /-- The minifier for this page. -/
