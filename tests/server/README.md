@@ -1,6 +1,6 @@
 # Pages of a server, as scripts
 
-Each script prints the HTML of a page with its data, and nothing else. [`server/pairs.js`](../../server/pairs.js) writes them, and [`server/README.md`](../../server/README.md) says what is proved of them.
+Each script prints the HTML of a page with its data, and nothing else. `language.js` gets a text from `answer()`, and prints the page for it. [`server/pairs.js`](../../server/pairs.js) writes them, and [`server/README.md`](../../server/README.md) says what is proved of them.
 
 The scripts at the top, and `two-lazy-products/same-insides.js`, have React and React DOM 19.3.1 in them, as esbuild puts them into one file. Their license:
 

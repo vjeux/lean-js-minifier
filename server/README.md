@@ -21,9 +21,21 @@ With 64 threads these take half a minute, five minutes and one and a quarter.
 - **`same-insides`:** React renders the page, and gets the inside of its elements as texts. That's the way to go for a real app ([PLAN.md](PLAN.md)).
 - **`other-…`:** three mistakes that were put in on purpose. The check finds each of them: `&#39;` in the place of `&#x27;`, two texts without `<!-- -->` between them, and a style with `px` behind a number that has no unit.
 
+### For every text
+
+[`language.js`](../tests/server/language.js) is a page that gets a text from outside, and chooses its words by it ([language.jsx](language.jsx)). React and React DOM 19.3.1 are in it as npm has them. The compiled page writes the same HTML **whatever the text is**:
+
+```
+cd server/executable
+lake build facts-check
+lake exe facts-check named --page answers ../../tests/server/language.js ../../tests/server/language/*.js
+```
+
+That takes some two minutes, and the two mistakes get a no. (That folder has a newer lean-web-facts than the minifier, which knows pages with a text from outside.) The page shows its text nowhere. Where a page does, React escapes it with a regular expression, and the check can't follow that for a text that nobody knows yet.
+
 **What isn't proved:**
 
-- **Each yes is for one page with one set of data.** "For any data" is the next goal ([spec 080](../specs/080-html-on-a-server/spec.md)).
+- **For these three pages each yes is for one set of data,** the one in the script. The page in the next part is proved for every text that it gets. Data as JSON and lists are the next goal ([spec 080](../specs/080-html-on-a-server/spec.md)).
 - **The compiler itself.** A mistake of it can't get a yes, but for a page that nobody has checked there are only the tests here.
 - **Streams and hydration.** The scripts call `renderToString`. That React takes the page over in a browser is tested (`hydrate.js`, `ids.js`), and not proved.
 
@@ -52,4 +64,4 @@ node coverage.js path/to/your/src               # how much of a codebase can be 
 node native/data.js && rustc -O --edition 2021 native/main.rs -o native/page && ./native/page
 ```
 
-Nothing is proved of that one. [`executable/`](executable/README.md) has executables that are proved: for pages whose data is fixed they write what React's script writes, and one more reads a name and writes a page with it, for every name. [Spec 080](../specs/080-html-on-a-server/spec.md) says how it goes on: with one function in Lean between React and the machine code, and a theorem on each side of it.
+Nothing is proved of that one. [`executable/`](executable/README.md) has executables that are proved: they write what React's script writes, for pages whose data is fixed and for a page that chooses by a text from outside, whatever that is. One more reads a name and shows it, which is proved for every name on the side of the machine code alone. [Spec 080](../specs/080-html-on-a-server/spec.md) says how it goes on: with one function in Lean between React and the machine code, and a theorem on each side of it.
