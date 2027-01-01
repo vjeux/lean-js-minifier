@@ -7,9 +7,12 @@ Blocks that read all of the input, go through some bytes, put bytes behind the o
 R12 is how many bytes the input has, R14 is the address behind the last byte of the output, and R15 is 1. The input is at the beginning of the room, and the output at `most`.
 -/
 
-namespace Executable.Run
+namespace Executable
 
 open X86 X86.User X86.User.Linux X86.User.WpEnv X86.Demo Gpr
+
+/-- A byte of a file, in the words of the model. -/
+def toByte (b : UInt8) : Byte := b.toBitVec
 
 theorem toNat_ofNat {n : Nat} (h : n < 2 ^ 64) : (Bits.ofNat 64 n).toNat = n := Nat.mod_eq_of_lt h
 
@@ -243,9 +246,9 @@ theorem putFor_wp {b : Byte} {most : Nat} : ∀ {table : List (Byte × List Byte
       rw [is] at short then_
       exact putFor_wp w rbx_ short room then_
 
-/-- Goes through all bytes of the input. RSI is how many are done, and RBX the byte. -/
+/-- Goes through all bytes of the input. RSI is the address of the byte, RBP how many are done, and RBX the byte itself. -/
 def forEach (table : List (Byte × List Byte)) : Block :=
-  .put rbp (.ofNat 64 roomStart) ++ .put rsi 0 ++ .loop (.less rsi r12) (.load rbx rbp 0 ++ putFor table ++ .alu .add rbp Gpr.r15 ++ .alu .add rsi Gpr.r15)
+  .put rsi (.ofNat 64 roomStart) ++ .put rbp 0 ++ .loop (.less rbp r12) (.load rbx rsi 0 ++ putFor table ++ .alu .add rsi Gpr.r15 ++ .alu .add rbp Gpr.r15)
 
 theorem flatMap_short {table : List (Byte × List Byte)} {most : Nat} (each : ∀ b, (translate table b).length ≤ most) : ∀ xs : List Byte, (xs.flatMap (translate table)).length ≤ xs.length * most
   | [] => by simp
@@ -261,21 +264,21 @@ theorem forEach_wp {table : List (Byte × List Byte)} {most : Nat} (each : ∀ b
   have begin_ : roomStart = 1073741824 := rfl
   have high := X.short
   have before := w.before
-  refine ⟨fun n τ => ∃ k, k ≤ input.length ∧ n = input.length - k ∧ τ.regs.get rbp = .ofNat 64 (roomStart + k) ∧ τ.regs.get rsi = .ofNat 64 k ∧ Work X start input (out ++ (input.take k).flatMap (translate table)) τ ∧
+  refine ⟨fun n τ => ∃ k, k ≤ input.length ∧ n = input.length - k ∧ τ.regs.get rsi = .ofNat 64 (roomStart + k) ∧ τ.regs.get rbp = .ofNat 64 k ∧ Work X start input (out ++ (input.take k).flatMap (translate table)) τ ∧
     τ.read = σ.read ∧ τ.written = σ.written, ⟨input.length, 0, Nat.zero_le _, rfl, rfl, rfl, ?_, rfl, rfl⟩, ?_⟩
   · rw [List.take_zero, List.flatMap_nil, List.append_nil]
     exact ⟨w.r12, w.r14, w.r15, w.before, w.input, w.out⟩
-  rintro n τ ⟨k, left, rfl, rbp_, rsi_, work, read, written⟩
-  have rsi_n : (τ.regs.get rsi).toNat = k := by rw [rsi_, toNat_ofNat (by omega)]
+  rintro n τ ⟨k, left, rfl, rsi_, rbp_, work, read, written⟩
+  have rbp_n : (τ.regs.get rbp).toNat = k := by rw [rbp_, toNat_ofNat (by omega)]
   have r12_n : (τ.regs.get r12).toNat = input.length := by rw [work.r12, toNat_ofNat (by omega)]
   split
   · next going =>
     have going : k < input.length := by
       have := of_decide_eq_true going
-      rwa [rsi_n, r12_n] at this
+      rwa [rbp_n, r12_n] at this
     have here := List.getElem?_eq_getElem going
     have byte : τ.room k = input[k] := by have := work.input k _ here; rwa [Nat.zero_add] at this
-    have address : (τ.regs.get rbp + 0).toNat = roomStart + k := by rw [rbp_, show (0 : U64) = .ofNat 64 0 from rfl, add_ofNat, toNat_ofNat (by omega)]; omega
+    have address : (τ.regs.get rsi + 0).toNat = roomStart + k := by rw [rsi_, show (0 : U64) = .ofNat 64 0 from rfl, add_ofNat, toNat_ofNat (by omega)]; omega
     have short := flatMap_short each (input.take k)
     rw [List.length_take_of_le left] at short
     have all : (k + 1) * most ≤ input.length * most := Nat.mul_le_mul_right _ going
@@ -283,20 +286,20 @@ theorem forEach_wp {table : List (Byte × List Byte)} {most : Nat} (each : ∀ b
     refine ⟨input[k], by rw [address, byteAt_room (by omega), byte], ?_⟩
     have work' : Work X start input (out ++ (input.take k).flatMap (translate table)) (τ.set rbx (input[k].zext 64)) := ⟨work.r12, work.r14, work.r15, work.before, work.input, work.out⟩
     refine putFor_wp (most := most) work' rfl (each _) (by rw [List.length_append]; omega) fun υ h same => ?_
-    have rbp' : υ.regs.get rbp = .ofNat 64 (roomStart + k) := (same.regs rbp rfl).trans rbp_
-    have rsi' : υ.regs.get rsi = .ofNat 64 k := (same.regs rsi rfl).trans rsi_
+    have rsi' : υ.regs.get rsi = .ofNat 64 (roomStart + k) := (same.regs rsi rfl).trans rsi_
+    have rbp' : υ.regs.get rbp = .ofNat 64 k := (same.regs rbp rfl).trans rbp_
     refine ⟨input.length - (k + 1), by omega, k + 1, going, rfl, ?_, ?_, ?_, same.read.trans read, same.written.trans written⟩
-    · show υ.regs.get rbp + υ.regs.get Gpr.r15 = _
-      rw [rbp', h.r15, show (1#64 : U64) = .ofNat 64 1 from rfl, add_ofNat]; rfl
     · show υ.regs.get rsi + υ.regs.get Gpr.r15 = _
-      rw [rsi', h.r15, show (1#64 : U64) = .ofNat 64 1 from rfl, add_ofNat]
+      rw [rsi', h.r15, show (1#64 : U64) = .ofNat 64 1 from rfl, add_ofNat]; rfl
+    · show υ.regs.get rbp + υ.regs.get Gpr.r15 = _
+      rw [rbp', h.r15, show (1#64 : U64) = .ofNat 64 1 from rfl, add_ofNat]
     · have next : out ++ (input.take (k + 1)).flatMap (translate table) = out ++ (input.take k).flatMap (translate table) ++ translate table input[k] := by
         rw [List.take_add_one, here, Option.toList_some, List.flatMap_append, List.flatMap_singleton, List.append_assoc]
       rw [next]
       exact ⟨h.r12, h.r14, h.r15, h.before, h.input, h.out⟩
   · next done =>
     have : k = input.length := by
-      have : ¬ (τ.regs.get rsi).toNat < (τ.regs.get r12).toNat := fun h => done (decide_eq_true h)
+      have : ¬ (τ.regs.get rbp).toNat < (τ.regs.get r12).toNat := fun h => done (decide_eq_true h)
       omega
     subst this
     rw [List.take_length] at work
@@ -304,22 +307,19 @@ theorem forEach_wp {table : List (Byte × List Byte)} {most : Nat} (each : ∀ b
 
 /-! ## Writing the output -/
 
-/-- Writes the bytes of the room from `start` to where R14 is, and ends the process. RBX is the address of the first byte that isn't written yet. -/
-def writeAll (start : Nat) : Block :=
-  .put rbx (.ofNat 64 (roomStart + start)) ++
-  .loop (.less rbx Gpr.r14) (.copy rsi rbx ++ .copy rdx Gpr.r14 ++ .alu .sub rdx rbx ++ .write ++ .cond (.less rdx rax) (.exit 1) .skip ++ .alu .add rbx rax) ++
-  .exit 0
+/-- Writes the bytes from RBX to R14, and ends the process. RBX is always the address of the first byte that isn't written yet. -/
+def send : Block :=
+  .loop (.less rbx Gpr.r14) (.copy rsi rbx ++ .copy rdx Gpr.r14 ++ .alu .sub rdx rbx ++ .write ++ .cond (.less rdx rax) (.exit 1) .skip ++ .alu .add rbx rax) ++ .exit 0
 
-/-- spec 080 FR6: everything is written then, in pieces of any size, and the process ends with 0. -/
-theorem writeAll_wp (w : Work X start input out σ) (room : start + out.length ≤ X.room) (fresh : σ.written = [])
-    (good : ∀ trace, Told σ.read out trace → X.good trace (.exited 0#8)) : (writeAll start).wp X Q σ := by
-  have begin_ : roomStart = 1073741824 := rfl
-  have high := X.short
-  refine ⟨fun n τ => ∃ k, k ≤ out.length ∧ n = out.length - k ∧ τ.regs.get rbx = .ofNat 64 (roomStart + start + k) ∧ τ.regs.get Gpr.r14 = .ofNat 64 (roomStart + start + out.length) ∧ Has τ.room start out ∧
-    τ.read = σ.read ∧ τ.written = out.take k, ⟨out.length, 0, Nat.zero_le _, rfl, rfl, w.r14, w.out, rfl, fresh⟩, ?_⟩
-  rintro n τ ⟨k, left, rfl, rbx_, r14_, has, read, written⟩
-  have rbx_n : (τ.regs.get rbx).toNat = roomStart + start + k := by rw [rbx_, toNat_ofNat (by omega)]
-  have r14_n : (τ.regs.get Gpr.r14).toNat = roomStart + start + out.length := by rw [r14_, toNat_ofNat (by omega)]
+/-- spec 080 FR6: everything is written then, in pieces of any size, and the process ends with 0. The bytes can be in the file or in the room. -/
+theorem send_wp {start : Nat} {out : List Byte} (rbx_ : σ.regs.get rbx = .ofNat 64 start) (r14_ : σ.regs.get Gpr.r14 = .ofNat 64 (start + out.length)) (low : start + out.length ≤ 2 ^ 46)
+    (there : ∀ i b, out[i]? = some b → X.byteAt σ.room (start + i) = some b) (fresh : σ.written = []) (good : ∀ trace, Told X.input.isSome σ.read out trace → X.good trace (.exited 0#8)) :
+    send.wp X Q σ := by
+  refine ⟨fun n τ => ∃ k, k ≤ out.length ∧ n = out.length - k ∧ τ.regs.get rbx = .ofNat 64 (start + k) ∧ τ.regs.get Gpr.r14 = .ofNat 64 (start + out.length) ∧ τ.room = σ.room ∧
+    τ.read = σ.read ∧ τ.written = out.take k, ⟨out.length, 0, Nat.zero_le _, rfl, rbx_, r14_, rfl, rfl, fresh⟩, ?_⟩
+  rintro n τ ⟨k, left, rfl, rbx_, r14_, room, read, written⟩
+  have rbx_n : (τ.regs.get rbx).toNat = start + k := by rw [rbx_, toNat_ofNat (by omega)]
+  have r14_n : (τ.regs.get Gpr.r14).toNat = start + out.length := by rw [r14_, toNat_ofNat (by omega)]
   split
   · next going =>
     have going : k < out.length := by
@@ -333,20 +333,20 @@ theorem writeAll_wp (w : Work X start input out σ) (room : start + out.length �
     · exact fun e => by have := List.drop_eq_nil_iff.1 e; omega
     · intro i b hb
       rw [List.getElem?_drop] at hb
-      have ⟨inside, _⟩ := List.getElem?_eq_some_iff.1 hb
       show X.byteAt τ.room ((τ.regs.get rbx).toNat + i) = _
-      rw [rbx_n, show roomStart + start + k + i = roomStart + (start + (k + i)) by omega, byteAt_room (by omega), has _ b hb]
+      rw [rbx_n, room, Nat.add_assoc]
+      exact there _ b hb
     rw [List.length_drop] at most
     have rdx' : g.get rdx = τ.regs.get Gpr.r14 - τ.regs.get rbx := kept rdx rfl
-    have rbx' : g.get rbx = .ofNat 64 (roomStart + start + k) := (kept rbx rfl).trans rbx_
-    have r14' : g.get Gpr.r14 = .ofNat 64 (roomStart + start + out.length) := (kept Gpr.r14 rfl).trans r14_
+    have rbx' : g.get rbx = .ofNat 64 (start + k) := (kept rbx rfl).trans rbx_
+    have r14' : g.get Gpr.r14 = .ofNat 64 (start + out.length) := (kept Gpr.r14 rfl).trans r14_
     have rax_n : (g.get rax).toNat = m := by rw [rax_, toNat_ofNat (by omega)]
     show Block.wp X (.cond _ _ _) _ _
     unfold Block.wp
     rw [ite_eq_right (by simp only [Test.holds, decide_eq_true_eq]; rw [rdx', rdx_n, rax_n]; omega)]
-    refine ⟨out.length - (k + m), by omega, k + m, by omega, rfl, ?_, r14', has, read, ?_⟩
+    refine ⟨out.length - (k + m), by omega, k + m, by omega, rfl, ?_, r14', room, read, ?_⟩
     · show g.get rbx + g.get rax = _
-      rw [rbx', rax_, add_ofNat]; congr 1; omega
+      rw [rbx', rax_, add_ofNat, Nat.add_assoc]
     · show τ.written ++ (out.drop k).take m = _
       rw [written, List.take_add]
   · next done =>
@@ -357,4 +357,15 @@ theorem writeAll_wp (w : Work X start input out σ) (room : start + out.length �
     rw [List.take_length] at written
     exact fun trace told => good trace (by rw [← read, ← written]; exact told)
 
-end Executable.Run
+/-- Writes the output, and ends the process. -/
+def sendOutput (start : Nat) : Block := .put rbx (.ofNat 64 (roomStart + start)) ++ send
+
+theorem sendOutput_wp (w : Work X start input out σ) (room : start + out.length ≤ X.room) (fresh : σ.written = []) (good : ∀ trace, Told X.input.isSome σ.read out trace → X.good trace (.exited 0#8)) :
+    (sendOutput start).wp X Q σ := by
+  have high := X.short
+  refine send_wp (σ := σ.set rbx _) (start := roomStart + start) rfl w.r14 (by omega) (fun i b hb => ?_) fresh good
+  have ⟨inside, _⟩ := List.getElem?_eq_some_iff.1 hb
+  show X.byteAt σ.room _ = _
+  rw [Nat.add_assoc, byteAt_room (by omega), w.out i b hb]
+
+end Executable

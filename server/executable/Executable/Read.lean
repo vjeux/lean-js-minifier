@@ -135,9 +135,9 @@ theorem took_wp {k : SyscallReply → M UserRegs} {P : SyscallReply → View int
       KernelProgWp f S.linux W goal i Q ((unmarshal (readArgs fd start count) unmodelled (some a)).bind k) pins (v.answered i (readRequest fd start count) a)) :
     KernelProgWp f S.linux W goal i Q ((readingSignals i fd.toNat v.kernel (v.kernel.recordRoom (readArgs fd start count)) (drainThenSend i readRow anyResult (readArgs fd start count))).bind k) pins v := by
   refine ⟨⟨granted, id⟩, ?_⟩
-  simp only [drainThenSend, getModifyState, request, bind, KernelProg.bind, KernelProg.interpret, atRequest, onReply, plain.singleThreaded, plain.stores.1, sendAndReceive,
+  simp only [getModifyState, request, bind, KernelProg.bind, KernelProg.interpret, atRequest, onReply, plain.singleThreaded, plain.stores.1, sendAndReceive,
     Bool.not_false, Bool.and_true, ↓reduceIte, Result.interruptible, Bool.not_true, Bool.false_eq_true]
-  have alone : expose i v.kernel = v.kernel := if_pos (beq_iff_eq.2 plain.single)
+  have alone : expose i v.kernel = v.kernel := ite_eq_left (beq_iff_eq.2 plain.single)
   refine ⟨⟨alone.symm ▸ granted, fun h => alone.symm ▸ h⟩, ?_⟩
   simp only [alone, plain.uncut, Bool.false_eq_true, ↓reduceIte, askOr, askWorld, request, awaitReply, bind, KernelProg.bind, KernelProg.interpret, atRequest, onReply]
   generalize reading : ({ thread := i, fd := fd.toNat, table := v.kernel.fds, room := v.kernel.recordRoom (readArgs fd start count), taken := [] } : Reading) = r
@@ -157,13 +157,12 @@ theorem took_wp {k : SyscallReply → M UserRegs} {P : SyscallReply → View int
 
 /-- The buffer while the kernel holds it, with any bytes in it: Linux stores what it read there. -/
 theorem fill_wp {k : Unit → M UserRegs} {old bytes : List Byte} (held : PointsTo v.kernel.space f v.mem .write start.toNat old) (size : old.length = count.toNat) (short : bytes.length ≤ count.toNat)
-    (granted : v.Intact S.linux pins)
     (rest : KernelProgWp f S.linux W goal i Q (k ()) pins { v with mem := v.kernel.space.store v.mem start.toNat bytes }) :
     KernelProgWp f S.linux W goal i Q ((scatter bytes [room start count]).bind k) pins v := by
   have all : bytes.take (room start count).size = bytes := List.take_of_length_le short
   have part : PointsTo v.kernel.space f v.mem .write start.toNat (old.take bytes.length) := held.take _
   have length : (old.take bytes.length).length = bytes.length := List.length_take_of_le (by omega)
-  simp only [scatter, all, bind, KernelProg.bind, pure]
+  simp only [scatter, all, bind, pure]
   refine ⟨?_, ?_, ?_⟩
   · have := grants_one (S := S) part
     rw [length] at this
@@ -207,7 +206,7 @@ theorem read_wp (t : Transfer u.gpr 0#64 fd start count) (plain : v.kernel.Plain
     cases got.outputs
     rfl
   rw [shape, KernelProg.bind_assoc]
-  refine fill_wp held size got.fits kept ?_
+  refine fill_wp held size got.fits ?_
   exact finish_wp plain kept (next bytes got)
 
 end X86.User.Linux

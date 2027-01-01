@@ -32,9 +32,9 @@ On a server a React page is a function: it gets data and gives a text. Most of t
 | FR1 | `lake exe facts-check named tests/server/one-product.js tests/server/one-product/*.js`, and the same for the other pages | conformance |
 | FR2 | `npm run pairs` in `server/`; the same command as for FR1 | integration |
 | FR3 | `npm test` in `server/` | unit |
-| FR4 | TODO a page with `JSON.parse(answer())` in `tests/server`; TODO `theorem` in lean-web-facts for two scripts and one answer | proof |
-| FR5 | `def Executable.ScriptWrites` and `theorem Executable.make_correct` for a page whose data is fixed, where the function is a constant; TODO for a page that gets its data | proof |
-| FR6 | `theorem Executable.writes_correct`, `theorem Executable.make_correct`, and `lake exe page-to-executable` with the scripts of `tests/server`; TODO for a page that gets its data | proof |
+| FR4 | `theorem Facts.Answers.same_for_every_answer` in lean-web-facts, with `tests/server/greeting.js` there, which has a small React and escapes nothing; TODO the same with React DOM's escape function, and with a list of any length | proof |
+| FR5 | `def Executable.ScriptWrites` and `theorem Executable.make_correct` for a page whose data is fixed, where the function is a constant; `theorem Executable.makeAround_correct` for a page around one text that it reads, where the function is the escaped text between two fixed ones. That React's script prints the same for every text: TODO | proof |
+| FR6 | `theorem Executable.Program.correct` for every program of the small language; `theorem Executable.fixed_correct`, `theorem Executable.around_correct`; `lake exe page-to-executable` with the scripts of `tests/server` and with `tests/server/hello`; TODO for data in JSON, with lists and conditions | proof |
 | FR7 | `npm test` and `node request.js` in `server/`; `server/native` | integration |
 
 ## Decision log
@@ -52,3 +52,7 @@ vjeux, Jan 1 2027: "Just to be crystal clear, what you are doing is not just the
 vjeux, Jan 1 2027: "If I wanted to write directly to assembly so that it bypasses node, the js runtime, react... and prove that it does the same thing, how would you go about it?" With two theorems that meet at one function in Lean (FR5), so that neither has to know of the other: what JavaScript is stays on one side, and what a processor does on the other.
 
 For the second one vjeux named the [x86 model of Rattle](https://github.com/anthropics/rattle/tree/main/x86-model) (Apache 2.0): processors and processes of Linux, in Lean, with a small compiler that is proved down to the bytes of its executables. It is a research preview that nobody maintains, so a copy of it is in `server/executable/third_party`, with what was changed for our version of Lean.
+
+### DEC-4 — A small language, proved once
+
+A page that reads its data has loops and conditions, and a proof about machine code for each page would be made again and again. So there is a small language between the function of FR5 and the machine code: `if`, `while`, registers, bytes of memory, `read`, `write` and `exit` (`Executable.Block`). Its compiler is proved for every program, down to the file that Linux loads (`Executable.Program.correct`). A page is then a program in it, put together from blocks that have theorems of their own, and nobody speaks of an address or a flag again. Coordinator's decision, Jan 1 2027, on what vjeux wrote of the runtime: "Please write it in a way that we can build a really good library for a lot of use cases down the line".

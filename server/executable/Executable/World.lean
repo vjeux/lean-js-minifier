@@ -63,15 +63,18 @@ theorem left_of_trace {input : Option (List Byte)} {left : List Byte} {trace : L
     | act moves => exact moves.elim
   | silent before step ih => cases step with | internal moves => exact moves.elim
 
-/-- Reads from standard input and writes to standard output, and nothing else. -/
-def talk (e : Event interface) : Bool := isTransfer [.read] 0#64 e || isTransfer writeCalls 1#64 e
+/-- A read from standard input, when there is one, or a write to standard output. -/
+def talk (asks : Bool) (e : Event interface) : Bool := (asks && isTransfer [.read] 0#64 e) || isTransfer writeCalls 1#64 e
 
-/-- What has happened: nothing but reads and writes, `read` bytes of the input are read, and `written` is written. -/
-structure Told (read : Nat) (written : List Byte) (trace : List (Event interface)) : Prop where
-  only : trace.all talk = true
+/-- What has happened: nothing but writes to standard output and, when the program `asks`, reads from standard input. `read` bytes of the input are read, and `written` is written. -/
+structure Told (asks : Bool) (read : Nat) (written : List Byte) (trace : List (Event interface)) : Prop where
+  only : trace.all (talk asks) = true
   read : readBy trace = read
   written : output 1#64 trace = written
 
-theorem Told.start : Told 0 [] [] := ⟨rfl, rfl, rfl⟩
+theorem Told.start {asks : Bool} : Told asks 0 [] [] := ⟨rfl, rfl, rfl⟩
+
+/-- Without an input it's what Rattle's model calls `Prints`. -/
+theorem Told.prints {text : List Byte} {trace : List (Event interface)} (h : Told false 0 text trace) : Prints text trace (.exited 0#8) := ⟨h.only, h.written, rfl⟩
 
 end Executable

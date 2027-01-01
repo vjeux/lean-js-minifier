@@ -1,4 +1,4 @@
-import Executable.Run
+import Executable.Logic
 
 /-!
 # The language in which the programs are written
@@ -8,7 +8,7 @@ it. `Block.wp b Q σ` says what has to be right at the beginning, so that `b` en
 the machine code does what `wp` says, on Rattle's model of the processor and of Linux.
 -/
 
-namespace Executable.Run
+namespace Executable
 
 open X86 X86.User X86.User.Linux X86.User.WpEnv X86.Demo
 
@@ -112,7 +112,7 @@ def Block.wp : Block → (Now → Prop) → Now → Prop
         g.get .rax = .ofNat 64 n → Goes.Kept (σ.set .rdi 0).regs g → Q { σ with regs := g, read := σ.read + n, room := fill σ.room at_ bytes }
   | .write, Q, σ => ∃ bytes : List Byte, (σ.regs.get .rdx).toNat = bytes.length ∧ bytes ≠ [] ∧ (∀ i b, bytes[i]? = some b → X.byteAt σ.room ((σ.regs.get .rsi).toNat + i) = some b) ∧
       ∀ g n, 0 < n → n ≤ bytes.length → g.get .rax = .ofNat 64 n → Goes.Kept (σ.set .rdi 1).regs g → Q { σ with regs := g, written := σ.written ++ bytes.take n }
-  | .exit status, _, σ => ∀ trace, Told σ.read σ.written trace → X.good trace (.exited (status.slice 0 8))
+  | .exit status, _, σ => ∀ trace, Told X.input.isSome σ.read σ.written trace → X.good trace (.exited (status.slice 0 8))
   | .seq a b, Q, σ => a.wp (b.wp Q) σ
   | .cond t yes no, Q, σ => if t.holds σ.regs then yes.wp Q σ else no.wp Q σ
   | .loop t body, Q, σ => ∃ I : Nat → Now → Prop, (∃ n, I n σ) ∧ ∀ n τ, I n τ → if t.holds τ.regs then body.wp (fun τ' => ∃ m, m < n ∧ I m τ') τ else Q τ
@@ -229,4 +229,4 @@ theorem Block.goes : ∀ (b : Block), b.right = true → ∀ {Q : Now → Prop} 
         exact k _ this
     exact Goes.jump (rest := body.code ++ _) (Setting.EndsWith.after (body := body.code) inside) (Goes.address_add (body := body.code) inside) (turns n σ start) here
 
-end Executable.Run
+end Executable

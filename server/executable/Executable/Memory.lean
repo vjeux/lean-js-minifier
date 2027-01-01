@@ -1,4 +1,4 @@
-import Executable.Logic
+import X86Demo.Proofs.Correct
 
 /-!
 # Single bytes in memory, comparisons and jumps
@@ -40,12 +40,12 @@ theorem Runs.place {la : U64} {kind : AccessKind} {b : Byte} {Q} (o : Ordinary s
     simp [Segmentation.longModeBase, nullDataSegments] at this ⊢) span
   refine .bind (.done (o.linearAligned flat span) ?_)
   refine .bind (.done (o.programAccess _) ?_)
-  rw [Physical.locate, show min 1 (pageBytes - la.toNat % pageBytes) = 1 by unfold pageBytes; omega, if_pos (by rfl), Physical.locateLines,
-    if_pos (leb_iff.2 (by unfold lineBytes; omega))]
+  rw [Physical.locate, show min 1 (pageBytes - la.toNat % pageBytes) = 1 by unfold pageBytes; omega, ite_eq_left (by rfl), Physical.locateLines,
+    ite_eq_left (leb_iff.2 (by unfold lineBytes; omega))]
   exact .lift (.bind (.translate plain low found restarts (k p found value allowed)))
 
 theorem one_byte (b : Byte) : Bits.ofBytes (8 * 1) [b] = b := by
-  simp [Bits.ofBytes, Bits.ofLanes, Bits.ofList]
+  simp [Bits.ofBytes, Bits.ofList]
 
 theorem lane_zero (b : Byte) : Bits.lane b 8 0 = b := by
   simp [Bits.lane, Bits.slice, Bits.zext]
@@ -89,7 +89,7 @@ theorem Runs.storeOne {p : PAddr} {la : Nat} {b : Byte} {Q} (found : s.space.loo
   rwa [this] at k
 
 theorem address {base : Gpr} {start : U64} {env} : effectiveAddress (place base start) env r = .ret (r.gpr.get base + start, r) := by
-  simp [effectiveAddress, place, AddrOrigin.value, bind, pure, Sem.regs, Prog.bind, Bits.zext, Size16Up.bits]
+  simp [effectiveAddress, place, AddrOrigin.value, bind, pure, Sem.regs, Prog.bind, Bits.zext]
 
 /-! ## Comparisons -/
 

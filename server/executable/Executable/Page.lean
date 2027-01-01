@@ -1,4 +1,4 @@
-import Executable.Writes
+import Executable.Fixed
 import Facts.Pages.Compare
 
 /-!
@@ -25,12 +25,10 @@ def ScriptWrites (src : Source) (bytes : List UInt8) : Prop :=
   ∀ p ∈ Page.browsers, ∃ v c, (∀ cs, Ecma.Machine.Runs (Page.page p).P (Page.page p).H ((Page.page p).start src) cs (.done v c cs)) ∧
     written (shown ((Page.page p).observe c)) = some bytes
 
-def toByte (b : UInt8) : Byte := b.toBitVec
-
 /-- In every fair run on Linux the file writes these bytes to standard output, does nothing else, and exits with 0. `Ready` says what is taken for granted of Linux and of how the
 program is started: standard output is open, and writes to it succeed, if only in part. -/
 def FileWrites (file : List Byte) (bytes : List UInt8) : Prop :=
-  ∀ h launch world, Demo.Ready h launch world → Correct x86Isa h .any .alone world (.ofList file) launch fun _ => Prints (bytes.map toByte)
+  EndsWell none file (Prints (bytes.map toByte))
 
 /-- What all engines have written, if it's the same. -/
 def agreed : List (Option Shown) → Option (List UInt8)
@@ -42,7 +40,7 @@ def agreed : List (Option Shown) → Option (List UInt8)
 /-- The executable for a script, and what it writes. -/
 def make (src : Source) : Option (List Byte × List UInt8) :=
   match agreed (Page.results (budgetFor src) src) with
-  | some bytes => if isRight (bytes.map toByte) then some (bytesOf (bytes.map toByte), bytes) else none
+  | some bytes => if (fixed (bytes.map toByte)).right then some ((fixed (bytes.map toByte)).file, bytes) else none
   | none => none
 
 theorem agreed_all {bytes : List UInt8} : ∀ {os : List (Option Shown)}, agreed os = some bytes → ∀ o ∈ os, o.bind written = some bytes
@@ -71,7 +69,7 @@ theorem make_correct {src : Source} {file : List Byte} {bytes : List UInt8} (h :
     split at h
     · next right =>
       cases h
-      refine ⟨fun p hp => ?_, fun _ _ _ ready => writes_correct right ready⟩
+      refine ⟨fun p hp => ?_, fixed_correct right⟩
       have all := agreed_all hb
       rw [Page.results_eq] at all
       have here := all _ (List.mem_map.2 ⟨p, hp, rfl⟩)

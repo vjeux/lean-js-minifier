@@ -7,7 +7,7 @@ import Executable.Block
 file, however Linux loads it. The proof about the header follows the one of `X86Demo/Proofs/Correct.lean` in Rattle's x86 model (Copyright 2026 Anthropic PBC, Apache License 2.0).
 -/
 
-namespace Executable.Run
+namespace Executable
 
 open X86 X86.User X86.User.Linux X86.User.WpEnv X86.Demo
 
@@ -133,7 +133,7 @@ theorem room_kept {boot : Boot} {launch : Launch} {x : ProcessImage} {X : Settin
   rw [base_, Nat.zero_add, Nat.mul_div_cancel _ (by decide)] at mapped
   have state : ((x.state boot launch).pages.get page) = some ⟨frame, true, true, false, .normal⟩ := mapped
   rw [MmState.lazyFree, state]
-  simp [roomSegment]
+  simp
 
 /-- spec 080 FR6: for every program, what `wp` promises is so in every fair run of its file. -/
 theorem Program.correct {p : Program} (right : p.right = true) {input : Option (List Byte)} {good : List (Event interface) → ExitStatus → Prop}
@@ -188,4 +188,4 @@ theorem Program.correct {p : Program} (right : p.right = true) {input : Option (
   refine goes _ ⟨⟨_, is⟩, encoded⟩ _ _ ⟨apart, mapped rfl, mapped rfl, fun kind use => empty ?_, .start, fun h => ⟨ProcessImage.has (reads h).2 (by decide), (reads h).1, room_kept l rfl (.tail _ (.head _))⟩⟩
   rcases use with _ | ⟨_, _ | ⟨_, ⟨⟩⟩⟩ <;> rfl
 
-end Executable.Run
+end Executable

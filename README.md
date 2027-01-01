@@ -129,7 +129,7 @@ The check doesn't ask who wrote the second script, or how. `lake exe facts-check
 
 ### HTML on a server
 
-The same check compares what two scripts print on a server. [`server/`](server/README.md) has a prototype of a compiler that turns the JSX of a React page into string concatenation, and three pages of a shop for which it's proved that this gives the same HTML as the real `react-dom/server` 19.3.1, each with the data that is in it. The script has 13 KB then, in the place of 310. For *any* data that isn't proved yet. [`server/executable/`](server/executable/README.md) goes down to machine code: one theorem from React's script to a Linux executable that writes the same bytes, for pages whose data is fixed.
+The same check compares what two scripts print on a server. [`server/`](server/README.md) has a prototype of a compiler that turns the JSX of a React page into string concatenation, and three pages of a shop for which it's proved that this gives the same HTML as the real `react-dom/server` 19.3.1, each with the data that is in it. The script has 13 KB then, in the place of 310. For *any* data that isn't proved yet. [`server/executable/`](server/executable/README.md) goes down to machine code: one theorem from React's script to a Linux executable that writes the same bytes, for pages whose data is fixed, and a page that reads a name when it runs, proved for every name on the side of the machine code.
 
 ## What it leaves alone, and what is still wrong
 
