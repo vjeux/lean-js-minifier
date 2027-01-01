@@ -33,8 +33,8 @@ On a server a React page is a function: it gets data and gives a text. Most of t
 | FR2 | `npm run pairs` in `server/`; the same command as for FR1 | integration |
 | FR3 | `npm test` in `server/` | unit |
 | FR4 | TODO a page with `JSON.parse(answer())` in `tests/server`; TODO `theorem` in lean-web-facts for two scripts and one answer | proof |
-| FR5 | TODO `def` of the first page; TODO `theorem` that React's script prints it | proof |
-| FR6 | TODO `theorem` about the first executable | proof |
+| FR5 | `def Executable.ScriptWrites` and `theorem Executable.make_correct` for a page whose data is fixed, where the function is a constant; TODO for a page that gets its data | proof |
+| FR6 | `theorem Executable.writes_correct`, `theorem Executable.make_correct`, and `lake exe page-to-executable` with the scripts of `tests/server`; TODO for a page that gets its data | proof |
 | FR7 | `npm test` and `node request.js` in `server/`; `server/native` | integration |
 
 ## Decision log
@@ -51,4 +51,4 @@ vjeux, Jan 1 2027: "Just to be crystal clear, what you are doing is not just the
 
 vjeux, Jan 1 2027: "If I wanted to write directly to assembly so that it bypasses node, the js runtime, react... and prove that it does the same thing, how would you go about it?" With two theorems that meet at one function in Lean (FR5), so that neither has to know of the other: what JavaScript is stays on one side, and what a processor does on the other.
 
-For the second one vjeux named the [x86 model of Rattle](https://github.com/anthropics/rattle/tree/main/x86-model) (Apache 2.0): processors and processes of Linux, in Lean, with a small compiler that is proved down to the bytes of its executables. It is a research preview that nobody maintains, so it is pinned.
+For the second one vjeux named the [x86 model of Rattle](https://github.com/anthropics/rattle/tree/main/x86-model) (Apache 2.0): processors and processes of Linux, in Lean, with a small compiler that is proved down to the bytes of its executables. It is a research preview that nobody maintains, so a copy of it is in `server/executable/third_party`, with what was changed for our version of Lean.

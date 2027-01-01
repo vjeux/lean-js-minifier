@@ -52,4 +52,4 @@ node coverage.js path/to/your/src               # how much of a codebase can be 
 node native/data.js && rustc -O --edition 2021 native/main.rs -o native/page && ./native/page
 ```
 
-Nothing is proved of it. [Spec 080](../specs/080-html-on-a-server/spec.md) says how that can be done: with one function in Lean between React and the machine code, and a theorem on each side of it.
+Nothing is proved of that one. [`executable/`](executable/README.md) has the first executables that are proved to write what React's script writes, for pages whose data is fixed. [Spec 080](../specs/080-html-on-a-server/spec.md) says how it goes on: with one function in Lean between React and the machine code, and a theorem on each side of it.

@@ -1,0 +1,36 @@
+# A page of a server as an executable for Linux, with a theorem that it writes what React's script writes (spec 080 FR5, FR6).
+# A package of its own, for it needs a model of the processor, which the minifier doesn't.
+name = "page-to-executable"
+defaultTargets = ["Executable", "page-to-executable"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+# JavaScript, and what is proved of every run of it. The same commit as in the package above.
+[[require]]
+name = "lean-web-facts"
+git = "https://github.com/vjeux/lean-web-facts"
+rev = "1e470c4e6247cd1520b3f29aa8d534538e159621"
+
+# The processor, and Linux. From https://github.com/anthropics/rattle, see third_party/README.md.
+[[require]]
+name = "x86"
+path = "third_party/x86-model/x86/lean"
+
+[[require]]
+name = "x86-user"
+path = "third_party/x86-model/x86-user/lean"
+
+[[require]]
+name = "x86-demo"
+path = "third_party/x86-model/x86-demo"
+
+[[lean_lib]]
+name = "Executable"
+globs = ["Executable.+"]
+leanOptions = { maxRecDepth = 2048 }
+
+[[lean_exe]]
+name = "page-to-executable"
+root = "Main"
