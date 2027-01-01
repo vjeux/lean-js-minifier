@@ -286,6 +286,11 @@ def program (p : EcmaEngine.Profile) : Machine.Program := programOf (whole p)
 /-- What HTML gives each document besides what its own text says of it. -/
 def slots : NameMap (List Member) := .ofEntries [(n%"Document", [{ name := n%"browsing context", default := some .null }])]
 
+/-- Whether a name has “ of ” in it, as that of what one text says for another has, `insertion steps of html`. The host looks for such names whenever an event goes through the tree. -/
+def saysOf : List Nat → Bool
+  | [] => false
+  | c :: cs => Web.Idl.startsWith (c :: cs) t%" of " || saysOf cs
+
 /-- What the steps of Web IDL ask of the host, in such a program: what is declared, which of it has steps, and what an object of each interface has from the start. -/
 def sourceOf (P : Option Notation.Program) : Web.Bindings.Source :=
   let algs := (P.map (·.algs)).getD .leaf
@@ -296,7 +301,7 @@ def sourceOf (P : Option Notation.Program) : Web.Bindings.Source :=
     firstStates := Run.Interfaces.together ((windows :: Web.Gen.Latest.firstStates).map fun one =>
       .ofSorted ((one.filter fun (_, state, _) => algs.contains state).map fun (interface, state) => (interface, [state])))
     params := fun id => (algs.find? id).map (·.params)
-    algorithms := algs.toList.filterMap fun (id, _) => if id.bytes.contains 0x20 then some id else none }
+    algorithms := algs.toList.filterMap fun (id, _) => if saysOf id.bytes then some id else none }
 
 /-! ## The document as a text -/
 

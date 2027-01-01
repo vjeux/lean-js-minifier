@@ -43,25 +43,31 @@ def describe : Stop → String
   | .invalidChoice => "a choice that isn't allowed"
 
 /-- The step that comes next, and what called it. -/
-def whereIs (fs : List (Frame sorts)) : String :=
+def whereIs {S : Sorts} (fs : List (Frame S)) : String :=
   let steps := (fs.take 4).map fun
     | .alg id pc _ _ => s!"{Name.toString id}:{pc}"
     | .resumed .. => "…"
   s!"at {" < ".intercalate steps}"
 
-def runUntil {K : Knowledge sorts} {agent : Ref} : (budget : Nat) → W.Small K agent → Halt W K agent
-  | 0, _ => .fails "too many steps"
-  | n + 1, c => match Knowledge.call (M := Page.M p) K Summary.all W.page.P c with
-    | some c => runUntil n c
-    | none => match Knowledge.lacksToCall (M := Page.M p) K Summary.all W.page.P c with
-      | some (op, args) => .lacks c op args
-      | none => match Knowledge.step (M := Page.M p) K W.page.P (W.host K agent) c with
-        | .next c => runUntil n c
-        | .needs _ _ => .waits c
-        | .done _ _ => .fails "the page ends"
-        | .stop why _ => match Knowledge.lacksToStep (M := Page.M p) K W.page.P c with
-          | some (op, args) => .lacks c op args
-          | none => .fails s!"{describe why} {whereIs c.frames}"
+/-- The same for any model and any host. They are arguments of this function, so what they can do is made once for a run, and not for every step. -/
+def haltOf {M : Model} {H : HostOps M} {α : Type} (K : Knowledge M.toSorts) (ss : List (Summary M)) (P : Machine.Program) (waits : Config M H → α)
+    (lacks : Config M H → Op → List (Value M) → α) (fails : String → α) : (budget : Nat) → Config M H → α
+  | 0, _ => fails "too many steps"
+  | n + 1, c => match K.call ss P c with
+    | some c => haltOf K ss P waits lacks fails n c
+    | none => match K.lacksToCall ss P c with
+      | some (op, args) => lacks c op args
+      | none => match K.step P H c with
+        | .next c => haltOf K ss P waits lacks fails n c
+        -- The configuration that comes back is where the run is. Nobody has the one from before then, so its store is changed in place.
+        | .needs c _ => waits c
+        | .done _ _ => fails "the page ends"
+        | .stop why c => match K.lacksToStep P c with
+          | some (op, args) => lacks c op args
+          | none => fails s!"{describe why} {whereIs c.frames}"
+
+def runUntil {K : Knowledge sorts} {agent : Ref} (budget : Nat) (c : W.Small K agent) : Halt W K agent :=
+  haltOf (M := Page.M p) K Summary.all W.page.P .waits .lacks .fails budget c
 
 /-- A run where an event has just happened in a state. -/
 def begun (K : Knowledge sorts) (a : W.State) (x : W.Event) : Option (W.Small K a.agent) :=
