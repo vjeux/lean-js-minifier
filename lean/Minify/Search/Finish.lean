@@ -260,8 +260,17 @@ partial def placeStmt (s : Stmt) : Stmt :=
   | s => (placeVisit ()).inStmt s
 end
 
-/-- A script with its final names as it is printed. -/
-def finished (ss : Script) (templates : Bool := true) : Script := placed ((ss.map (formVisit templates).inStmt).map placeStmt)
+/-- A script with its final names as it is printed. When there is a list `declared`, only these of its variables are declared, and an assignment makes each of the others.
+-/
+def finished (ss : Script) (templates : Bool := true) (declared : Option (List String) := none) : Script :=
+  let ss := (ss.map (formVisit templates).inStmt).map placeStmt
+  match declared with
+  | none => placed ss
+  | some xs =>
+    -- Strict code can't do that.
+    if ss.any (· matches .directive _) then placed ss else
+    let (vars, body) := variablesOf ss
+    placed (declaring (vars.filter xs.contains) body)
 
 /-- The text of a simple script. -/
 def textFor (lib : Liberties) (ss : Script) (how : Naming := {}) (templates : Bool := true) : Source :=

@@ -30,6 +30,8 @@ structure Liberties where
   rounds : Bool := true
   /-- Nobody counts after how many jobs a promise has its value. -/
   jobs : Bool := true
+  /-- Nobody looks at the variables of the script as properties of the global object, or deletes one. So an assignment makes them as well as a declaration does. -/
+  loose : Bool := false
 deriving BEq, Hashable, Repr, Inhabited
 
 /-- What kind of value an expression has, when that is known. -/
@@ -552,7 +554,11 @@ partial def rule (c : Ctx) (e : Expr) : Option Expr :=
           else if b == t && (t matches .name _) then some (.binary .and t a)
           else common t a b
   | .assign none (.target t) v =>
-    (if t matches .name _ then pulled v (fun v => .assign none (.target t) v) else none) <|>
+    (match t with
+      -- Maybe nobody reads the variable.
+      | .name x => if c.usage.readsOf x + c.usage.updatesOf x == 0 && c.usage.writesOf x > 0 then some v else pulled v (fun v => .assign none (.target t) v)
+      | .member (.name x) false (.name _) => if c.usage.isConst x then pulled v (fun v => .assign none (.target t) v) else none
+      | _ => none) <|>
     match v with
     | .binary op a b =>
       if [.add, .sub, .mul, .div, .rem, .exp, .shl, .sar, .shr, .bitAnd, .bitOr, .bitXor].contains op && (effectOf t).isPure then
@@ -582,7 +588,7 @@ partial def rule (c : Ctx) (e : Expr) : Option Expr :=
         | _ => none
       | _ => none) <|>
     (match as with
-      | .expr a :: as => if (match f with | .name x => c.usage.isConst x && c.usage.writesOf x > 0 | .func _ => true | _ => false) then pulled a (fun a => .call f false (.expr a :: as)) else none
+      | .expr a :: as => if (match f with | .name x => c.usage.isConst x | .func _ => true | _ => false) then pulled a (fun a => .call f false (.expr a :: as)) else none
       | _ => none) <|>
     (match as.getLast? with
       | some (.expr a) => if isUndefined a then some (.call f false as.dropLast) else none
@@ -920,11 +926,13 @@ partial def simp (c : Ctx) (e : Expr) : S Expr := do
     -- A name that nobody reads isn't needed.
     let f := if f.name.any fun x => c.usage.readsOf x == 0 then { f with name := none } else f
     return ruled c (.func (← func c f false none))
-  | .assign none (.target (.name x)) (.func f) => return .assign none (.target (.name x)) (ruled c (.func (← func c f (c.silent.contains x) c.called[x]?)))
+  | .assign none (.target (.name x)) (.func f) => return ruled c (.assign none (.target (.name x)) (ruled c (.func (← func c f (c.silent.contains x) c.called[x]?))))
   | .class_ cl => .class_ <$> class_ c cl
-  | .object ps => .object <$> ps.mapM fun
-    | .method k kind f => do return .method (← (visit c).key k) kind (← func c f false (some 1000))
-    | p => (visit c).property p
+  | .object ps =>
+    let ps ← ps.mapM fun
+      | .method k kind f => do return .method (← (visit c).key k) kind (← func c f false (some 1000))
+      | p => (visit c).property p
+    return ruled c (.object ps)
   | .seq [e] => return .seq [← simp c e]
   | .call (.member o opt k) opt' as =>
     -- The member isn't rewritten on its own: the call gets its *this* from it.
@@ -1202,9 +1210,10 @@ def inlined (c : Ctx) (ss : Script) : Script := Id.run do
     let isFunction := v matches .func _
     let n := u.readsOf x
     let isGood :=
-      if isFunction then n == 1 && occurs x v == 0
+      if isFunction then n == 1
       else isTimeless u v && (match v with | .name _ => true | _ => let l := lengthOf v; n * l ≤ n + l + 3)
-    unless isGood do continue
+    -- One that stands in its own value would be put there again and again.
+    unless isGood && occurs x v == 0 do continue
     -- One that stands in another one waits for the next round.
     let names := (Usage.ofScript [.expr v]).reads.keys
     if names.any to.contains || to.toList.any fun (_, w) => occurs x w > 0 then continue
@@ -1227,9 +1236,11 @@ def round (lib : Liberties) (ss : Script) : Script :=
   let vars := (vars ++ added).eraseDups.filter present.contains
   directives ++ declaring vars body
 
-/-- A script in its simplest form, with names of their own for all variables. -/
+/-- A script in its simplest form, with names of their own for all variables. One that gets longer and longer stays as it is. -/
 partial def simplify (lib : Liberties) (ss : Script) (rounds : Nat := 30) : Script :=
   let ss' := round lib ss
-  if rounds == 0 || ss' == ss then ss' else simplify lib ss' (rounds - 1)
+  if rounds == 0 || ss' == ss then ss'
+  else if rounds < 20 && (Facts.Syntax.print ss').length > 2 * (Facts.Syntax.print ss).length + 100 then ss
+  else simplify lib ss' (rounds - 1)
 
 end Minify.Search

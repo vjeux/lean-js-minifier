@@ -63,9 +63,16 @@ partial def pieces (want : Quick.Report) (parts : List Script) : List Piece :=
     pieces want (parts.take (i - 1) ++ [(parts.drop (i - 1)).take 2 |>.flatten] ++ parts.drop (i + 1))
 
 
-/-- What the search finds for a part: the tree that is printed, and its length. It doesn't look for long where the answers are much shorter. `work` is how many steps all
+/-- What the search finds for a part: its tree with the names that it gets alone, and how long it is when it is printed. `early` has the variables that the part asks for
+before they have a value. -/
+structure Solved where
+  tree : Script
+  size : Nat
+  early : List String := []
+
+/-- What the search finds for a part. It doesn't look for long where the answers are much shorter. `work` is how many steps all
 runs together may take. -/
-def solved (effort : Effort) (work fuel : Nat) (answers : Bool) (p : Piece) : Option (Script × Nat) :=
+def solved (effort : Effort) (work fuel : Nat) (answers : Bool) (p : Piece) : Option Solved :=
   liberties.findSome? fun lib => do
     let g : Goal := { page := .print, lib, want := p.want, fuel, effort }
     let naming : Naming := { properties := .only (ownNames g (resolve p.script).1) }
@@ -74,18 +81,24 @@ def solved (effort : Effort) (work fuel : Nat) (answers : Bool) (p : Piece) : Op
     let most := if answers then p.printed.getD 500000000 * 2 else 1000000000
     let (_, trace) := explore g naming (min (work / (p.want.used + 1000)) g.limit) first [] most
     let best := trace.headD first
-    return (finalTree lib naming best.script, best.size)
+    let tree := withNames lib naming best.script
+    return { tree, size := best.size, early := (Quick.run .print fuel (finalTree { lib with loose := true } tree)).early.toList }
 
 /-- The whole from its parts. Where a part is shorter as its answers, those that follow on each other are printed together. -/
-def assembled (answers : Bool) (ps : List (Piece × Script × Nat)) : Script :=
+def assembled (answers : Bool) (ps : List (Piece × Solved)) : Script :=
   let printed (lines : Array String) : Option Script := do
     let out ← ((printers lines.toList).mergeSort fun a b => a.length ≤ b.length).head?
     return (← viewOfSource out).2
   let isShorter (p : Piece) (size : Nat) : Bool := answers && p.printed.any (· ≤ size)
-  let rec go (lines : Array String) : List (Piece × Script × Nat) → Script
+  let rec go (lines : Array String) (used : NameSet) (n : Nat) : List (Piece × Solved) → Script
     | [] => if lines.isEmpty then [] else (printed lines).getD []
-    | (p, ss, size) :: rest => if isShorter p size then go (lines ++ p.want.shown) rest else (if lines.isEmpty then [] else (printed lines).getD []) ++ ss ++ go #[] rest
-  go #[] ps
+    | (p, s) :: rest =>
+      if isShorter p s.size then go (lines ++ p.want.shown) used (n + 1) rest else
+      -- A variable that has no value yet can't be one that a part before this had, too.
+      let to : Names := .ofList ((s.early.filter used.contains).map fun x => (x, s!"{x}%{n}"))
+      let ss := if to.isEmpty then s.tree else s.tree.map (renameStmt to {} {})
+      (if lines.isEmpty then [] else (printed lines).getD []) ++ ss ++ go #[] (used.insertMany (varNames ss ++ lexicalNames ss)) (n + 1) rest
+  go #[] {} 1 ps
 
 /-- How a script that was made of its parts gets its names: the properties have short ones already. -/
 def afterParts : Naming := { properties := .only [] }
@@ -99,18 +112,18 @@ partial def byParts (g : Goal) (view : Script) (answers : Bool) : Option Candida
   g.try_ afterParts 1000000000 (assembled answers (all ps))
 where
   /-- Some parts at once. -/
-  all (ps : List Piece) : List (Piece × Script × Nat) :=
+  all (ps : List Piece) : List (Piece × Solved) :=
     -- Less for each where there are many parts.
     let effort := { g.effort with ways := max 16 (min g.effort.ways (4 * g.effort.ways / ps.length)) }
     let work := 2000000000 / ps.length
     -- The whole may take twice the steps of the given one, and where these are many, an eighth more: the machine needs half a minute for 100000 of them.
     let fuelOf (p : Piece) : Nat := p.want.used + p.want.used / (if g.want.used > 50000 then 8 else 1) + 1000 / ps.length
-    let rec go : List Piece → List (Piece × Script × Nat)
+    let rec go : List Piece → List (Piece × Solved)
       | [] => []
       | p :: ps =>
         let found := ((p :: ps.take 7).map fun p => Task.spawn fun _ => match solved effort work (fuelOf p) answers p with
-          | some (ss, n) => (p, ss, n)
-          | none => (p, p.script, (print p.script).length)).map Task.get
+          | some s => (p, s)
+          | none => (p, { tree := p.script, size := (print p.script).length })).map Task.get
         found ++ go (ps.drop 7)
     go ps
 

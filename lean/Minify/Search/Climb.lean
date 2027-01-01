@@ -47,19 +47,36 @@ structure Candidate where
   text : Source
   /-- The last change on the way to it. -/
   how : Option Change := none
+  /-- Variables, by their names in the text, that somebody asks for before they have a value. -/
+  early : List String := []
 deriving Inhabited
 
-/-- The tree that is printed for a script. -/
-def finalTree (lib : Liberties) (naming : Naming) (ss : Script) : Script := finished (named (if lib.parameters then blanked ss else ss) naming)
+/-- A simple script with its final names. -/
+def withNames (lib : Liberties) (naming : Naming) (ss : Script) : Script := named (if lib.parameters then blanked ss else ss) naming
 
-def Goal.accepts (g : Goal) (ss : Script) : Bool := (Quick.run g.page g.fuel ss (some g.want.shown)).same g.want
+/-- The tree that is printed for a script with its final names. Where assignments make its variables, those in `early` are declared all the same. -/
+def finalTree (lib : Liberties) (ss : Script) (early : List String := []) : Script := finished ss (declared := if lib.loose then some early else none)
+
+/-- Whether a run shows what the given script shows, and has no variables without a declaration but those of that script and these. -/
+def Goal.fits (g : Goal) (r : Quick.Report) (own : List String := []) : Bool := r.same g.want && r.loose.all fun x => g.want.loose.contains x || own.contains x
+
+def Goal.accepts (g : Goal) (ss : Script) : Bool := g.fits (Quick.run g.page g.fuel ss (some g.want.shown))
 
 /-- A script as a candidate, if it is shorter than `most` and shows the same. -/
-def Goal.try_ (g : Goal) (naming : Naming) (most : Nat) (ss : Script) : Option Candidate :=
+def Goal.try_ (g : Goal) (naming : Naming) (most : Nat) (ss : Script) : Option Candidate := do
   let ss := simplify g.lib ss
-  let tree := finalTree g.lib naming ss
+  let whole := withNames g.lib naming ss
+  let own := if g.lib.loose then varNames whole else []
+  let tree := finalTree g.lib whole
   let text := print tree
-  if text.length < most && g.accepts tree then some { script := ss, size := text.length, text } else none
+  guard (text.length < most)
+  let r := Quick.run g.page g.fuel tree (some g.want.shown)
+  if g.fits r own then return { script := ss, size := text.length, text }
+  guard (g.lib.loose && !r.early.isEmpty && g.fits { r with early := #[] } own)
+  let early := r.early.toList
+  let text := print (finalTree g.lib whole early)
+  guard (text.length < most)
+  return { script := ss, size := text.length, text, early }
 
 /-- Names of properties that nobody sees: not those of the standard and of the page where they are needed, and not those that are shown. -/
 def ownNames (g : Goal) (ss : Script) : List String :=
@@ -97,15 +114,18 @@ def literalOf : Quick.Value → Option Expr
   | .str s => some (.text s)
   | _ => none
 
-/-- A script with a literal for a part that has the same value each time. -/
+/-- A script with a literal for a part: first for those that have the same value each time, and then for those that have a few, as maybe only one of these matters. -/
 def known (g : Goal) (c : Ctx) (ss : Script) : List Variant :=
   let (looking, parts) := probed ss
   let r := Quick.run g.page (g.fuel * 4) looking
-  parts.toList.zipIdx.filterMap fun (part, n) => do
-    let .always v ← r.probes[n]? | none
-    let e ← literalOf v
-    guard (measured c e ≤ measured c part)
-    return (.part part e, fun _ => (numbered (fun m f => if m == n then e else f) ss).1)
+  let all := parts.toList.zipIdx.flatMap fun (part, n) => match r.probes[n]? with
+    | some (.few vs) => vs.toList.filterMap fun v => do
+      let e ← literalOf v
+      guard (measured c e ≤ measured c part)
+      return (vs.size == 1, ((.part part e, fun _ => (numbered (fun m f => if m == n then e else f) ss).1) : Variant))
+    | _ => []
+  let (sure, others) := all.partition (·.1)
+  (sure ++ others).map (·.2)
 
 
 /-- How long a script is that is called large. For such a one the search begins with larger steps. -/
@@ -120,8 +140,8 @@ partial def swept (g : Goal) (naming : Naming) (c : Candidate) (rounds : Nat := 
   if r.ending != g.want.ending then c else
   let edit (n : Nat) (part : Expr) : Option Expr := match (r.probes[n]?).getD .never with
     | .never => if part matches .name _ then none else some zero
-    | .always v => if (effectOf part).isPure then (literalOf v).filter fun e => measured ctx e ≤ measured ctx part else none
-    | .changing => none
+    | .few #[v] => if (effectOf part).isPure then (literalOf v).filter fun e => measured ctx e ≤ measured ctx part else none
+    | _ => none
   let edits := parts.zipIdx.filterMap fun (part, n) => (edit n part).map fun e => (n, e)
   let put (edits : Array (Nat × Expr)) : Script :=
     let to : Std.HashMap Nat Expr := .ofList edits.toList

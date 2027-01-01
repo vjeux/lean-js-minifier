@@ -159,20 +159,46 @@ def enter (p : Place σ) (names : List String) (consts : List String := []) (isF
   let (slots, n) := names.foldl (fun (m, n) x => if m.contains x then (m, n) else (m.insert x n, n + 1)) (({} : Std.HashMap String Nat), first)
   { p with scopes := { slots, consts := .ofList consts, lexicals := .ofList lexicals, isFunction, size := n } :: p.scopes }
 
-/-- The value of a name that no scope has. -/
-def readGlobal (p : Place σ) (x : String) : M σ Value := do
-  let some o := p.global | match p.globals[x]? with
-    | some v => return v
-    | none => unknown s!"the global {x}"
-  match ← p.world.rt.getOwn o (.str x) with
-  | some q => p.world.rt.valueOfProperty (.obj o) q
-  | none => unknown s!"the global {x}"
+/-- The place of a variable that no declaration makes. It gets one where its name is met first, without a value. -/
+def loose (p : Place σ) (x : String) : M σ Nat := do
+  match (← p.world.loose.get).idxOf? x with
+  | some i => return i
+  | none =>
+    p.world.frames.modify fun fs => fs.modify 0 (·.push .none)
+    p.world.loose.modifyGet fun xs => (xs.size, xs.push x)
 
-/-- Gives such a name a value. In strict code there has to be one already. -/
-def writeGlobal (p : Place σ) (x : String) (v : Value) : M σ Unit := do
-  let some o := p.global | unknown s!"the global {x}"
-  if p.strict && (← p.world.rt.getOwn o (.str x)).isNone then unknown s!"the global {x}"
-  p.world.rt.set (.obj o) (.str x) v p.strict
+/-- Somebody needs a variable that no declaration makes, and it isn't there yet. A page stops there. The run goes on as if it was declared, so that the search knows which
+ones have to be. -/
+def noteEarly (p : Place σ) (x : String) : M σ Unit := p.world.early.modify fun xs => if xs.contains x then xs else xs.push x
+
+/-- How the value of a name is read that no scope has. -/
+def reader (p : Place σ) (x : String) : M σ (M σ Value) := do
+  match p.global, p.globals[x]? with
+  | some o, _ => return do
+    match ← p.world.rt.getOwn o (.str x) with
+    | some q => p.world.rt.valueOfProperty (.obj o) q
+    | none => unknown s!"the global {x}"
+  | none, some v => return do return v
+  | none, none =>
+    if namesOfThePage.contains x then return unknown s!"the global {x}"
+    let i ← p.loose x
+    return do
+      match (← p.world.frames.get)[0]![i]! with
+      | .none => do p.noteEarly x; return .undef
+      | v => return v
+
+/-- How such a name gets a value. In strict code there has to be one already. -/
+def writer (p : Place σ) (x : String) : M σ (Value → M σ Unit) := do
+  match p.global with
+  | some o => return fun v => do
+    if p.strict && (← p.world.rt.getOwn o (.str x)).isNone then unknown s!"the global {x}"
+    p.world.rt.set (.obj o) (.str x) v p.strict
+  | none =>
+    if p.globals.contains x || namesOfThePage.contains x then return fun _ => unknown s!"the global {x}"
+    let i ← p.loose x
+    return fun v => do
+      if p.strict then if let .none := (← p.world.frames.get)[0]![i]! then p.noteEarly x
+      p.world.frames.modify fun fs => fs.modify 0 fun f => f.set! i v
 
 end Place
 
@@ -342,9 +368,9 @@ partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
       match ← w.read env d i with
       | .none => r.fail .referenceErrorProto
       | v => return v
-    | none => match p.global, p.globals[x]? with
-      | none, some v => return fun _ => return v
-      | _, _ => return fun _ => p.readGlobal x
+    | none =>
+      let read ← p.reader x
+      return fun _ => read
   | .this => match p.functionAt with
     | some d =>
       let strict := p.strict
@@ -431,10 +457,13 @@ partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
           if isConst then r.typeError
           w.write env d i new
           return if prefixed then new else old
-      | none => return fun _ => do
-        let (old, new) ← step (← p.readGlobal x)
-        p.writeGlobal x new
-        return if prefixed then new else old
+      | none =>
+        let read ← p.reader x
+        let write ← p.writer x
+        return fun _ => do
+          let (old, new) ← step (← read)
+          write new
+          return if prefixed then new else old
     | t =>
       let place ← place p t
       let strict := p.strict
@@ -460,10 +489,12 @@ partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
         if isConst then r.typeError
         w.write env d i v
         return v
-    | none => return fun env => do
-      let v ← v env
-      p.writeGlobal x v
-      return v
+    | none =>
+      let write ← p.writer x
+      return fun env => do
+        let v ← v env
+        write v
+        return v
   | .assign none (.target t) v =>
     let place ← place p t
     let v ← expr p v
@@ -503,11 +534,14 @@ partial def expr (p : Place σ) (e : Expr) : M σ (Code σ) := do
           w.write env d i v
           return v
         | none => return old
-      | none => return fun env => do
-        let old ← p.readGlobal x
-        match ← next old env with
-        | some v => p.writeGlobal x v; return v
-        | none => return old
+      | none =>
+        let read ← p.reader x
+        let write ← p.writer x
+        return fun env => do
+          let old ← read
+          match ← next old env with
+          | some v => write v; return v
+          | none => return old
     | t =>
       let place ← place p t
       let strict := p.strict
@@ -798,7 +832,6 @@ partial def unary (p : Place σ) (op : UnaryOp) (e : Expr) : M σ (Code σ) := d
   let r := p.world.rt
   match op, e with
   | .typeof, .name x =>
-    if (p.find? x).isNone && p.global.isNone && !p.globals.contains x then return fun _ => unknown s!"the global {x}"
     let e ← expr p e
     return fun env => do let v ← e env; return .str (typeName (← r.isCallable v) v)
   | .delete, .member o _ k =>
@@ -1253,7 +1286,9 @@ partial def pattern (p : Place σ) (t : Pattern) : M σ (Env → Value → M σ 
   match t with
   | .target (.name x) => match p.find? x with
     | some (d, i, _) => return fun env v => w.write env d i v
-    | none => return fun _ v => p.writeGlobal x v
+    | none =>
+      let write ← p.writer x
+      return fun _ v => write v
   | .target t =>
     let place ← place p t
     let strict := p.strict
@@ -1695,6 +1730,9 @@ structure Report where
   probes : Array Seen := #[]
   /-- At the end, what can be reached has the same shape as some clicks before. -/
   isSteady : Bool := true
+  /-- Variables that no declaration makes, and those of them that the script needed before they were there. -/
+  loose : Array String := #[]
+  early : Array String := #[]
 deriving Inhabited
 
 /-- The pages that the minifier knows. -/
@@ -1816,7 +1854,9 @@ namespace World
 variable {σ : Type} (w : World σ)
 
 /-- The shape of what the page can still reach. -/
-def shape : M σ UInt64 := do return shapeOf (← w.heap.get) (← w.frames.get) (← w.listeners.get)
+def shape : M σ UInt64 := do
+  let frames ← w.frames.get
+  return shapeOf (← w.heap.get) frames ((← w.listeners.get) ++ frames[0]!)
 
 /-- Does something, and says how it ended. -/
 def attempt (act : M σ Unit) : M σ Ending := tryCatch (do act; return .normal) fun
@@ -1912,9 +1952,9 @@ end World
 def run (page : Page) (fuel : Nat) (ss : Script) (want : Option (Array String) := none) : Report :=
   match runEST (ε := Exc) (α := Report) fun σ => do
     let (heap, globals) := start
-    let w : World σ := { heap := ← ST.mkRef heap, frames := ← ST.mkRef #[], out := ← ST.mkRef #[], fuel := ← ST.mkRef fuel, symbols := ← ST.mkRef #[]
+    let w : World σ := { heap := ← ST.mkRef heap, frames := ← ST.mkRef #[#[]], out := ← ST.mkRef #[], fuel := ← ST.mkRef fuel, symbols := ← ST.mkRef #[]
                          listeners := ← ST.mkRef #[], depth := ← ST.mkRef 0, generators := ← ST.mkRef #[], jobs := ← ST.mkRef #[], promises := ← ST.mkRef #[]
-                         codes := ← ST.mkRef #[], want, probes := ← ST.mkRef #[] }
+                         codes := ← ST.mkRef #[], want, probes := ← ST.mkRef #[], loose := ← ST.mkRef #[], early := ← ST.mkRef #[] }
     let globals := match page with
       | .print => globals.insert "print" (globals.getD "%print" .undef)
       | .button .. => globals.insert "document" (globals.getD "%document" .undef)
@@ -1923,7 +1963,7 @@ def run (page : Page) (fuel : Nat) (ss : Script) (want : Option (Array String) :
       | .unknown why => return (.unknown why, true)
       | .fuel => return (.fuel, true)
       | .thrown _ => return (.unknown "an error of the page", true)
-    let report : Report := { shown := ← w.out.get, ending, used := fuel - (← w.fuel.get), probes := ← w.probes.get, isSteady }
+    let report : Report := { shown := ← w.out.get, ending, used := fuel - (← w.fuel.get), probes := ← w.probes.get, isSteady, loose := ← w.loose.get, early := ← w.early.get }
     w.forget
     return report
   with
@@ -1932,6 +1972,7 @@ def run (page : Page) (fuel : Nat) (ss : Script) (want : Option (Array String) :
 
 /-- Whether a run is known to the end and shows what another one showed. Where that one came back to the shape that it had before, this one has to do that, too. -/
 def Report.same (a want : Report) : Bool :=
-  a.ending == want.ending && (match a.ending with | .normal | .threw _ => true | _ => false) && a.shown == want.shown && (a.isSteady || !want.isSteady)
+  a.ending == want.ending && (match a.ending with | .normal | .threw _ => true | _ => false) && a.shown == want.shown && (a.isSteady || !want.isSteady) &&
+    a.early.isEmpty
 
 end Minify.Search.Quick
