@@ -7,9 +7,9 @@ import Std.Data.HashSet
 /-!
 # Scopes and names
 
-`resolve` finds out what each name of a script stands for, and gives every variable a name of its own, so that code can be moved without one variable hiding another. `named` gives them
-short names again: two variables that are never seen in the same place can have the same one (spec 040 FR2 T3), and properties get short names, too (T4). A variable that is put into a
-property likes to have its name, since `{t: t}` is `{t}`.
+`resolve` finds out what each name of a script stands for, and gives every variable a name of its own, so that code can be moved without one variable hiding another.
+`named` gives them short names again: two variables that are never seen in the same place can have the same one (spec 040 FR2 T3), and properties get short names, too
+(T4). A variable that is put into a property likes to have its name, since `{t: t}` is `{t}`.
 
 Nothing here is trusted: it goes by the text of the script alone, and whether the result behaves the same is for the check to say (spec 001 DEC-3).
 -/
@@ -298,8 +298,8 @@ partial def reachOf (parents : Array Nat) (v : Variable) : List Nat := Id.run do
       s := parents[s]!
   return seen.toList
 
-/-- Short names for the variables of a script, those that stand most often first. `likes` has pairs of a property and a variable that is put into it: two variables for one property
-get the same name where they can. -/
+/-- Short names for the variables of a script, those that stand most often first. `likes` has pairs of a property and a variable that is put into it: two variables for
+one property get the same name where they can. -/
 def variableNames (s : Scopes) (likes : List (String × String)) (pinned : NameSet) : Names := Id.run do
   let n := s.parents.size
   let mut taken : Array NameSet := .replicate n {}
@@ -494,18 +494,18 @@ inductive Properties.Choice where
   /-- Those that the script gives to objects that it makes itself. -/
   | own
   | all
-  /-- All but these. -/
-  | but (kept : List String)
+  /-- These, whatever they are. -/
+  | only (names : List String)
 deriving BEq, Hashable, Repr, Inhabited
 
-/-- Short names for the properties of a script, those that stand most often first. One that the standard has, or that a String has in it, keeps its name. `wishes` are names of
-variables that are put into a property. -/
+/-- Short names for the properties of a script, those that stand most often first. One that the standard has, or that a String has in it, keeps its name. `wishes` are
+names of variables that are put into a property. -/
 def propertyNames (ps : Properties) (variables : Names) (choice : Properties.Choice) : Names := Id.run do
   if choice == .none then return {}
   let standard := standardNames
   let isKept (x : String) : Bool := match choice with
     | .own => standard.contains x || ps.quoted.contains x || !ps.defined.contains x
-    | .but kept => kept.contains x
+    | .only names => !names.contains x
     | _ => standard.contains x || ps.quoted.contains x
   let mut taken : NameSet := standard.insertMany (ps.order.toList.filter isKept)
   let mut wishes : Std.HashMap String (List String) := {}

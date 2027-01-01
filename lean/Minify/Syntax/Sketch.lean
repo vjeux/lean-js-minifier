@@ -5,8 +5,9 @@ import Minify.Syntax.Read
 /-!
 # Whether a view lost anything
 
-`sameMeaning` compares two trees of the grammar without going through the view, so it finds what the view forgets and what the printer gets wrong (spec 050 FR2). It leaves out what says
-nothing: parentheses, the way in which a literal is written, commas at the end of a list, and the forms that stand for each other, as `{a}` and `{a: a}`.
+`sameMeaning` compares two trees of the grammar without going through the view, so it finds what the view forgets and what the printer gets wrong (spec 050 FR2). It
+leaves out what says nothing: parentheses, the way in which a literal is written, commas at the end of a list, and the forms that stand for each other, as `{a}` and `{a:
+a}`.
 -/
 
 namespace Minify.Syntax

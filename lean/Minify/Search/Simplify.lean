@@ -3,11 +3,12 @@ import Minify.Search.Usage
 /-!
 # A script in its simplest form
 
-Rewrites that make a script shorter, or nearer to others that do (spec 040 FR2 T5): each function with one list of its variables, sequences instead of statements, `&&` and `?:`
-instead of `if`, arrow functions, functions and variables that are used once in the place of their use, and nothing that isn't used. `simplify` does them until nothing changes.
+Rewrites that make a script shorter, or nearer to others that do (spec 040 FR2 T5): each function with one list of its variables, sequences instead of statements, `&&`
+and `?:` instead of `if`, arrow functions, functions and variables that are used once in the place of their use, and nothing that isn't used. `simplify` does them until
+nothing changes.
 
-They expect names of their own for all variables (`resolve`), and give a script in which that is still so. Some need more than the text of a script says. These are `Liberties`, which
-can be taken away when the check says no. Nothing here is trusted.
+They expect names of their own for all variables (`resolve`), and give a script in which that is still so. Some need more than the text of a script says. These are
+`Liberties`, which can be taken away when the check says no. Nothing here is trusted.
 -/
 
 namespace Minify.Search
@@ -24,6 +25,8 @@ structure Liberties where
   parameters : Bool := true
   /-- `x+=1` and `===` are about Numbers, and the same for what is compared. -/
   types : Bool := true
+  /-- A function that is called in one place can have its variables there. In a loop these keep what they had in the round before. -/
+  rounds : Bool := true
 deriving BEq, Hashable, Repr, Inhabited
 
 /-- What kind of value an expression has, when that is known. -/
@@ -202,7 +205,9 @@ partial def valueExpr (e : Expr) : StateM Values Unit := do
   | .assign none (.target (.name x)) v => gets x (some v); valueExpr v
   | .assign (some _) (.target (.name x)) v => gets x (some e); valueExpr v
   | .assign _ p v => unknown (patternNames p); discard ((valueVisit ()).pattern p); valueExpr v
-  | .func f => unknown (slotNames f.params ++ (f.rest.map patternNames).getD [] ++ f.name.toList); discard ((valueVisit ()).func f)
+  | .func f =>
+    unknown (slotNames (f.params.take (f.params.length - f.locals)) ++ (f.rest.map patternNames).getD [] ++ f.name.toList)
+    discard ((valueVisit ()).func f)
   | .class_ c =>
     unknown c.name.toList
     for m in c.elements do
@@ -609,6 +614,14 @@ partial def rule (c : Ctx) (e : Expr) : Option Expr :=
       | _, _, _ => none
     | none => none
   | .func f => if c.lib.arrows && canBeArrow f then some (.func { f with arrow := true }) else none
+  | .object ps =>
+    -- The properties of an object that is copied at once.
+    let flat := ps.flatMap fun
+      | .spread (.object qs) => if qs.any (· matches .method _ .get _ | .method _ .set _) then [.spread (.object qs)] else qs
+      | .spread (.cond t a (.object [.spread b])) => [.spread (.cond t a b)]
+      | .spread (.num _) => []
+      | p => [p]
+    if flat == ps then none else some (.object flat)
   | _ => none
 where
   areNumbers (x y : Expr) : Bool := kindOf c.kinds x == .num && kindOf c.kinds y == .num
@@ -760,6 +773,74 @@ end
 /-- How long an expression is when its variables have short names. -/
 def measured (c : Ctx) (e : Expr) : Nat := (Minify.Syntax.print [.expr (short (fun x => c.usage.writesOf x + c.usage.updatesOf x > 0) e)]).length
 
+/-- The expressions that a statement evaluates first, and the statement without some of them. -/
+def headOf : Stmt → Option (List Expr × (List Expr → List Stmt))
+  | .expr e => some (partsOf e, headed)
+  | .return_ (some e) => some (partsOf e, fun es => [.return_ (some (seqOf es))])
+  | .throw e => some (partsOf e, fun es => [.throw (seqOf es)])
+  | .if_ t a b => some (partsOf t, fun es => [.if_ (seqOf es) a b])
+  | .switch e cs => some (partsOf e, fun es => [.switch (seqOf es) cs])
+  | .forIn start e b => some (partsOf e, fun es => [.forIn start (seqOf es) b])
+  | .forOf a start e b => some (partsOf e, fun es => [.forOf a start (seqOf es) b])
+  | .for_ (some (.expr e)) t st b => some (partsOf e, fun es => [.for_ (headed es).head? t st b])
+  | _ => none
+
+/-- Whether a statement has a `return` in it that belongs to the function around. -/
+partial def hasReturn (s : Stmt) : Bool := match s with
+  | .return_ _ => true
+  | .block ss => ss.any hasReturn
+  | .if_ _ a b => hasReturn a || (b.map hasReturn).getD false
+  | .for_ _ _ _ s | .forIn _ _ s | .forOf _ _ _ s | .while_ _ s | .doWhile s _ | .labelled _ s | .with_ _ s => hasReturn s
+  | .try_ b h f => b.any hasReturn || (h.map fun h => h.body.any hasReturn).getD false || (f.map fun f => f.any hasReturn).getD false
+  | .switch _ cs => cs.any fun c => c.body.any hasReturn
+  | _ => false
+
+/-- Whether a statement has a `break` in it that belongs to the `switch` or the loop around. -/
+partial def hasBreak (s : Stmt) : Bool := match s with
+  | .break_ none => true
+  | .block ss => ss.any hasBreak
+  | .if_ _ a b => hasBreak a || (b.map hasBreak).getD false
+  | .labelled _ s | .with_ _ s => hasBreak s
+  | .try_ b h f => b.any hasBreak || (h.map fun h => h.body.any hasBreak).getD false || (f.map fun f => f.any hasBreak).getD false
+  | _ => false
+
+/-- A `switch` as conditions, when no case goes on into the next one. The value that is compared gets a name when it needs one. -/
+def asConditions (e : Expr) (cs : List Case) : Option (Bool × Stmt) := do
+  -- Cases without statements belong to the next one.
+  let (groups, rest) := cs.foldl (fun (groups, tests) c =>
+    if c.body.isEmpty then (groups, tests ++ [c.test]) else (groups ++ [(tests ++ [c.test], c.body)], [])) (([] : List (List (Option Expr) × List Stmt)), ([] : List (Option Expr)))
+  let _ := rest
+  let n := groups.length
+  let bodies ← groups.zipIdx.mapM fun ((tests, body), i) => do
+    let body ← match body.reverse with
+      | .break_ none :: before => some before.reverse
+      | .return_ _ :: _ | .throw _ :: _ | .continue_ _ :: _ => some body
+      | _ => if i + 1 == n then some body else none
+    guard (!body.any hasBreak)
+    return (tests, body)
+  let count := (bodies.flatMap fun (tests, _) => tests.filterMap id).length
+  guard (count > 0)
+  let block (ss : List Stmt) : Stmt := match ss with | [s] => s | ss => .block ss
+  let (first, again, needsName) : Expr × Expr × Bool := match e with
+    | .name _ => (e, e, false)
+    | .assign none (.target (.name x)) _ => (e, .name x, false)
+    | e => if count ≤ 1 then (e, e, false) else (.assign none (.target (.name "%switch")) e, .name "%switch", true)
+  let last := (bodies.find? fun (tests, _) => tests.any (·.isNone)).map (block ·.2)
+  let tested := bodies.filter fun (tests, _) => tests.all (·.isSome)
+  let chain := tested.reverse.foldl (init := last) fun acc (tests, body) =>
+    match tests.filterMap id with
+    | [] => acc
+    | t :: ts => some (.if_ (ts.foldl (fun c t => .binary .or c (.binary .same again t)) (.binary .same again t)) (block body) acc)
+  -- The first test makes the value.
+  let chain ← chain
+  let rec set (c : Expr) : Expr := match c with
+    | .binary .or a b => .binary .or (set a) b
+    | .binary .same _ t => .binary .same first t
+    | c => c
+  match chain with
+  | .if_ c a b => return (needsName, .if_ (set c) a b)
+  | s => return (false, s)
+
 /-- Values that are assigned and then read go where they are read. `wrapped`: a sequence needs parentheses here, and one expression doesn't. -/
 partial def collapsed (c : Ctx) (wrapped : Bool) : List Expr → List Expr
   | [] => []
@@ -801,7 +882,7 @@ def unfolded (c : Ctx) (f : Func) (args : List Item) : Option (List String × Li
   let n := f.params.length
   let given := args.take n
   let more := (args.drop n).flatMap (voided c)
-  let sets ← (f.params.zipIdx).mapM fun (p, i) => match p, given[i]? with
+  let sets ← ((f.params.zipIdx).filter fun (p, i) => i < n - f.locals || i < given.length || p matches .slot _ (some _)).mapM fun (p, i) => match p, given[i]? with
     | .slot p none, some a => some (Expr.assign none p a)
     | .slot (.target (.name x)) none, none => some (.assign none (.target (.name x)) .undefined)
     | .slot p (some d), none => some (.assign none p d)
@@ -888,10 +969,17 @@ partial def func (c : Ctx) (f : Func) (silent : Bool) (most : Option Nat) : S Fu
   -- Variables can be parameters that nobody gives a value.
   let asParams := rest.isNone && !vars.isEmpty && !(f.body.any (· matches .directive _)) && most != some 1000 &&
     (c.lib.parameters || most.any (· ≤ params.length))
+  -- Parameters at the end that nobody needs, and variables that are parameters already.
+  let isUsed (p : Slot) : Bool := match p with
+    | .slot (.target (.name x)) none => occursIn x body + occurs x (.func { f with params := params.filter (· != p), rest, body := [] }) > 0
+    | _ => true
+  let (own, locals) := params.splitAt (params.length - f.locals)
+  let locals := locals.filter isUsed
+  let own := if c.lib.parameters && rest.isNone && locals.isEmpty && !asParams && most != some 1000 then (own.reverse.dropWhile fun p => !isUsed p).reverse else own
+  let f := { f with params := own ++ locals, rest, locals := locals.length }
   if asParams then
-    let params := params ++ vars.map fun x => .slot (.target (.name x)) none
-    return { f with params, rest, body := directives ++ body }
-  else return { f with params, rest, body := directives ++ declaring vars body }
+    return { f with params := f.params ++ vars.map (fun x => .slot (.target (.name x)) none), body := directives ++ body, locals := f.locals + vars.length }
+  else return { f with body := directives ++ declaring vars body }
 
 partial def class_ (c : Ctx) (cl : Class) : S Class := do
   return { cl with
@@ -906,10 +994,35 @@ partial def class_ (c : Ctx) (cl : Class) : S Class := do
 /-- Statements in their simplest form. -/
 partial def stmts (c : Ctx) (ss : List Stmt) (isBody : Bool := false) : S (List Stmt) := do
   let ss := (← ss.mapM (stmt c)).flatten
+  let ss := (← (joined ss).mapM spliced).flatten
   let ss := joined ss
   let ss := if isBody then tailed (fun | .return_ v => some v | _ => none) (·.map fun v => .return_ (some v)) ss else ss
   return joined (ss.flatMap fun s => heads s)
 where
+  /-- A function that is called where a statement starts stands there with its statements. -/
+  spliced (s : Stmt) : S (List Stmt) := do
+    unless c.lib.rounds do return [s]
+    match headOf s with
+    | none => return [s]
+    | some (es, rebuild) =>
+      let rec go (before : List Expr) : List Expr → S (List Stmt)
+        | [] => return [s]
+        | e :: rest => do
+          let call := match e with
+            | .call (.func f) false as => some (f, as, id)
+            | .assign none (.target (.name x)) (.call (.func f) false as) => some (f, as, Expr.assign none (.target (.name x)))
+            | _ => none
+          match call.bind fun (f, as, put) => (unfolded c f as).map fun u => (u, put) with
+          | none => go (before ++ [e]) rest
+          | some ((vars, sets, body), put) =>
+            let (inner, value) := match body.reverse with
+              | .return_ v :: before => (before.reverse, v.getD .undefined)
+              | _ => (body, .undefined)
+            if inner.any hasReturn then go (before ++ [e]) rest
+            else
+              modify (· ++ vars)
+              return headed (before ++ sets) ++ inner ++ rebuild (partsOf (put value) ++ rest)
+      go [] es
   /-- The longest end of the statements that is one expression. -/
   tailed (exit : Stmt → Option (Option Expr)) (leave : Option Expr → Option Stmt) : List Stmt → List Stmt
     | [] => []
@@ -937,18 +1050,7 @@ partial def stmt (c : Ctx) (s : Stmt) : S (List Stmt) := do
   match s with
   | .expr e =>
     let e ← simp c e
-    let (init, last) := splitLast ((partsOf e).flatMap (voided c))
-    if init.isEmpty && isUndefined last then return []
-    -- A function that is called once stands here with its statements.
-    match last with
-    | .call (.func f) false as =>
-      match unfolded c f as with
-      | some (vars, sets, body) =>
-        if body.any returns then return headed (init ++ [last])
-        modify (· ++ vars)
-        return headed (init ++ sets) ++ body
-      | none => return headed (init ++ [last])
-    | _ => return headed (init ++ [last])
+    return headed ((partsOf e).flatMap (voided c))
   | .decl kind ds =>
     -- What is left of these belongs to a loop.
     return [.decl kind (← (visit c).slots ds)]
@@ -998,6 +1100,12 @@ partial def stmt (c : Ctx) (s : Stmt) : S (List Stmt) := do
     let step ← step.mapM (simp c)
     let steps := (step.map fun e => (partsOf e).flatMap (voided c)).getD []
     let body := loopBody c (← stmts c [body])
+    -- A loop that is left at the start of its body has the condition in its head.
+    let (test, body) := match body with
+      | .if_ t (.break_ none) none :: rest =>
+        let go := asCondition (ruled c (.unary .not t))
+        (some (match test with | some u => ruled c (.binary .and u go) | none => go), rest)
+      | _ => (test, body)
     -- The last expression of a body with more than one statement goes into the head.
     let (body, steps) := match body.reverse with
       | .expr e :: [s] => if hasContinue s then (body, steps) else ([s], partsOf e ++ steps)
@@ -1010,16 +1118,14 @@ partial def stmt (c : Ctx) (s : Stmt) : S (List Stmt) := do
     let e ← simp c e
     return if isUndefined e then [.return_ none] else [.return_ (some e)]
   | .empty => return []
+  | .switch e cs =>
+    match asConditions e cs with
+    | some (needsName, s) =>
+      if needsName then modify (· ++ ["%switch"])
+      stmt c s
+    | none => return [← (visit c).inStmt s]
   | s => return [← (visit c).inStmt s]
 where
-  returns (s : Stmt) : Bool := match s with
-    | .return_ _ => true
-    | .block ss => ss.any returns
-    | .if_ _ a b => returns a || (b.map returns).getD false
-    | .for_ _ _ _ s | .forIn _ _ s | .forOf _ _ _ s | .while_ _ s | .doWhile s _ | .labelled _ s | .with_ _ s => returns s
-    | .try_ b h f => b.any returns || (h.map fun h => h.body.any returns).getD false || (f.map fun f => f.any returns).getD false
-    | .switch _ cs => cs.any fun c => c.body.any returns
-    | _ => false
   /-- The end of a round is an exit, too. -/
   loopBody (c : Ctx) (ss : List Stmt) : List Stmt :=
     if ss.any hasContinue then

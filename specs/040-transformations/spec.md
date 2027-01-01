@@ -29,6 +29,9 @@ Every way the minifier changes a program, with the facts it needs, the relation 
   - **T10 — Objects that never leave.** An object that never reaches the host or an operation that lists its keys, and whose properties are known, is replaced by variables, one per property.
 - **FR3 — Exactness is never traded.** A transformation MUST NOT change anything of spec 001 FR8 that a fact does not say is unobserved. When a fact is missing, the transformation leaves that part, and only that part, as it was.
 - **FR4 — The search.** For each transformation the search (spec 001 DEC-3) MAY decide anything: which names go to which bindings (by frequency, by the size of the compressed output, by an optimal assignment), the order of the passes, which rewrites to try, how many rounds. Its decisions MUST be data that the guarded pass checks, never a part of a proof.
+  - It MAY propose changes that are mostly wrong, and throw those out with an evaluator that nobody trusts, as long as the check decides about what comes out (DEC-2).
+  - It MUST ask the check a limited number of times, and what it finds MUST depend on the script alone: not on the time, and not on the number of cores.
+  - It SHOULD propose no script that does more than twice what the given one does (DEC-3), and none that the model takes for the same though real engines differ there: a comparison for `sort` that gives no order, or `print` with several arguments.
 - **FR5 — Each pass is measured.** `lake exe minify-bench --passes` MUST report, for each file of the corpus, how many bytes, gzipped bytes and brotli bytes each pass removes, and how many of its candidates it left for lack of a fact, by the fact that was missing.
 
 ## Verification plan
@@ -38,10 +41,18 @@ Every way the minifier changes a program, with the facts it needs, the relation 
 | FR1 | TODO `theorem Minify.T1.correct` … `theorem Minify.T10.correct`; `theorem Minify.pass_correct`; `theorem Minify.minify_correct` | proof |
 | FR2 | TODO each transformation's theorem, and its row in `minify-bench --passes` | proof, integration |
 | FR3 | TODO spec 060 FR7 | conformance |
-| FR4 | `def Minify.Search.proposals` (the simple forms of a script, `def Minify.Search.simplify`, with names from `def Minify.Search.named`), each tried by the check of a page; TODO the search's output is a value of `Minify.Plan`, read by the guarded passes | unit |
+| FR4 | `def Minify.Search.best`, which starts from the simple form of a script (`def Minify.Search.simplify`, with names from `def Minify.Search.named`) and goes through its variants (`def Minify.Search.explore`); `lake exe minify-check quick` (the quick evaluator shows what the machine shows, or says that it doesn't know); TODO the search's output is a value of `Minify.Plan`, read by the guarded passes | unit, conformance |
 | FR5 | TODO `lake exe minify-bench --passes` | integration |
 
 ## Decision log
+
+### DEC-2 — A quick evaluator before the check
+
+One check takes from a tenth of a second to minutes, and the best scripts are found by changes of which nine out of ten are wrong: a part left out, a constant in the place of a part, two variables as one. `Minify.Search.Quick` runs a script of this size in less than a millisecond. It is no proof and no second semantics: it knows a part of ECMA-262, stops where it doesn't know an answer, and a mistake in it costs a proposal and is never a wrong output. Where it stops for the given script, the search tries only the simple forms, with the check alone. Written by helper 2, Dec 31 2026.
+
+### DEC-3 — Short, and not slow
+
+Shorter scripts can be much slower: a sort can become an insertion into a list, and a loop can go through everything again in each round. The search gives a proposal twice what the given script needs, measured in calls and rounds of loops, and some more for short scripts. Recommended by helper 2, Dec 31 2026; the coordinator can change the number (`Goal.fuel`).
 
 ### DEC-1 — Renamings first
 

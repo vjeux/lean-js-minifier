@@ -7,8 +7,8 @@ import Minify.Syntax.Read
 /-!
 # What the search proposes
 
-Shorter scripts for a given one (spec 040 FR2): its simple forms, from the boldest to the safest, the script with other names, and the script that only shows what is already known.
-Nothing here is trusted: the check decides about each.
+Shorter scripts for a given one (spec 040 FR2): its simple forms, from the boldest to the safest, and the script with other names. Nothing here is trusted: the check
+decides about each.
 -/
 
 namespace Minify.Search
@@ -24,7 +24,7 @@ def viewOfSource (src : Source) : Option (Ecma.ParseNode × Script) :=
   | .error _ => none
 
 /-- What can be taken for granted, from the most to nothing. -/
-def liberties : List Liberties := [{}, { types := false }, { types := false, parameters := false }, ⟨false, true, false, false⟩, ⟨false, false, false, false⟩]
+def liberties : List Liberties := [{}, { rounds := false }, { types := false, parameters := false }, ⟨false, true, false, false, false⟩, ⟨false, false, false, false, false⟩]
 
 /-- The simple forms of a script. A text that is put together in one of them can be a template or a sum. -/
 def simpleForms (view : Script) : List Source :=
@@ -32,9 +32,9 @@ def simpleForms (view : Script) : List Source :=
     let ss := simplify lib view
     [Properties.Choice.all, .own, .none].flatMap fun properties => [textFor lib ss { properties }, textFor lib ss { properties } false]
 
-/-- What the search proposes for a script that shows `shown`. -/
-def proposals (src : Source) (shown : Option Shown) : List Source :=
-  (computed shown).toList ++ match viewOfSource src with
+/-- What the search proposes for a script that the quick evaluator doesn't know. -/
+def proposals (src : Source) : List Source :=
+  match viewOfSource src with
     | some (tree, view) =>
       simpleForms view ++ [Properties.Choice.all, .own, .none].map (fun properties => print (named view { properties })) ++ [print view, printTokens src tree]
     | none => []

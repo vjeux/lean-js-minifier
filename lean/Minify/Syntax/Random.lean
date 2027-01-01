@@ -3,8 +3,8 @@ import Minify.Syntax.Tree
 /-!
 # Random views
 
-To test the printer with what nobody writes: every operator in every place of another one, in the head of a `for`, behind an arrow, at the start of a statement (spec 050 FR3, FR4).
-A view made here is one that reading gives: no empty sequence, no `?.` outside of a chain.
+To test the printer with what nobody writes: every operator in every place of another one, in the head of a `for`, behind an arrow, at the start of a statement (spec 050
+FR3, FR4). A view made here is one that reading gives: no empty sequence, no `?.` outside of a chain.
 -/
 
 namespace Minify.Syntax.Random

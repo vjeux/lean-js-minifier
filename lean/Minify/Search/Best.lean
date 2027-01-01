@@ -4,8 +4,8 @@ import Minify.Search.Proposals
 /-!
 # The best script that passes the check
 
-The quick evaluator finds short scripts, and the check of the page decides about them (spec 040 FR4). It is asked as few times as possible: about the shortest script first, and when it
-says no, about some on the way to that one. Then the search goes on from the shortest one that passed, without the step that was refused.
+The quick evaluator finds short scripts, and the check of the page decides about them (spec 040 FR4). It is asked as few times as possible: about the shortest script
+first, and when it says no, about some on the way to that one. Then the search goes on from the shortest one that passed, without the step that was refused.
 
 What comes out carries the answer of the check, so the theorem of a page needs to know nothing of what is done here.
 -/
@@ -52,7 +52,7 @@ partial def bisect (row : Array Source) (bad good : Nat) : Ask is src Nat := do
 
 /-- Searches, asks, and goes on from what passed without the step that didn't. -/
 partial def improve (g : Goal) (naming : Naming) (from_ : Candidate) (isSure : Bool) (banned : List Source) (rounds : Nat) : Ask is src Unit := do
-  let (_, trace) := climb g naming g.limit from_ banned
+  let (_, trace) := explore g naming g.limit from_ banned
   let row := trace.toArray
   let some first := row[0]? | return ()
   if first.text.length ≥ (← get).best.val.length then return ()
@@ -73,26 +73,34 @@ def firstOf (outs : List Source) : Ask is src Unit := do
     if out.length ≥ s.best.val.length || s.left == 0 then return
     if ← ask out then return
 
-/-- The lines that a run has shown, if `print` can show them. -/
-def linesOf (shown : Option Shown) : Option (List String) := do (← shown).log.mapM lineOf
 
-/-- The best script for a page that a limited number of questions finds. `shown` is what the given one shows, when the page ends. -/
-def best (page : Quick.Page) (is : Source → Bool) (shown : Option Shown) (src : Source) : Checked is src :=
+/-- The best script for a page that a limited number of questions finds. `shown` is what the given one shows, when the page ends. Without `answers` no script only prints
+that. -/
+def best (page : Quick.Page) (is : Source → Bool) (shown : Option Shown) (src : Source) (answers : Bool := true) : Checked is src :=
+  let printers := if answers then computed shown else []
   let act : Ask is src Unit := do
-    firstOf (computed shown).toList
+    firstOf printers
     let some (_, view) := viewOfSource src | return ()
+    let page := match page with
+      | .button _ => .button (clicksFor view)
+      | p => p
     let want := Quick.run page 20000000 view
     let isKnown := (want.ending matches .normal | .threw _) && (match page with | .print => linesOf shown == some want.shown.toList | .button _ => true)
     if isKnown then
       for lib in liberties do
         let g : Goal := { page, lib, want, fuel := want.used * 2 + 1000 }
-        let naming : Naming := { properties := .but (keptNames g (resolve view).1) }
+        let naming : Naming := { properties := .only (ownNames g (resolve view).1) }
         if let some first := g.try_ naming (src.length + 1) view then
           let before := (← get).best.val.length
           improve g naming first false [] 6
+          -- A script that only prints can get shorter, too.
+          for out in printers.take 1 do
+            if let some (_, view) := viewOfSource out then
+              if let some first := g.try_ naming (out.length + 1) view then
+                if first.size < (← get).best.val.length * 5 / 4 then improve g naming first false [] 2
           -- The other liberties are for scripts of which the check wants more.
           if (← get).best.val.length < before then return ()
-    firstOf (proposals src none)
+    firstOf (proposals src)
   (act.run { best := default, left := 40 }).2.best
 
 end

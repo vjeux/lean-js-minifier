@@ -3,9 +3,9 @@ import Minify.Syntax.Literals
 /-!
 # Printing a view
 
-The shortest text of a view: no white space but where two tokens would run together (spec 050 FR3), no parentheses but those that the grammar needs (FR4), each literal in its
-shortest form (FR5), and a semicolon only where the grammar doesn't put it itself. The printer changes nothing of the tree. What it prints is parsed again by whoever uses it, so a
-mistake here costs an output and is never a wrong one (spec 050 DEC-1).
+The shortest text of a view: no white space but where two tokens would run together (spec 050 FR3), no parentheses but those that the grammar needs (FR4), each literal in
+its shortest form (FR5), and a semicolon only where the grammar doesn't put it itself. The printer changes nothing of the tree. What it prints is parsed again by whoever
+uses it, so a mistake here costs an output and is never a wrong one (spec 050 DEC-1).
 -/
 
 namespace Minify.Syntax

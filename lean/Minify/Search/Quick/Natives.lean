@@ -356,6 +356,107 @@ def descriptorOf (v : Value) (old : Option Property) : M σ Property := do
     return { value := g.getD (if old.isAccessor then old.value else .undef), setter := s.getD (if old.isAccessor then old.setter else .undef), isAccessor := true, enumerable, configurable }
   return { value := (← field "value").getD old.value, writable := ← flag "writable" old.writable, enumerable, configurable }
 
+/-! ### Promises -/
+
+def addJob (act : M σ Unit) : M σ Unit := r.jobs.modify (·.push act)
+
+def newPromise (s : PromiseState σ := {}) : M σ (Nat × Value) := do
+  let id ← r.promises.modifyGet fun ps => (ps.size, ps.push s)
+  return (id, ← r.alloc { proto := some Known.promiseProto.at, kind := .promise id })
+
+/-- A promise gets its value, and those who wait for it are told. -/
+def settle (id : Nat) (status : Status) (v : Value) : M σ Unit := do
+  let p := (← r.promises.get)[id]!
+  unless p.status == .pending do return
+  r.promises.modify fun ps => ps.modify id fun p => { p with status, value := v, isDecided := true, waiting := #[] }
+  for (ok, bad) in p.waiting do r.addJob (if status == .fulfilled then ok v else bad v)
+
+/-- PerformPromiseThen, with functions of the evaluator. -/
+def subscribe (id : Nat) (ok bad : Value → M σ Unit) : M σ Unit := do
+  let p := (← r.promises.get)[id]!
+  r.promises.modify fun ps => ps.modify id fun p => { p with isHandled := true }
+  match p.status with
+  | .pending => r.promises.modify fun ps => ps.modify id fun p => { p with waiting := p.waiting.push (ok, bad) }
+  | .fulfilled => r.addJob (ok p.value)
+  | .rejected => r.addJob (bad p.value)
+
+def promise? (v : Value) : M σ (Option Nat) := do
+  match v with
+  | .obj i => return match (← r.obj i).kind with | .promise id => some id | _ => none
+  | _ => return none
+
+/-- What a promise resolve function does. -/
+def resolveWith (id : Nat) (v : Value) : M σ Unit := do
+  match v with
+  | .obj _ =>
+    let f ← tryCatch (Except.ok <$> r.getName v "then") fun
+      | .thrown e => return .error e
+      | e => throw e
+    match f with
+    | .error e => r.settle id .rejected e
+    | .ok f =>
+      if ← r.isCallable f then
+        r.addJob do
+          match ← r.promise? v with
+          | some other => r.subscribe other (r.settle id .fulfilled) (r.settle id .rejected)
+          | none =>
+            let ok ← r.alloc { proto := some Known.functionProto.at, kind := .settler id true }
+            let bad ← r.alloc { proto := some Known.functionProto.at, kind := .settler id false }
+            r.promises.modify fun ps => ps.modify id fun p => { p with isDecided := false }
+            tryCatch (discard (r.call f v #[ok, bad])) fun
+              | .thrown e => do unless (← r.promises.get)[id]!.isDecided do r.settle id .rejected e
+              | e => throw e
+      else r.settle id .fulfilled v
+  | v => r.settle id .fulfilled v
+
+/-- PromiseResolve: a promise for a value. -/
+def promiseFor (v : Value) : M σ (Nat × Value) := do
+  match ← r.promise? v with
+  | some id => return (id, v)
+  | none =>
+    let (id, p) ← r.newPromise
+    r.resolveWith id v
+    return (id, p)
+
+/-- Does something that may throw, and says so to a promise. -/
+def orReject (id : Nat) (act : M σ Unit) : M σ Unit := tryCatch act fun
+  | .thrown e => r.settle id .rejected e
+  | e => throw e
+
+/-- `p.then(ok, bad)`. -/
+def thenOf (id : Nat) (ok bad : Value) : M σ Value := do
+  let (new, p) ← r.newPromise
+  let handler (f : Value) (otherwise : Value → M σ Unit) : M σ (Value → M σ Unit) := do
+    if ← r.isCallable f then return fun v => r.orReject new do r.resolveWith new (← r.call f .undef #[v]) else return otherwise
+  r.subscribe id (← handler ok (r.settle new .fulfilled)) (← handler bad (r.settle new .rejected))
+  return p
+
+/-- `Promise.all`, `allSettled`, `any` and `race`, by their numbers from 0. -/
+def gather (args : Array Value) (kind : Nat) : M σ Value := do
+  let (id, p) ← r.newPromise
+  r.orReject id do
+    let vs ← r.listOf (arg args 0)
+    let results ← r.array (Array.replicate vs.size .undef)
+    let .obj list := results | return ()
+    let left ← r.array #[.num vs.size.toFloat]
+    let .obj count := left | return ()
+    let put (i : Nat) (v : Value) : M σ Unit := do
+      discard (r.define list (.str (toString i)) { value := v })
+      let n ← r.toNumber (← r.getName (.obj count) "0")
+      discard (r.define count (.str "0") { value := .num (n - 1) })
+      if n == 1 then
+        if kind == 2 then unknown "an AggregateError" else r.resolveWith id results
+    if vs.isEmpty then
+      if kind == 0 || kind == 1 then r.resolveWith id results else if kind == 2 then unknown "an AggregateError"
+    for (v, i) in vs.zipIdx do
+      let (q, _) ← r.promiseFor v
+      match kind with
+      | 0 => r.subscribe q (put i) (r.settle id .rejected)
+      | 1 => r.subscribe q (fun v => do put i (← r.object [("status", .str "fulfilled"), ("value", v)])) (fun v => do put i (← r.object [("status", .str "rejected"), ("reason", v)]))
+      | 2 => r.subscribe q (r.resolveWith id) (put i)
+      | _ => r.subscribe q (r.resolveWith id) (r.settle id .rejected)
+  return p
+
 /-! ### JSON -/
 
 def quoted (s : String) : String := s.foldl (init := "\"") (fun out c =>
@@ -1093,6 +1194,54 @@ def collectionMethods (T : String) (isMap weak : Bool) : List Native :=
      ⟨T ++ ".prototype.values", fun _ r this _ => do let (i, _) ← r.entriesOf this; r.iterator (.mapValues i), none⟩,
      ⟨T ++ ".prototype.entries", fun _ r this _ => do let (i, _) ← r.entriesOf this; r.iterator (.mapEntries i), none⟩])
 
+def promiseMethods : List Native := [
+  ⟨"Promise", fun _ r _ _ => r.typeError, some fun _ r _ args => do
+    unless ← r.isCallable (arg args 0) do r.typeError
+    let (id, p) ← r.newPromise
+    let ok ← r.alloc { proto := some Known.functionProto.at, kind := .settler id true }
+    let bad ← r.alloc { proto := some Known.functionProto.at, kind := .settler id false }
+    tryCatch (discard (r.call (arg args 0) .undef #[ok, bad])) fun
+      | .thrown e => do unless (← r.promises.get)[id]!.isDecided do r.settle id .rejected e
+      | e => throw e
+    return p⟩,
+  ⟨"Promise.resolve", fun _ r _ args => do return (← r.promiseFor (arg args 0)).2, none⟩,
+  ⟨"Promise.reject", fun _ r _ args => do return (← r.newPromise { status := .rejected, value := arg args 0, isDecided := true }).2, none⟩,
+  ⟨"Promise.all", fun _ r _ args => r.gather args 0, none⟩,
+  ⟨"Promise.allSettled", fun _ r _ args => r.gather args 1, none⟩,
+  ⟨"Promise.any", fun _ r _ args => r.gather args 2, none⟩,
+  ⟨"Promise.race", fun _ r _ args => r.gather args 3, none⟩,
+  ⟨"Promise.prototype.then", fun _ r this args => do
+    let some id ← r.promise? this | r.typeError
+    r.thenOf id (arg args 0) (arg args 1), none⟩,
+  ⟨"Promise.prototype.catch", fun _ r this args => do
+    let some id ← r.promise? this | r.typeError
+    r.thenOf id .undef (arg args 0), none⟩,
+  ⟨"Promise.prototype.finally", fun _ r this args => do
+    let some id ← r.promise? this | r.typeError
+    let f := arg args 0
+    unless ← r.isCallable f do return ← r.thenOf id f f
+    let (new, p) ← r.newPromise
+    -- The value passes, after what the function gives.
+    let after (status : Status) (v : Value) : M _ Unit := r.orReject new do
+      let (q, _) ← r.promiseFor (← r.call f .undef #[])
+      let (mid, _) ← r.newPromise
+      r.subscribe q (fun _ => r.settle mid status v) (r.settle mid .rejected)
+      let (last, _) ← r.newPromise
+      r.subscribe mid (r.settle last .fulfilled) (r.settle last .rejected)
+      r.subscribe last (r.settle new .fulfilled) (r.settle new .rejected)
+    r.subscribe id (after .fulfilled) (after .rejected)
+    return p, none⟩,
+  ⟨"%GeneratorPrototype%.next", fun _ r this args => step r this (.next (arg args 0)), none⟩,
+  ⟨"%GeneratorPrototype%.throw", fun _ r this args => step r this (.throw_ (arg args 0)), none⟩,
+  ⟨"%GeneratorPrototype%.return", fun _ r this args => step r this (.return_ (arg args 0)), none⟩]
+where
+  step {σ : Type} (r : Rt σ) (this : Value) (how : Resume) : M σ Value := do
+    let .obj i := this | r.typeError
+    let .generator g := (← r.obj i).kind | r.typeError
+    match ← r.resume g how with
+    | .yielded v => r.object [("value", v), ("done", .bool false)]
+    | .finished v => r.object [("value", v), ("done", .bool true)]
+
 def otherMethods : List Native := [
   ⟨"JSON.stringify", fun _ r _ args => do
     let gap ← match arg args 2 with
@@ -1134,6 +1283,18 @@ def otherMethods : List Native := [
     unless args.size == 1 do unknown "print with several things"
     r.append (← r.toStr (arg args 0))
     return .undef, none⟩,
+  -- What a part of the script is, for the search.
+  ⟨"%probe", fun _ r _ args => do
+    let v := arg args 1
+    if let .num n := arg args 0 then
+      let n := n.toUInt64.toNat
+      r.probes.modify fun ps =>
+        let ps := if n < ps.size then ps else ps ++ Array.replicate (n + 64 - ps.size) .never
+        ps.modify n fun
+          | .never => match v with | .obj _ | .sym _ => .changing | v => .always v
+          | .always w => if sameOf v == sameOf w then .always w else .changing
+          | .changing => .changing
+    return v, none⟩,
   ⟨"document.getElementById", fun _ r this args => do
     let .obj _ := this | r.typeError
     if (← r.toStr (arg args 0)) == "button" then r.getName this "%button" else return .null, none⟩,
@@ -1147,7 +1308,7 @@ def otherMethods : List Native := [
   ⟨"button.set textContent", fun _ r _ args => do r.append (← r.toStr (arg args 0)); return .undef, none⟩]
 
 def natives : Array Native := (arrayMethods ++ stringMethods ++ numberMethods ++ mathMethods ++ objectMethods ++ functionMethods ++ collectionMethods "Map" true false ++
-  collectionMethods "Set" false false ++ collectionMethods "WeakMap" true true ++ collectionMethods "WeakSet" false true ++ otherMethods).toArray
+  collectionMethods "Set" false false ++ collectionMethods "WeakMap" true true ++ collectionMethods "WeakSet" false true ++ promiseMethods ++ otherMethods).toArray
 
 /-! ## The objects that are there from the start -/
 
@@ -1156,6 +1317,7 @@ def knownNames : List (String × Option Known) := [
   ("Object.prototype", none), ("Function.prototype", some .objectProto), ("Array.prototype", some .objectProto), ("String.prototype", some .objectProto),
   ("Number.prototype", some .objectProto), ("Boolean.prototype", some .objectProto), ("Symbol.prototype", some .objectProto), ("BigInt.prototype", some .objectProto),
   ("%IteratorPrototype%", some .objectProto), ("%ArrayIteratorPrototype%", some .iteratorProto), ("Map.prototype", some .objectProto), ("Set.prototype", some .objectProto),
+  ("%GeneratorPrototype%", some .iteratorProto),
   ("WeakMap.prototype", some .objectProto), ("WeakSet.prototype", some .objectProto), ("Promise.prototype", some .objectProto), ("RegExp.prototype", some .objectProto),
   ("Date.prototype", some .objectProto), ("Error.prototype", some .objectProto), ("TypeError.prototype", some .errorProto), ("RangeError.prototype", some .errorProto),
   ("ReferenceError.prototype", some .errorProto), ("SyntaxError.prototype", some .errorProto), ("EvalError.prototype", some .errorProto), ("URIError.prototype", some .errorProto)]
@@ -1181,7 +1343,7 @@ def start : Array Obj × Std.HashMap String Value := Id.run do
     names := names.insert name heap.size
     heap := heap.push f
     if owner.isEmpty then
-      if last != "print" then globals := globals.insert last v
+      if last != "print" && last != "%probe" then globals := globals.insert last v
       -- A constructor has its prototype.
       if let some p := names[name ++ ".prototype"]? then
         heap := heap.modify (heap.size - 1) fun o => { o with props := o.props.set (.str "prototype") { value := .obj p, writable := false, enumerable := false, configurable := false } }
@@ -1218,6 +1380,7 @@ def start : Array Obj × Std.HashMap String Value := Id.run do
   globals := globals.insert "undefined" .undef
   globals := globals.insert "NaN" (.num nan)
   globals := globals.insert "Infinity" (.num (1.0 / 0.0))
+  globals := globals.insert "%probe" (methodOf "%probe")
   globals := globals.insert "%print" (methodOf "print")
   globals := globals.insert "%document" (methodOf "document")
   globals := globals.insert "%button" (methodOf "button")

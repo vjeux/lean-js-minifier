@@ -3,8 +3,8 @@ import Minify.Search.Names
 /-!
 # What an expression does
 
-How often each variable is read and written, what the evaluation of an expression depends on and what it changes, and with that whether one expression can take the place of another
-(spec 040 FR2 T5). It expects a script in which each variable has a name of its own (`resolve`).
+How often each variable is read and written, what the evaluation of an expression depends on and what it changes, and with that whether one expression can take the place
+of another (spec 040 FR2 T5). It expects a script in which each variable has a name of its own (`resolve`).
 
 Nothing here is trusted: getters, conversions that call a method, and errors aren't thought of. The check finds out where that matters.
 -/
@@ -68,7 +68,11 @@ partial def visit (_ : Unit) : Visit U where
     | .name x => do write x; return .name x
     | e => (visit ()).inExpr e
 
-partial def func (f : Func) : U Unit := inFunction do discard ((visit ()).func f)
+partial def func (f : Func) : U Unit := inFunction do
+  let (given, locals) := f.params.splitAt (f.params.length - f.locals)
+  discard ((visit ()).func { f with params := given, body := [] })
+  slots locals
+  f.body.forM stmt
 
 partial def class_ (c : Class) : U Unit := do
   c.name.forM write
@@ -254,9 +258,7 @@ partial def substVisit (to : String → Option Expr) : Visit Id where
   stmt := substStmt to
   stmts ss := ss.map (substStmt to)
   target
-    | .name x => match to x with
-      | some (.name y) => .name y
-      | _ => .name x
+    | .name x => .name x
     | e => (substVisit to).inExpr e
 /-- An expression with others in place of names, where these are read. -/
 partial def subst (to : String → Option Expr) (e : Expr) : Expr :=

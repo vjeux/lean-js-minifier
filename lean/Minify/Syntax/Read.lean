@@ -4,8 +4,8 @@ import Minify.Syntax.Parse
 /-!
 # Reading a tree of the grammar into the view
 
-Every alternative of ES2026 with Annex B has its case (spec 050 FR2). The ones that only hand on to one other nonterminal have none: they are gone through. An alternative that
-isn't known is an error that names it, and the script is left alone.
+Every alternative of ES2026 with Annex B has its case (spec 050 FR2). The ones that only hand on to one other nonterminal have none: they are gone through. An alternative
+that isn't known is an error that names it, and the script is left alone.
 -/
 
 namespace Minify.Syntax
