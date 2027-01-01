@@ -1,3 +1,4 @@
+import Facts.Collecting
 import Facts.Events
 import Facts.Frames
 import Facts.Realms
@@ -636,7 +637,7 @@ def Knowledge.actClear (K : Knowledge M.toSorts) (a : Action) (E : Env M) (vs : 
 def Knowledge.act (K : Knowledge M.toSorts) (a : Action) (E : Env M) (vs : List (Value M)) (σ : M.Store) (cx : List Ref) : Acted M :=
   match a with
   | .createIntrinsics => K.createIntrinsics E vs σ cx
-  | .takeGarbage => .fail unknownFault σ
+  | .takeGarbage => K.takeGarbage E vs σ cx
   | a => K.actClear a E vs σ cx
 
 theorem actClear_alike {a : Action} (ha : ActsAlike (M := M) a) (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (vs : List (Value M)) (cx : List Ref) :
@@ -651,7 +652,7 @@ theorem act_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (a : Action)
     AlikeA F R (K.act a E vs σ cx) (Act.run a (F.env E) (vs.map F.val) τ (cx.map F.addr)) := by
   cases a with
   | createIntrinsics => exact createIntrinsics_alike h hF hR vs cx
-  | takeGarbage => exact .fail
+  | takeGarbage => exact takeGarbage_alike h hF hR vs cx
   | enterCriticalSection => exact actClear_alike (Acts.lowered (a := .enterCriticalSection) rfl) h hF hR vs cx
   | leaveCriticalSection => exact actClear_alike (Acts.lowered (a := .leaveCriticalSection) rfl) h hF hR vs cx
   | suspendAgent => exact actClear_alike (Acts.lowered (a := .suspendAgent) rfl) h hF hR vs cx
