@@ -159,7 +159,7 @@ inductive Kind where
   | host (name : String)
 deriving Inhabited
 
-/-- Engines have more on built-in objects than the standard says, and where a script asks for that, the machine stops (`Run/BuiltIns.lean`). So it isn't known here,
+/-- Engines have more on built-in objects than the standard says, and where a script asks for that, the machine stops (`Facts/Pages/BuiltIns.lean` of lean-web-facts). So it isn't known here,
 either. This says which names of an object are concerned. -/
 inductive Guard where
   /-- An object that the script has made, or one of the standard that isn't on the list there. -/

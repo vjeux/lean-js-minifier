@@ -1,4 +1,4 @@
-**ID**: `040-transformations` · **Created**: 2026-12-31 · **Status**: Draft · **Decider**: vjeux · **Owner**: passes · **Builds on**: spec 010, lean-web-facts spec 020, spec 030, spec 050
+**ID**: `040-transformations` · **Created**: 2026-12-31 · **Status**: Draft · **Decider**: vjeux · **Owner**: passes · **Builds on**: lean-web-facts spec 010, lean-web-facts spec 020, spec 030, spec 050
 
 # Transformations
 

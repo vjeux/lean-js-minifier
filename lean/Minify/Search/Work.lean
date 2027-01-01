@@ -1,5 +1,5 @@
 import Facts.Source
-import Minify.Semantics.Behavior
+import Facts.Pages.Behavior
 
 /-!
 # How much work a script does
@@ -13,7 +13,7 @@ Nothing here is proved, and no theorem needs it.
 namespace Minify.Search
 
 open Ecma Ecma.Machine
-open Facts (Source)
+open Facts (Source ScriptRun)
 
 /-- How much work the output may do: so many eighths of the steps that the given script takes, or any number of them. -/
 structure Work where

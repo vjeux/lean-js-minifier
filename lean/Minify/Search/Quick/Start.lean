@@ -1,4 +1,4 @@
-import Minify.Run.Page
+import Facts.Pages.Page
 import Minify.Search.Names
 import Minify.Search.Quick.Bytes
 import Minify.Search.Quick.Dates
@@ -18,7 +18,7 @@ def natives : Array Native := (arrayMethods ++ stringMethods ++ numberMethods ++
   regexpMethods ++ dateMethods ++ byteMethods).toArray
 
 /-- Names that the global object of a browser has, or inherits. What it does to give one of them a value depends on the browser. -/
-def namesOfThePage : NameSet := .ofList ((_root_.Minify.Names.ofTheGlobal.splitOn " ").filter (· != "") ++ _root_.Minify.Page.inheritedNames.map fun x => Facts.Source.toText x.units)
+def namesOfThePage : NameSet := .ofList ((Facts.Names.ofTheGlobal.splitOn " ").filter (· != "") ++ Facts.Page.inheritedNames.map fun x => Facts.Source.toText x.units)
 
 /-- The prototypes by their names, in the order of `Known`. -/
 def knownNames : List (String × Option Known) := [
@@ -105,11 +105,11 @@ def start : Array Obj × Std.HashMap String Value := Id.run do
     if let some i := [owner, s!"%{owner}%", if owner == "Iterator.prototype" then "%IteratorPrototype%" else ""].findSome? (names[·]?) then
       heap := heap.modify i fun o => { o with props := keys.foldl (fun t k => if (t.get? (.str k)).isSome then t else t.set (.str k) { value := .none, enumerable := false }) o.props }
   -- Which of these objects have more in an engine.
-  for (name, role) in Minify.BuiltIns.objects do
+  for (name, role) in Facts.BuiltIns.objects do
     let n := String.ofList (name.bytes.map Char.ofNat)
     if let some i := [n, n.replace "TypedArray" "%TypedArray%", if n == "Iterator.prototype" then "%IteratorPrototype%" else ""].findSome? (names[·]?) then
-      let more := (_root_.Minify.BuiltIns.withMore.filter fun object => name == object || name == _root_.Minify.BuiltIns.prototypeOf object).flatMap fun object =>
-        (_root_.Minify.BuiltIns.ofEngines object).map fun x => Facts.Source.toText x.units
+      let more := (Facts.BuiltIns.withMore.filter fun object => name == object || name == Facts.BuiltIns.prototypeOf object).flatMap fun object =>
+        (Facts.BuiltIns.ofEngines object).map fun x => Facts.Source.toText x.units
       let guard : Guard := match role with
         | .shared => .shared more
         | .prototype _ => .prototype more

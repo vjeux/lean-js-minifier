@@ -2,8 +2,6 @@ import Facts.Syntax.Check
 import Facts.Syntax.PrintTokens
 import Facts.Syntax.Random
 import Facts.Syntax.Sketch
-import Minify.Check.Engines
-import Minify.Check.Names
 import Minify.Click
 import Minify.Dom
 
@@ -20,25 +18,16 @@ and whether its tree is the input's. An output with another tree is written besi
 
 `lake exe minify-check quick <file.js>…` runs each script with the evaluator of the search and with the machine, and compares what they show (spec 040 FR4).
 
-`lake exe minify-check click [--page button|dom] <script.js> <other.js>…` asks for each other script whether it shows the same as the first on a page, however
-often the visitor clicks. The answer has to be yes for a file whose name begins with `same`, and no for the others. `lake exe minify-check page <script.js> <other.js>…` does the same
-on the page that prints.
+
 
 `lake exe minify-check work <script.js> <other.js>…` counts the steps of the machine on the page with a button, until it waits and for each click. The answer has to be that a file does at
 most an eighth more than the first script when its name begins with `light`, and not for the others (spec 040 FR6).
 
-`lake exe minify-check browser <file.js>…` asks whether the run of each script stops, as it has to where a browser may have something that the page doesn't know (spec 010 FR9).
-
-`lake exe minify-check engines [--long] <known.md> <folder> <prelude.js>` holds the page that prints against what real engines print for lean-web's collection of programs: the folder
-is `tests/profiles` of lean-web, and the prelude `crates/differential/src/prelude.js`. The page has to say what the engine says, or stop, but for the ones in the table of a file
-(`tests/engines.md`).
-
-`lake exe minify-check names <data.json>` prints `lean/Minify/Run/Names.lean`, which says what browsers have that the pages don't: `data.json` is that of the npm package
-`@mdn/browser-compat-data`.
+Whether two scripts do the same is a question for `lake exe facts-check same`, which comes with lean-web-facts.
 -/
 
 open Minify Facts.Syntax
-open Facts (Source)
+open Facts (Source budget)
 
 /-- The size of a source in UTF-8. -/
 def bytes (src : Source) : Nat := (Source.toText src).utf8ByteSize
@@ -131,7 +120,7 @@ def checkQuick (path : String) : IO (Option Bool) := do
   unless isDone do
     IO.println s!"{path}: the evaluator says {reprStr quick.ending}"
     return none
-  let shown ← IO.lazyPure fun _ => Page.result budget src .v8
+  let shown ← IO.lazyPure fun _ => Facts.Page.result budget src .v8
   let some shown := shown | IO.println s!"{path}: the machine comes to no end"; return none
   if Search.entriesOf (some shown) == some quick.shown.toList then
     IO.println s!"{path}: the same {quick.shown.size} lines, {quick.used} steps"
@@ -139,27 +128,6 @@ def checkQuick (path : String) : IO (Option Bool) := do
   else
     IO.println s!"{path}: WRONG: the evaluator shows something else"
     return some false
-
-/-- What the check says of a script in one engine, beside the first one. -/
-def answerOf (l : Pages.Loaded) (out : Source) : Bool × String := match l.compare out with
-  | .ok n => (true, s!"the same in {n} states")
-  | .error (.different what) => (false, s!"another {what}")
-  | .error (.stopped why) => (false, s!"no certificate: {why}")
-
-/-- Compare scripts with the first one, in the engine of each browser. -/
-def checkClicks (page : Pages) (first : String) (others : List String) : IO UInt32 := do
-  let loaded := page.loadAll (Source.ofString (← IO.FS.readFile first))
-  let mut bad := 0
-  for path in others do
-    let out := Source.ofString (← IO.FS.readFile path)
-    let expected := ((path.splitOn "/").getLastD path).startsWith "same"
-    let answers ← (loaded.map fun l => Task.spawn fun _ => answerOf l out).mapM fun t => IO.wait t
-    let right := answers.all fun a => a.1 == expected
-    unless right do bad := bad + 1
-    let verdict := if right then "" else "WRONG: "
-    IO.println s!"{verdict}{path}: {", ".intercalate (answers.map (·.2))}"
-    (← IO.getStdout).flush
-  return if bad == 0 then 0 else 1
 
 /-- Compare the work of scripts with that of the first one. -/
 def checkWork (first : String) (others : List String) : IO UInt32 := do
@@ -204,16 +172,7 @@ def main (args : List String) : IO UInt32 := do
     return if count (some false) == 0 then 0 else 1
   | ["trees", n] => checkTrees (n.toNat?.getD 1000)
   | "work" :: first :: others => checkWork first others
-  | "browser" :: files => Engines.checkBrowser budget files
-  | ["names", data] => Names.write data
-  | "page" :: first :: others => Engines.checkPage budget first others
-  | ["engines", table, folder, prelude] => Engines.check table folder prelude budget false
-  | ["engines", "--long", table, folder, prelude] => Engines.check table folder prelude budget true
-  | "click" :: "--page" :: "dom" :: first :: others => checkClicks Dom.pages first others
-  | "click" :: "--page" :: "button" :: first :: others | "click" :: first :: others => checkClicks Click.pages first others
   | _ =>
     IO.eprintln <| "usage: minify-check text <file.js>…\n       minify-check view <file.js>…\n       minify-check quick <file.js>…\n       minify-check trees <how many>\n" ++
-      "       minify-check click [--page button|dom] <script.js> <other.js>…\n       minify-check page <script.js> <other.js>…\n       minify-check work <script.js> <other.js>…\n" ++
-      "       minify-check browser <file.js>…\n" ++
-      "       minify-check engines [--long] <known.md> <folder> <prelude.js>\n       minify-check names <data.json>"
+      "       minify-check work <script.js> <other.js>…"
     return 2

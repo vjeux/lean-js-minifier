@@ -1,5 +1,5 @@
 import Std.Data.HashMap
-import Minify.Run.Page
+import Facts.Pages.Page
 import Minify.Search.Quick.Values
 import Facts.Syntax.PrintTokens
 
@@ -13,7 +13,7 @@ everywhere in the search, nothing here is trusted.
 namespace Minify.Search
 
 open Ecma Facts.Syntax
-open Facts (Source)
+open Facts (Source Shown lineOf)
 
 /-- The text of a String as a literal between the quotes `q`. -/
 def quotedBy (q : Nat) (us : List Nat) : List Nat :=
@@ -41,10 +41,7 @@ def literal (s : String) : List Nat :=
     let options := [quotedBy 0x22 us, quotedBy 0x27 us, quotedBy 0x60 us]
     options.foldl (fun a b => if b.length < a.length then b else a) (quotedBy 0x22 us)
 
-/-- The line that an entry is, when it is one that `print` writes. -/
-def lineOf : Entry → Option String
-  | .effect (.write .stdout bytes) => (String.fromUTF8? bytes).map fun s => (s.dropEnd 1).toString
-  | _ => none
+
 
 /-- The lines that a run has shown, if `print` can show them. -/
 def linesOf (shown : Option Shown) : Option (List String) := do (← shown).log.mapM lineOf

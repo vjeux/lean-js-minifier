@@ -387,7 +387,7 @@ def descriptorOf (v : Value) (old : Option Property) : M σ Property := do
     return { value := g.getD (if old.isAccessor then old.value else .undef), setter := s.getD (if old.isAccessor then old.setter else .undef), isAccessor := true, enumerable, configurable }
   return { value := (← field "value").getD old.value, writable := ← flag "writable" old.writable, enumerable, configurable }
 
-/-! ### What a console says (`Run/Errors.lean`) -/
+/-! ### What a console says (`Facts/Pages/Errors.lean` of lean-web-facts) -/
 
 def quoted (s : String) : String := s.foldl (init := "\"") (fun out c =>
   if c == '"' then out ++ "\\\"" else if c == '\\' then out ++ "\\\\" else if c == '\n' then out ++ "\\n" else if c == '\r' then out ++ "\\r" else if c == '\t' then out ++ "\\t"
