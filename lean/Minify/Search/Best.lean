@@ -97,7 +97,8 @@ def best (page : Quick.Page) (is : Source → Bool) (shown : Option Shown) (src 
           let first := if first.size < large then first else swept g naming first
           match byParts g view answers with
           | some joined =>
-            improve g afterParts joined false [] 2
+            -- A question about a large file takes as long as the file itself.
+            improve g afterParts joined false [] (if want.used > 20000 then 0 else 2)
             -- The whole at once can be better for a small script, and takes too long for a large one.
             if first.size < 1500 then improve g naming first false [] 6
           | none => improve g naming first false [] 6
