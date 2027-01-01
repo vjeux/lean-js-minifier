@@ -26,7 +26,7 @@ A lane is an agent with one part of the project, which it finishes before it tak
 
 | Lane | Specs | First work |
 |---|---|---|
-| relate | 010, 020 | M1, then the text renaming of M2, then the name and key renamings, then FR2 and FR5 of lean-web-facts spec 020 |
+| relate | 010, lean-web-facts spec 020 | M1, then the text renaming of M2, then the name and key renamings, then FR2 and FR5 of lean-web-facts spec 020 |
 | absint | 030 | the domains, the abstract step and its soundness for every instruction and primitive, the checker, then the facts in the order M2, M3, M4 need them |
 | syntax | 050 | the view, the printer and the check for M0 and M2, the literals and names of M3 |
 | bench | 060 | the corpus, the competitors and the report for M0, then the behavior, exactness and test262 checks |
