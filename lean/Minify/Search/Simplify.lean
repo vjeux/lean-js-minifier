@@ -566,12 +566,16 @@ partial def rule (c : Ctx) (e : Expr) : Option Expr :=
   | .member o opt (.computed (.str s)) =>
     let x := Source.toText s
     if isIdentifier x then some (.member o opt (.name x)) else none
-  | .member o false k => pulled o (fun o => .member o false k)
+  | .member o false k => taken o k <|> pulled o (fun o => .member o false k)
   | .call (.member (.name "String") ..) .. => none
   | .call f false as =>
     -- What comes before the function in a sequence, but not where that takes its *this* away.
     (match f with
-      | .member o false k => pulled o (fun o => .call (.member o false k) false as)
+      | .member o false k =>
+        -- A function of a list that is made here doesn't get the list as *this* any more, so it must not ask.
+        (match taken o k with
+          | some (.func g) => if g.arrow || !usesOwn g then some (.call (.func g) false as) else none
+          | _ => none) <|> pulled o (fun o => .call (.member o false k) false as)
       | .seq es => match splitLast es with
         | (init, .name x) => if x == "eval" then none else some (seqOf (init ++ [.call (.name x) false as]))
         | (init, .func g) => some (seqOf (init ++ [.call (.func g) false as]))
@@ -602,6 +606,18 @@ partial def rule (c : Ctx) (e : Expr) : Option Expr :=
     if flat == ps then none else some (.object flat)
   | _ => none
 where
+  /-- One element of a list, or one property of an object, that is made here and has nothing else that counts. -/
+  taken (o : Expr) (k : Key) : Option Expr := match o, k with
+    | .array is, .computed (.num n) => do
+      let es ← is.mapM fun | .expr e => some e | _ => none
+      let i := n.toUInt64.toNat
+      guard (i.toFloat == n && es.zipIdx.all fun (e, j) => i == j || (effectOf e).isPure)
+      es[i]?
+    | .object ps, .name x => do
+      let vs ← ps.mapM fun | .value (.name y) e => some (y, e) | _ => none
+      guard (vs.all (fun (y, e) => y == x || (effectOf e).isPure) && vs.countP (·.1 == x) == 1 && !vs.any (·.1 == "__proto__"))
+      (vs.find? (·.1 == x)).map (·.2)
+    | _, _ => none
   areNumbers (x y : Expr) : Bool := kindOf c.kinds x == .num && kindOf c.kinds y == .num
   sameKind (x y : Expr) : Bool :=
     let k := kindOf c.kinds x

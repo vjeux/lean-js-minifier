@@ -216,13 +216,17 @@ def givenBy (e : Expr) : List (Expr × Expr) := match e with
   | .update _ up t => [(t, .update true up t)]
   | _ => []
 
-/-- Shorter questions that often have the same answer as one about the type of something: only Strings have a method `big`. -/
+/-- Shorter questions that often have the same answer as one about the type of something: only Strings have a method `big`, and only a String is the same as its text.
+Nobody knows which methods a Number has in some engine, so the last kind is needed, too. -/
 def typeTests (e : Expr) : List Expr :=
   let has (x : Expr) (ks : List String) : List Expr := ks.flatMap fun k => [.member x false (.name k), .chain (.member x true (.name k))]
+  -- What has elements.
+  let isFull (x : Expr) : List Expr := [.member x false (.computed zero), .chain (.member x true (.computed zero))] ++ has x ["length"]
   let about (op : BinaryOp) (x : Expr) (t : Units) : List Expr :=
     let yes := match Source.toText t with
-      | "string" => has x ["big", "at"]
-      | "number" => has x ["toFixed"]
+      | "string" => has x ["big", "at"] ++ isFull x ++ [.binary .same x (.binary .add (.str []) x)]
+      | "number" => .binary .same x (.unary .plus x) :: has x ["toFixed"]
+      | "boolean" => [.binary .same x (.unary .not (.unary .not x))]
       | "function" => has x ["call"]
       | "object" => [x]
       | "undefined" => [.unary .not x, .binary .eq x .null]
@@ -232,7 +236,7 @@ def typeTests (e : Expr) : List Expr :=
     else []
   match e with
   | .binary op (.unary .typeof x) (.str t) | .binary op (.str t) (.unary .typeof x) => about op x t
-  | .call (.member (.name "Array") _ (.name "isArray")) _ [.expr x] => has x ["at", "map"]
+  | .call (.member (.name "Array") _ (.name "isArray")) _ [.expr x] => has x ["at", "map"] ++ isFull x
   | .binary .instanceOf x (.name c) => match c with
     | "Map" => has x ["get"]
     | "Set" => has x ["has"]
@@ -390,7 +394,7 @@ def otherExprs (e : Expr) : List Expr :=
         | _ => []) ++ asSplit is
     | .object ps => (without ps).map .object
     | .call f opt as =>
-      (match f with | .member o _ _ => [o] | _ => []) ++ (without as).map (.call f opt ·) ++ otherCalls f as ++ typeTests e ++ fromTheEnd e ++
+      (match f with | .member o _ _ => [o] | .assign none _ v => [.call v opt as] | _ => []) ++ (without as).map (.call f opt ·) ++ otherCalls f as ++ typeTests e ++ fromTheEnd e ++
         (match f with
           | .member o opt' (.name m) => ((shorterMethods.find? (·.1 == m)).map fun p => p.2.map fun m' => Expr.call (.member o opt' (.name m')) opt as).getD []
           | _ => []) ++
@@ -432,6 +436,12 @@ def otherExprs (e : Expr) : List Expr :=
         | .binary .lt x (.num n), .update _ true y, .assign none (.target z) (.num 0) =>
           if x == y && y == z then [Expr.assign none (.target x) (.binary .rem (.update true true x) (.num (n + 1)))] else []
         | _, _, _ => []) ++
+      -- Two questions about types in the other order, each maybe a shorter one.
+      (match b with
+        | .cond d x y =>
+          let (cs, ds) := (typeTests c, typeTests d)
+          if cs.isEmpty && ds.isEmpty then [] else (c :: cs).flatMap fun c => (d :: ds).map fun d => .cond d x (.cond c a y)
+        | _ => []) ++
       [.binary .and c a, .binary .or c b, .cond c b a] ++ (if b matches .num _ then [.binary .mul c a] else []) ++ (factored e).toList ++ asTables e
     | .seq es => (without es).map seqOf ++
       -- `a.push(x),a.length` is `a.push(x)`.
@@ -783,7 +793,12 @@ where
             | some a => f.body.map (substStmt fun y => if y == p then some a else none)
             | none => if occursIn p f.body > 0 then .decl .var [.slot (.target (.name p)) none] :: f.body else f.body
           mapped (fun e => match e with
-            | .call (.name g) opt as => if g == x then .call (.name g) opt (as.eraseIdx i) else e
+            | .call (.name g) opt as => if g != x then e else
+              let call : Expr := .call (.name g) opt (as.eraseIdx i)
+              -- What the argument does is done before the call.
+              match as[i]? with
+              | some (.expr a) => if known.isSome || (effectOf a).isPure then call else .seq [a, call]
+              | _ => call
             | .assign none (.target (.name g)) (.func h) => if g == x then .assign none (.target (.name g)) (.func { h with params := h.params.eraseIdx i, body }) else e
             | e => e) ss
         -- What the arguments have in common.
@@ -1116,6 +1131,17 @@ def arraysAsVariables (c : Ctx) (ss : Script) : List Made :=
         | e => e) ss
     | _ => none
 
+/-- A variable of the script that gets a constant somewhere in a function has it from the start, and not there. -/
+def setAtStart (scopes : Scopes) (ss : Script) : List Made :=
+  let isOutside (x : String) : Bool := (scopes.variables[x]?.map fun v => v.scope == 0).getD false
+  let sets (e : Expr) : List Expr := match e with
+    | .assign none (.target (.name x)) v => if isConstant v && isOutside x then [e] else []
+    | _ => []
+  let inside := (gathered (fun e => match e with
+    | .func f => (gathered sets f.body).toList
+    | _ => []) ss).toList.eraseDups
+  inside.map fun e _ => .expr e :: mapped (fun f => if f == e then zero else f) ss
+
 mutual
 /-- Every function of a script changed, those inside of others first. -/
 partial def funcsVisit (g : Func → Func) : Visit Id where
@@ -1280,7 +1306,7 @@ def wideVariants (c : Ctx) (scopes : Scopes) (ss : Script) : Array Variant :=
   byRule "rotation" (rotations c ss) ++ byRule "outline" (outlined ss) ++ byRule "outline with" (outlinedWith scopes ss) ++ byRule "step" (stepped ss) ++
     byRule "reroute" (rerouted c ss) ++ byRule "constructor" ((constructorsAsFunctions ss).map (·.2)) ++
     byRule "method" ((methodsAsFunctions ss).map (·.2)) ++ byRule "getter" ((gettersAsFunctions ss).map (·.2)) ++ byRule "class" (classesAsFunctions ss) ++
-    byRule "hidden" (withoutHidden ss) ++ byRule "array" (arraysAsVariables c ss) ++ byRule "list" (listsAsVariables c ss) ++ byRule "outside" (variablesOutside ss) ++
+    byRule "hidden" (withoutHidden ss) ++ byRule "array" (arraysAsVariables c ss) ++ byRule "list" (listsAsVariables c ss) ++ byRule "outside" (variablesOutside ss) ++ byRule "start" (setAtStart scopes ss) ++
     byRule "property" (propertiesAsVariables ss) ++ byRule "parameter" (parameterless c ss) ++ byRule "spread" (spread c ss) ++ byRule "dissolve" (dissolved c ss) ++
     byRule "unwrap" (unwrapped ss) ++ byRule "errors" (errorsAsMessages ss) ++ byRule "share" (shared c ss) ++ byRule "merge" (mergedVariables ss scopes) ++ byRule "recall" (recalled c ss)
 

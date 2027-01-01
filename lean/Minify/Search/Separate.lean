@@ -65,9 +65,9 @@ partial def pieces (want : Quick.Report) (parts : List Script) : List Piece :=
 
 /-- What the search finds for a part: the tree that is printed, and its length. It doesn't look for long where the answers are much shorter. `work` is how many steps all
 runs together may take. -/
-def solved (effort : Effort) (work : Nat) (answers : Bool) (p : Piece) : Option (Script × Nat) :=
+def solved (effort : Effort) (work fuel : Nat) (answers : Bool) (p : Piece) : Option (Script × Nat) :=
   liberties.findSome? fun lib => do
-    let g : Goal := { page := .print, lib, want := p.want, fuel := p.want.used * 2 + 1000, effort }
+    let g : Goal := { page := .print, lib, want := p.want, fuel, effort }
     let naming : Naming := { properties := .only (ownNames g (resolve p.script).1) }
     let first ← g.try_ naming 1000000000 p.script
     let first := if first.size < large then first else swept g naming first
@@ -103,10 +103,12 @@ where
     -- Less for each where there are many parts.
     let effort := { g.effort with ways := max 16 (min g.effort.ways (4 * g.effort.ways / ps.length)) }
     let work := 2000000000 / ps.length
+    -- The whole may take twice the steps of the given one, and where these are many, an eighth more: the machine needs half a minute for 100000 of them.
+    let fuelOf (p : Piece) : Nat := p.want.used + p.want.used / (if g.want.used > 50000 then 8 else 1) + 1000 / ps.length
     let rec go : List Piece → List (Piece × Script × Nat)
       | [] => []
       | p :: ps =>
-        let found := ((p :: ps.take 7).map fun p => Task.spawn fun _ => match solved effort work answers p with
+        let found := ((p :: ps.take 7).map fun p => Task.spawn fun _ => match solved effort work (fuelOf p) answers p with
           | some (ss, n) => (p, ss, n)
           | none => (p, p.script, (print p.script).length)).map Task.get
         found ++ go (ps.drop 7)

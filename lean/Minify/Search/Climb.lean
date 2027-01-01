@@ -36,8 +36,9 @@ structure Goal where
   fuel : Nat
   effort : Effort := {}
 
-/-- How many variants are looked at: fewer of a script that does more. -/
-def Goal.limit (g : Goal) : Nat := 500000000 / (g.want.used + 1000)
+/-- How many variants are looked at: fewer of a script that does more. On a page that never ends there are no answers to print, so the program has to be short, and gets
+more. -/
+def Goal.limit (g : Goal) : Nat := (match g.page with | .print => 500000000 | .button .. => 2000000000) / (g.want.used + 1000)
 
 structure Candidate where
   /-- The script with names of their own for all variables. -/
@@ -196,7 +197,8 @@ than `most`, that is all. -/
 partial def explore (g : Goal) (naming : Naming) (limit : Nat) (first : Candidate) (banned : List Change := []) (most : Nat := 1000000000) : Nat × List Candidate :=
   let (seen, trace) := climb g naming limit first banned
   if sizeOf trace > most then (seen, trace) else
-  let (seen, traces) := more 1 seen [trace]
+  -- Where not all ways can come to their ends, those go on that are ahead.
+  let (seen, traces) := if (limit / 2 - seen) / seen < g.effort.ways then race seen trace else more 1 seen [trace]
   let sorted := traces.mergeSort fun a b => sizeOf a ≤ sizeOf b
   let (_, starts) := sorted.foldl (fun (texts, out) t => let text := (t.headD first).text; if texts.contains text then (texts, out) else (text :: texts, t :: out)) (([] : List Source), [])
   let starts := starts.reverse.take (max 1 g.effort.ends)
@@ -209,6 +211,23 @@ where
   sizeOf (t : List Candidate) : Nat := (t.headD first).size
   /-- A way takes fewer variants when it looks at a few at once, and some 64 at once keep all cores busy. -/
   chunkFor (ways : Nat) : Nat := max 16 (64 / (ways + 1))
+  /-- Many ways for a quarter of the length of the first one, the best third of them for another quarter, and the best eighth to their ends. Who is ahead early is most
+  often among the best in the end. All together take half of the variants. -/
+  race (each : Nat) (trace : List Candidate) : Nat × List (List Candidate) :=
+    let n := min g.effort.ways ((limit / 2 - each) * 5 / (2 * each))
+    if n < 3 then (each, [trace]) else
+    let run (from_ : List (List Candidate × Nat)) (limit : Nat) : Nat × List (List Candidate × Nat) :=
+      let found := (groups from_).flatMap fun some => (some.map fun (t, seed) => Task.spawn fun _ =>
+        let (k, t') := climb g naming limit (t.headD first) banned seed (chunkFor some.length)
+        (k, t' ++ t.drop 1, seed)).map Task.get
+      ((found.map (·.1)).sum, (found.map (·.2)).mergeSort fun a b => sizeOf a.1 ≤ sizeOf b.1)
+    let (a, all) := run ((List.range n).map fun i => ([first], i + 1)) (each / 4)
+    let (b, all) := run (all.take (max 2 (n / 3))) (each / 4)
+    let (c, all) := run (all.take (max 1 (n / 8))) (2 * each)
+    (each + a + b + c, trace :: all.map (·.1))
+  /-- As many at once as fit. -/
+  groups (ts : List (List Candidate × Nat)) : List (List (List Candidate × Nat)) :=
+    if ts.isEmpty then [] else ts.take 32 :: groups (ts.drop 32)
   /-- More ways, until the best end was found often enough. They use up half of the variants at most. -/
   more (n seen : Nat) (traces : List (List Candidate)) : Nat × List (List Candidate) :=
     let best := traces.foldl (fun m t => min m (sizeOf t)) (sizeOf (traces.headD []))
