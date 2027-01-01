@@ -42,6 +42,13 @@ def describe : Stop → String
   | .limit which => s!"a limit: {Name.toString which}"
   | .invalidChoice => "a choice that isn't allowed"
 
+/-- The step that comes next, and what called it. -/
+def whereIs (fs : List (Frame sorts)) : String :=
+  let steps := (fs.take 4).map fun
+    | .alg id pc _ _ => s!"{Name.toString id}:{pc}"
+    | .resumed .. => "…"
+  s!"at {" < ".intercalate steps}"
+
 def runUntil {K : Knowledge sorts} {agent : Ref} : (budget : Nat) → W.Small K agent → Halt W K agent
   | 0, _ => .fails "too many steps"
   | n + 1, c => match Knowledge.call (M := Page.M p) K Summary.all W.page.P c with
@@ -54,7 +61,7 @@ def runUntil {K : Knowledge sorts} {agent : Ref} : (budget : Nat) → W.Small K 
         | .done _ _ => .fails "the page ends"
         | .stop why _ => match Knowledge.lacksToStep (M := Page.M p) K W.page.P c with
           | some (op, args) => .lacks c op args
-          | none => .fails (describe why)
+          | none => .fails s!"{describe why} {whereIs c.frames}"
 
 /-- A run where an event has just happened in a state. -/
 def begun (K : Knowledge sorts) (a : W.State) (x : W.Event) : Option (W.Small K a.agent) :=

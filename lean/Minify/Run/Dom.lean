@@ -199,8 +199,8 @@ def click : Alg := operation n%"Dom.Click" [] [
   .perform 5 (.call n%"PerformAMicrotaskCheckpoint" []),
   .return_ 6 unused]
 
-/-- `Dom.Main ( _sourceText_ )`: the page is made, loads its script, and then the visitor clicks. -/
-def mainAlg : Alg := operation n%"Dom.Main" [n%"sourceText"] [
+/-- `Dom.Open ( )`: the page before its script, with its window, its document and the tree in it. It returns its realm. -/
+def openAlg : Alg := operation n%"Dom.Open" [] [
   .perform 1 (.call n%"a new agent" [agentRecord]),
   .perform 2 (.call n%"a new similar-origin window agent" [agentRecord]),
   .let_ 3 n%"context" (.mustBeNormal (.call n%"Idl.NewRealm" [])),
@@ -211,8 +211,12 @@ def mainAlg : Alg := operation n%"Dom.Main" [n%"sourceText"] [
   .perform 8 (.call n%"Dom.MakeTheTree" [v n%"document"]),
   .perform 9 (.call n%"Dom.Guard" [v n%"realm"]),
   .act 10 .removeContext [v n%"context"],
-  .perform 11 (.call n%"Dom.RunTheScript" [v n%"realm", v n%"sourceText"]),
-  .repeat_ 12 [.perform 0x0C01 (.call n%"Dom.Click" [])]]
+  .return_ 11 (v n%"realm")]
+
+/-- `Dom.Visit ( _realm_, _sourceText_ )`: the page runs its script, and then the visitor clicks. -/
+def visitAlg : Alg := operation n%"Dom.Visit" [n%"realm", n%"sourceText"] [
+  .perform 1 (.call n%"Dom.RunTheScript" [v n%"realm", v n%"sourceText"]),
+  .repeat_ 2 [.perform 0x0201 (.call n%"Dom.Click" [])]]
 
 /-! ## The program -/
 
@@ -226,7 +230,7 @@ def ofTheShell : List Name := [n%"Idl.NewRealm", n%"Idl.GiveADocument", n%"Idl.I
 
 def page : Notation.Program where
   algs := .ofEntries ((Run.Interfaces.shell.algs.toList.filter fun (id, _) => ofTheShell.contains id) ++
-    [mainAlg, click, runTheScript, makeTheTree, guardAll, isInTheChain, getOwnProperty, ownPropertyKeys, getOwnPropertyOfTheWindow, reportAnException, thrownText,
+    [openAlg, visitAlg, click, runTheScript, makeTheTree, guardAll, isInTheChain, getOwnProperty, ownPropertyKeys, getOwnPropertyOfTheWindow, reportAnException, thrownText,
       itself n%"get Window.window", itself n%"get Window.self", itself n%"get Window.frames",
       makesAnEvent n%"new UIEvent", makesAnEvent n%"new MouseEvent", makesAnEvent n%"new PointerEvent", Page.dontKnow,
       operation n%"Idl.TheGlobal" [] [.return_ 1 (str u%"Window")], Host.Test.atomic n%"Dom.TheElementThatIsClicked" [], Host.Test.atomic n%"KeepTheDocument" [n%"document"],
@@ -271,18 +275,19 @@ def linked (es : Notation.Program) : Option Notation.Program :=
 /-- The same in the engine of a profile. -/
 def whole (p : EcmaEngine.Profile) : Option Notation.Program := linked (Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program)
 
-/-- The same, ready to run. It takes every step of the texts: no algorithm is answered at once (`Program.plain`). -/
-def program (p : EcmaEngine.Profile) : Machine.Program :=
-  match whole p with
+/-- A program ready to run, if it could be linked. It takes every step of the texts: no algorithm is answered at once (`Program.plain`). -/
+def programOf : Option Notation.Program → Machine.Program
   | some P => (lower P EcmaParse.Es2026.AnnexB.edition.ops).plain
   | none => { parser := EcmaParse.Es2026.AnnexB.edition.ops }
+
+def program (p : EcmaEngine.Profile) : Machine.Program := programOf (whole p)
 
 /-- What HTML gives each document besides what its own text says of it. -/
 def slots : NameMap (List Member) := .ofEntries [(n%"Document", [{ name := n%"browsing context", default := some .null }])]
 
-/-- What the steps of Web IDL ask of the host, in a program with these algorithms: what is declared, which of it has steps, and what an object of each interface has from the
-start. -/
-def sourceOf (algs : NameMap Alg) : Web.Bindings.Source :=
+/-- What the steps of Web IDL ask of the host, in such a program: what is declared, which of it has steps, and what an object of each interface has from the start. -/
+def sourceOf (P : Option Notation.Program) : Web.Bindings.Source :=
+  let algs := (P.map (·.algs)).getD .leaf
   let others := NameMap.ofSorted (Web.Bindings.sorted Web.Gen.Latest.otherNames.flatten)
   let windows : List (Name × Name × List Name) := [(n%"Window", n%"initial Window of the shell", [n%"associated Document"])]
   { declared := Web.Bindings.declared fragments { other := others.find?, isDefined := algs.contains }
@@ -291,9 +296,6 @@ def sourceOf (algs : NameMap Alg) : Web.Bindings.Source :=
       .ofSorted ((one.filter fun (_, state, _) => algs.contains state).map fun (interface, state) => (interface, [state])))
     params := fun id => (algs.find? id).map (·.params)
     algorithms := algs.toList.filterMap fun (id, _) => if id.bytes.contains 0x20 then some id else none }
-
-/-- The same for the program of an engine. -/
-def source (p : EcmaEngine.Profile) : Web.Bindings.Source := sourceOf (((whole p).map (·.algs)).getD .leaf)
 
 /-! ## The document as a text -/
 
@@ -406,10 +408,13 @@ def seen (σ : M.Store) (d : Option Ref) : String := match d.bind (written σ) w
 
 /-! ## The host -/
 
-/-- The number of the element that a choice is a click on: its place in tree order, from 0. -/
-def clicked : Host.Choice → Option Nat
-  | .userEvent (.click target) => target.toNat?
+/-- The element that a choice is a click on: the visitor says its number, which is its place in tree order, from 0. -/
+def clicked (elements : List Ref) : Host.Choice → Option Ref
+  | .userEvent (.click target) => (elements.zipIdx.find? fun (_, n) => decide (toString n = target)).map (·.1)
   | _ => none
+
+/-- All clicks that there can be. -/
+def allClicks (elements : List Ref) : List Host.Choice := elements.zipIdx.map fun (_, n) => .userEvent (.click (toString n))
 
 /-- Nothing is left to do but to wait for the visitor. -/
 def isQuiet (s : Web.State M) : Bool := s.tasks.isEmpty && s.microtasks.isEmpty && s.parallel.isEmpty && !s.registered && decide (s.turn = .nothing)
@@ -417,7 +422,7 @@ def isQuiet (s : Web.State M) : Bool := s.tasks.isEmpty && s.microtasks.isEmpty 
 /-- `Dom.TheElementThatIsClicked ( )`: the page waits until the visitor clicks an element. It stops where something else could happen meanwhile, a timer or the answer to a
 request. -/
 def theElementThatIsClicked : Host.Op M (Web.State M) := fun _ σ s => match isQuiet s, s.document.bind (written σ) with
-  | true, some ps => .choose fun ch => (clicked ch).bind fun n => (elementsOf ps)[n]?.map fun o => (.obj o, σ, s)
+  | true, some ps => .choose fun ch => (clicked (elementsOf ps) ch).map fun o => (.obj o, σ, s)
   | false, _ => .stop (.unsupported n%"something else that can happen while the page waits for its visitor")
   | true, none => .stop (.unsupported n%"a document with too many nodes")
 
@@ -433,30 +438,54 @@ end
 
 /-! ## The page -/
 
-/-- What a page runs, and what its host is made for. It is made once, and given to what runs it. -/
+section
+variable (p : EcmaEngine.Profile)
+
+/-- The Agent Record that a run starts with. -/
+def agentOf (P : Machine.Program) : Ref := (createAgent P (Page.M p) 0 none (Page.M p).empty).1
+
+/-- What the host of a page does, when it runs the program `P`. -/
+abbrev H (P : Machine.Program) (S : Web.Bindings.Source) : HostOps (Page.M p) := hostOps (Page.M p) S (agentOf p P)
+
+/-- The page before its script, and its realm: what `Dom.Open` comes to, if it returns. No script has anything to do with that, as in a browser, where the window and its document
+are there before the first script is read. -/
+def opened (P : Machine.Program) (S : Web.Bindings.Source) : Option (Value (Page.M p) × Config (Page.M p) (H p P S)) :=
+  match Machine.start P (H p P S) n%"Dom.Open" [] {} with
+  | .ok c => match run 100000000 P (H p P S) c [] with
+    | .done realm c _ => some (realm, c)
+    | _ => none
+  | .error _ => none
+
+/-- What a page runs, what its host is made for, and the page before its script. It is made once, and given to what runs it. -/
 structure Made where
   program : Machine.Program
   source : Web.Bindings.Source
+  opened : Option (Value (Page.M p) × Config (Page.M p) (H p program source))
 
-def made (p : EcmaEngine.Profile) : Made := { program := program p, source := source p }
+def made : Made p :=
+  let whole := whole p
+  let program := programOf whole
+  let source := sourceOf whole
+  { program, source, opened := opened p program source }
 
-/-- The Agent Record that a run starts with. -/
-def agentOf (p : EcmaEngine.Profile) (P : Machine.Program) : Ref := (createAgent P (Page.M p) 0 none (Page.M p).empty).1
+variable {p}
 
-/-- What the host of a page does. -/
-abbrev H (p : EcmaEngine.Profile) (m : Made) : HostOps (Page.M p) := hostOps (Page.M p) m.source (agentOf p m.program)
-
-/-- A page that loads the script `src`. Where the page can't even start, nothing runs. -/
-def start (p : EcmaEngine.Profile) (m : Made) (src : Source) : Config (Page.M p) (H p m) :=
-  match Machine.start m.program (H p m) n%"Dom.Main" [.text ((Page.M p).strOfUnits src)] {} with
-  | .ok c => c
-  | .error _ => ⟨[], [], 0, (Page.M p).empty, {}, 0⟩
+/-- A page that loads the script `src`. Where there is no page, nothing runs. -/
+def start (m : Made p) (src : Source) : Config (Page.M p) (H p m.program m.source) :=
+  let nothing : Config (Page.M p) (H p m.program m.source) := ⟨[], [], 0, (Page.M p).empty, {}, 0⟩
+  match m.opened with
+  | some (realm, c) => match activate m.program n%"Dom.Visit" [realm, .text ((Page.M p).strOfUnits src)] c.store with
+    | .ok (frame, σ) => { c with frames := [frame], store := σ }
+    | .error _ => nothing
+  | none => nothing
 
 /-- The page as a script run. What one sees is the document, and the errors that nothing caught. -/
-def scriptRun (p : EcmaEngine.Profile) (m : Made := made p) : ScriptRun (Page.M p) where
+def scriptRun (m : Made p) : ScriptRun (Page.M p) where
   P := m.program
-  H := H p m
-  start := start p m
+  H := H p m.program m.source
+  start := start m
   observe c := Host.Observation.ofLedger c.host.ledger (seen c.store c.host.document) .completed
+
+end
 
 end Minify.Dom

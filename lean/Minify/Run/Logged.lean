@@ -121,6 +121,11 @@ theorem Logged.later {l : Host.Ledger} {k k' : Nat} {es : List Entry} (h : Logge
   obtain ⟨ts, ht, he⟩ := h
   exact ⟨ts, { ht with before := fun t hm => Nat.le_trans (ht.before t hm) hk }, he⟩
 
+/-- What was logged is in the entries alone. -/
+theorem Logged.of_entries {l l' : Host.Ledger} {k : Nat} {es : List Entry} (h : Logged l k es) (he : l'.effects = l.effects) (hr : l'.errors = l.errors) : Logged l' k es := by
+  obtain ⟨ts, ht, rfl⟩ := h
+  exact ⟨ts, { ht with effects := by rw [← ht.effects]; simp only [effectsOf, he], errors := by rw [← ht.errors]; simp only [errorsOf, hr] }, rfl⟩
+
 theorem Logged.nothing {l : Host.Ledger} (he : l.effects = []) (hr : l.errors = []) (k : Nat) : Logged l k [] :=
   ⟨[], { sorted := .nil, before := fun _ h => (nomatch h), effects := by simp only [effectsOf, he]; rfl, errors := by simp only [errorsOf, hr]; rfl }, rfl⟩
 

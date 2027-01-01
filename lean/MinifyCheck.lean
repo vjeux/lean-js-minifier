@@ -1,4 +1,5 @@
 import Minify.Click
+import Minify.Dom
 import Minify.Syntax.Check
 import Minify.Syntax.PrintTokens
 import Minify.Syntax.Random
@@ -15,7 +16,7 @@ and whether its tree is the input's. An output with another tree is written besi
 `lake exe minify-check view <file.js>…` reads each file into the typed tree that the search works on, prints that, and compares what was printed with the file (spec 050 FR2).
 `lake exe minify-check trees <how many>` does the same with random trees, which have every operator in every place of the others (spec 050 FR3, FR4).
 
-`lake exe minify-check click <script.js> <other.js>…` asks for each other script whether it shows the same as the first on the page with a button, however
+`lake exe minify-check click [--page button|dom] <script.js> <other.js>…` asks for each other script whether it shows the same as the first on a page, however
 often the visitor clicks. The answer has to be yes for a file whose name begins with `same`, and no for the others.
 -/
 
@@ -108,8 +109,8 @@ def answerOf (l : Pages.Loaded) (out : Source) : Bool × String := match l.compa
   | .error (.stopped why) => (false, s!"no certificate: {why}")
 
 /-- Compare scripts with the first one, in the engine of each browser. -/
-def checkClicks (first : String) (others : List String) : IO UInt32 := do
-  let loaded := Click.pages.loadAll (Source.ofString (← IO.FS.readFile first))
+def checkClicks (page : Pages) (first : String) (others : List String) : IO UInt32 := do
+  let loaded := page.loadAll (Source.ofString (← IO.FS.readFile first))
   let mut bad := 0
   for path in others do
     let out := Source.ofString (← IO.FS.readFile path)
@@ -143,7 +144,9 @@ def main (args : List String) : IO UInt32 := do
     IO.println s!"{files.length} files: {files.length - others - bad} the same, {bad} wrong, {others} no program"
     return if bad == 0 then 0 else 1
   | ["trees", n] => checkTrees (n.toNat?.getD 1000)
-  | "click" :: first :: others => checkClicks first others
+  | "click" :: "--page" :: "dom" :: first :: others => checkClicks Dom.pages first others
+  | "click" :: "--page" :: "button" :: first :: others | "click" :: first :: others => checkClicks Click.pages first others
   | _ =>
-    IO.eprintln "usage: minify-check text <file.js>…\n       minify-check view <file.js>…\n       minify-check trees <how many>\n       minify-check click <script.js> <other.js>…"
+    IO.eprintln <| "usage: minify-check text <file.js>…\n       minify-check view <file.js>…\n       minify-check trees <how many>\n" ++
+      "       minify-check click [--page button|dom] <script.js> <other.js>…"
     return 2
