@@ -1,5 +1,6 @@
-import Minify.Run.Same
 import Facts.Source
+import Minify.Run.BuiltIns
+import Minify.Run.Same
 import Run.Test262
 
 /-!
@@ -9,23 +10,21 @@ The host that the first theorem is about (spec 010 FR2): lean-web's test host, w
 a script. It makes a realm, runs the script in it, reports what the script threw, and runs the jobs that are left. The script has all of
 ECMA-262 with Annex B, and `print`; what it prints and what it throws is what can be seen.
 
-This is no browser. What a browser has and this page hasn't stops the run (spec 010 FR9). The clock and random numbers are choices of the run.
+This is no browser. What a browser has and this page hasn't stops the run (spec 010 FR9), and so does what an engine may have beside the standard (`BuiltIns`). The clock and random
+numbers are choices of the run.
 -/
 
 namespace Minify.Page
 
 open Ecma Ecma.Machine Ecma.Notation
+open BuiltIns (completing v)
 open Facts (Source)
+open Host.Test (undef)
 
 /-! ## What this page doesn't know
 
 A browser has much that this page has not. Where a script asks for it, the run stops, so the check says no: a script and a shorter one that both
 fail for lack of a `document` are not the same (spec 010 FR9). -/
-
-/-- Stop the run: no program defines this operation, and the host has no answer to it. -/
-def dontKnow : Alg := Host.Test.atomic n%"Page.DontKnow" []
-
-def stop (p : StepPath) : Notation.Step := .perform p (.call n%"Page.DontKnow" [])
 
 /-- An internal method that stops when a condition holds, and does what an ordinary object does otherwise. -/
 def guarded (id method : Name) (params : List Name) (when_ : Cond) : Alg :=
@@ -58,7 +57,19 @@ def windowNames : List Utf16 := [
   u%"releaseEvents", u%"reportError", u%"scrollbars", u%"self", u%"setInterval", u%"setTimeout", u%"status", u%"statusbar", u%"stop",
   u%"structuredClone", u%"toolbar", u%"top", u%"window"]
 
-def isOneOf (x : Name) (names : List Utf16) : Cond := .or (names.map fun s => .is (.var x) (.lit (.string s)))
+/-- What a window inherits in a browser, and its prototype: the names of Web IDL on `Window.prototype` and `EventTarget.prototype`. -/
+def inheritedNames : List Utf16 :=
+  [u%"constructor", u%"addEventListener", u%"removeEventListener", u%"dispatchEvent", u%"when", u%"TEMPORARY", u%"PERSISTENT", u%"__proto__"]
+
+/-- [[Set]] of the global object. In a browser it inherits from `Window.prototype`, from the object that has the elements with an `id` by their names, from `EventTarget.prototype` and
+from `Object.prototype`. By any name but those that are known there, an assignment makes a property of the global object's own, as in an ordinary one. It does so as well where an element
+has that name: such a property can be written, and the value goes to the object that was asked. Only who reads it before has to be stopped. -/
+def setOfTheGlobal : Alg := completing n%"Page.GlobalSet" [n%"O", n%"P", n%"V", n%"Receiver"] [
+  .let_ 1 n%"own" (.call n%"OrdinaryGetOwnProperty" [v n%"O", v n%"P"]),
+  .if_ 2 (.not (.is (v n%"own") undef)) [
+    .return_ 0x0201 (.returnIfAbrupt (.call n%"OrdinarySetWithOwnDescriptor" [v n%"O", v n%"P", v n%"V", v n%"Receiver", v n%"own"]))] [],
+  .if_ 3 (.or [.is (v n%"P") (.lit (.symbol n%"Symbol.toStringTag")), isOneOf n%"P" (inheritedNames ++ windowNames)]) [stop 0x0301] [],
+  .return_ 4 (.returnIfAbrupt (.internalMethod (.field (v n%"O") n%"Prototype") n%"Set" [v n%"P", v n%"V", v n%"Receiver"]))]
 
 def notOwn : Cond := .is (.call n%"OrdinaryGetOwnProperty" [.var n%"O", .var n%"P"]) (.lit .undefined)
 
@@ -70,18 +81,8 @@ def globalMethods : List (Name × Alg) := [
   (n%"Get", guarded n%"Page.GlobalGet" n%"OrdinaryGet" [n%"P", n%"Receiver"] missing),
   (n%"GetOwnProperty", guarded n%"Page.GlobalGetOwnProperty" n%"OrdinaryGetOwnProperty" [n%"P"] (.and [notOwn, isOneOf n%"P" windowNames])),
   (n%"OwnPropertyKeys", guarded n%"Page.GlobalOwnPropertyKeys" n%"OrdinaryOwnPropertyKeys" [] always),
-  (n%"GetPrototypeOf", guarded n%"Page.GlobalGetPrototypeOf" n%"OrdinaryGetPrototypeOf" [] always)]
-
-/-- Engines give the errors that the standard throws a message, and all errors a stack. Here they have none, so these are looked up in the prototype. -/
-def errorMethods : List (Name × Alg) := [
-  (n%"Get", guarded n%"Page.ErrorGet" n%"OrdinaryGet" [n%"P", n%"Receiver"] (isOneOf n%"P" [u%"message", u%"stack"])),
-  (n%"HasProperty", guarded n%"Page.ErrorHasProperty" n%"OrdinaryHasProperty" [n%"P"] (isOneOf n%"P" [u%"message", u%"stack"]))]
-
-def setMethods (p : StepPath) (o : Expr) (methods : List (Name × Alg)) : List Notation.Step :=
-  methods.mapIdx fun i (m, a) => .act (p * 256 + i + 1) .setInternalMethod [o, .lit (.field m), .lit (.algorithm a.id)]
-
-def errorPrototypes : List Name := [n%"Error.prototype", n%"EvalError.prototype", n%"RangeError.prototype", n%"ReferenceError.prototype",
-  n%"SyntaxError.prototype", n%"TypeError.prototype", n%"URIError.prototype", n%"AggregateError.prototype"]
+  (n%"GetPrototypeOf", guarded n%"Page.GlobalGetPrototypeOf" n%"OrdinaryGetPrototypeOf" [] always),
+  (n%"Set", setOfTheGlobal)]
 
 /-- What depends on where the visitor is: the time zone, and the language. -/
 def ofTheVisitor : List Name := [n%"SystemTimeZoneIdentifier", n%"%Array.prototype.toLocaleString%", n%"%BigInt.prototype.toLocaleString%",
@@ -89,17 +90,16 @@ def ofTheVisitor : List Name := [n%"SystemTimeZoneIdentifier", n%"%Array.prototy
   n%"%Number.prototype.toLocaleString%", n%"%String.prototype.localeCompare%", n%"%String.prototype.toLocaleLowerCase%",
   n%"%String.prototype.toLocaleUpperCase%", n%"%TypedArray.prototype.toLocaleString%"]
 
-/-- `Page.Main ( _sourceText_ )`: a page loads its script. -/
+/-- `Page.Main ( _sourceText_ )`: a page loads its script. One that has an error here can have the syntax of a later edition. -/
 def mainAlg : Alg := Host.Test.operation n%"Page.Main" [n%"sourceText"] ([
   .let_ 1 n%"context" (.mustBeNormal (.call n%"TestHost.NewRealm" [])),
   .let_ 0x11 n%"realm" (.field (.var n%"context") n%"Realm"),
   .let_ 0x12 n%"global" (.field (.var n%"realm") n%"GlobalObject"),
   .perform 0x13 (.mustBeNormal (.internalMethod (.var n%"global") n%"Delete" [.lit (.string u%"$262")]))] ++
-  setMethods 0x14 (.var n%"global") globalMethods ++
-  (errorPrototypes.mapIdx fun i e => setMethods (0x1500 + i) (.field (.field (.var n%"realm") n%"Intrinsics") e) errorMethods).flatten ++ [
+  BuiltIns.setMethods 0x14 (.var n%"global") globalMethods ++ [
+  .perform 0x15 (.call n%"BuiltIns.Guard" [.var n%"realm"]),
   .let_ 2 n%"result" (.call n%"TestHost.RunScript" [.var n%"context", .var n%"sourceText", .lit .undefined]),
-  .if_ 3 (.isA (.var n%"result") (.kind .list)) [
-    .perform 0x0301 (.call n%"HostReportError" [.prim .first [.var n%"result"]])] [
+  .if_ 3 (.isA (.var n%"result") (.kind .list)) [stop 0x0301] [
     .if_ 0x0302 (.isA (.var n%"result") (.completion .abrupt .any)) [
       .perform 0x030201 (.call n%"HostReportError" [.field (.var n%"result") n%"Value"])] []],
   .perform 4 (.call n%"TestHost.RunTasks" []),
@@ -107,11 +107,11 @@ def mainAlg : Alg := Host.Test.operation n%"Page.Main" [n%"sourceText"] ([
 
 /-- The test host with that algorithm. -/
 def host : Notation.Program :=
-  { Host.Test.program with algs := .ofEntries (Host.Test.program.algs.toList ++ ((mainAlg :: dontKnow :: (globalMethods ++ errorMethods).map (·.2)).map fun a => (a.id, a))) }
+  { Host.Test.program with algs := .ofEntries (Host.Test.program.algs.toList ++ ((mainAlg :: dontKnow :: globalMethods.map (·.2) ++ BuiltIns.algs).map fun a => (a.id, a))) }
 
 /-- ES2026 with Annex B and the host, ready to run. -/
 def program (p : EcmaEngine.Profile) : Machine.Program :=
-  let es := (Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program).leave ofTheVisitor
+  let es := BuiltIns.asFarAsKnown ((Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program).leave ofTheVisitor)
   match Run.Test262.withHost es EcmaParse.Es2026.AnnexB.edition.ops host with
   | .ok P => P
   | .error _ => { parser := EcmaParse.Es2026.AnnexB.edition.ops }

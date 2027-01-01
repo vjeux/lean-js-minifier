@@ -2,6 +2,7 @@ import Facts.Syntax.Check
 import Facts.Syntax.PrintTokens
 import Facts.Syntax.Random
 import Facts.Syntax.Sketch
+import Minify.Check.Engines
 import Minify.Click
 import Minify.Dom
 
@@ -19,7 +20,13 @@ and whether its tree is the input's. An output with another tree is written besi
 `lake exe minify-check quick <file.js>…` runs each script with the evaluator of the search and with the machine, and compares what they show (spec 040 FR4).
 
 `lake exe minify-check click [--page button|dom] <script.js> <other.js>…` asks for each other script whether it shows the same as the first on a page, however
-often the visitor clicks. The answer has to be yes for a file whose name begins with `same`, and no for the others.
+often the visitor clicks. The answer has to be yes for a file whose name begins with `same`, and no for the others. `lake exe minify-check page <script.js> <other.js>…` does the same
+on the page that prints.
+
+`lake exe minify-check browser <file.js>…` asks whether the run of each script stops, as it has to where a browser may have something that the page doesn't know (spec 010 FR9).
+
+`lake exe minify-check engines [--long] <folder> <prelude.js>` holds the page that prints against what real engines print for lean-web's collection of programs: the folder is
+`tests/profiles` of lean-web, and the prelude `crates/differential/src/prelude.js`. The page has to say what the engine says, or stop.
 -/
 
 open Minify Facts.Syntax
@@ -174,9 +181,14 @@ def main (args : List String) : IO UInt32 := do
     IO.println s!"{files.length} files: {count (some true)} the same, {count (some false)} wrong, {count none} not known"
     return if count (some false) == 0 then 0 else 1
   | ["trees", n] => checkTrees (n.toNat?.getD 1000)
+  | "browser" :: files => Engines.checkBrowser budget files
+  | "page" :: first :: others => Engines.checkPage budget first others
+  | ["engines", folder, prelude] => Engines.check folder prelude budget false
+  | ["engines", "--long", folder, prelude] => Engines.check folder prelude budget true
   | "click" :: "--page" :: "dom" :: first :: others => checkClicks Dom.pages first others
   | "click" :: "--page" :: "button" :: first :: others | "click" :: first :: others => checkClicks Click.pages first others
   | _ =>
     IO.eprintln <| "usage: minify-check text <file.js>…\n       minify-check view <file.js>…\n       minify-check quick <file.js>…\n       minify-check trees <how many>\n" ++
-      "       minify-check click [--page button|dom] <script.js> <other.js>…"
+      "       minify-check click [--page button|dom] <script.js> <other.js>…\n       minify-check page <script.js> <other.js>…\n       minify-check browser <file.js>…\n" ++
+      "       minify-check engines [--long] <folder> <prelude.js>"
     return 2

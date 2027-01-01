@@ -91,12 +91,12 @@ The page is written by hand and knows `document.getElementById("button")`, `addE
 
 ## What it leaves alone, and what is still wrong
 
-The pages of the theorems aren't browsers. Where a script asks for something that a browser may have and the page doesn't know, the run stops, and the script comes out as it is. The theorem says so, too: two scripts that fail in the same way for lack of a `document` don't count as the same. That is so for a global that isn't there (`document`, `window`, `console`), a list of the globals, the message and the stack of an error that the standard throws, the time zone, the visitor's language, the clock, random numbers. `tests/browser` has scripts for these.
+The pages of the theorems aren't browsers. Where a script asks for something that a browser may have and the page doesn't know, the run stops, and the script comes out as it is. The theorem says so, too: two scripts that fail in the same way for lack of a `document` don't count as the same. That is so for a global that isn't there (`document`, `window`, `console`), a list of the globals, the message and the stack of an error that the standard throws, the time zone, the visitor's language, the clock, random numbers. The same goes for what an engine has beside the standard, which changes with its version: `Error.captureStackTrace`, `RegExp.$1`, a method or a syntax that comes with a later edition. `tests/browser` has scripts for these, and `lake exe minify-check browser tests/browser/*.js` says that the run of each stops.
 
 Still taken from lean-web's model of an engine, so a script that shows one of them can come out wrong:
 
 - how often, and in which order, `sort` calls its comparison;
-- properties that engines give built-in objects beyond the standard, such as `Error.captureStackTrace`.
+- single cases in which one engine doesn't do what ES2026 says, such as the order in which it converts a key and looks at a value. `lake exe minify-check engines` runs the 242 programs about such cases that lean-web has collected and that fit this page, and compares with what the real engines print. Of 726 answers 181 are those of the engine, 482 runs stop, and 63 say something else.
 
 ## What comes next
 
