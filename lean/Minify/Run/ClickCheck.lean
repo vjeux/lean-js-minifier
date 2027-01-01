@@ -128,26 +128,30 @@ theorem summaries_right (hp : p ∈ Page.browsers) : ∀ s ∈ summaries p, s.Ri
   · exact Summary.lessThan_right (has_numbers p)
   · exact Summary.truth_right (has_steps p)
 
+/-- What this host keeps has no addresses that a run goes by. -/
+def noAddresses (K : Knowledge sorts) : Nat → (unknownHost (Page.M p) K).State → Bool := fun _ _ => true
+
 /-- The state after one click and all that follows, with the unknowns that it has computed. -/
 def clicked (P : Prog) (budget : Nat) (K : Knowledge sorts) (a : State) : Option (Small p K) :=
   match Knowledge.step (M := Page.M p) K P (unknownHost (Page.M p) K) (a.small K) with
   | .needs _ f => match f true, f false with
-    | some c, none => Exact.follow (answers := Intl.Zones.answers p) K (summaries p) P (unknownHost (Page.M p) K) budget c
+    | some c, none => Exact.follow (answers := Intl.Zones.answers p) K (summaries p) P (unknownHost (Page.M p) K) (noAddresses K) budget c
     | _, _ => none
   | _ => none
 
 /-- `Exact.follow_sound`, for this page. -/
 theorem follows {P : Prog} (hP : ∀ s ∈ summaries p, s.Right P) {K : Knowledge sorts} (closed : Knowledge.Closed (M := Page.M p) K) {es : List Entry}
     (hH : ∀ F : Filling sorts, Filling.Knows (M := Page.M p) F K →
-      HostGoes (unknownHost (Page.M p) K) (hostOps (Page.M p)) isClick F (Exact.Filled F) (HostUnder es F.unknown))
-    {budget : Nat} {c w : Small p K} (h : Exact.follow (answers := Intl.Zones.answers p) K (summaries p) P (unknownHost (Page.M p) K) budget c = some w)
+      HostGoes (unknownHost (Page.M p) K) (hostOps (Page.M p)) (fun _ _ => standsFor) F (Exact.Filled F) (HostUnder es F.unknown))
+    {budget : Nat} {c w : Small p K} (h : Exact.follow (answers := Intl.Zones.answers p) K (summaries p) P (unknownHost (Page.M p) K) (noAddresses K) budget c = some w)
     {F : Filling sorts} (hF : Filling.Knows (M := Page.M p) F K) {d : Conf p}
     (hu : Under (M := Page.M p) (H := unknownHost (Page.M p) K) (H' := hostOps (Page.M p)) F (Exact.Filled F) (HostUnder es F.unknown) c d) :
     ∃ w' G, Comes P (hostOps (Page.M p)) d w' ∧ G.unknown = F.unknown ∧ Filling.Knows (M := Page.M p) G K ∧
       Under (M := Page.M p) (H := unknownHost (Page.M p) K) (H' := hostOps (Page.M p)) G (Exact.Filled G) (HostUnder es G.unknown) w w' ∧
       ∃ x f, Knowledge.step (M := Page.M p) K P (unknownHost (Page.M p) K) w = .needs x f :=
-  let HR : (Ref → Option (LanguageValue sorts)) → Nat → Nat → (unknownHost (Page.M p) K).State → (hostOps (Page.M p)).State → Prop := fun u => HostUnder (M := Page.M p) es u
-  Exact.follow_sound (answers := Intl.Zones.answers p) (HR := HR) hP (fun u => HostUnder.lasts (M := Page.M p) es u) closed hH h hF hu
+  let HR : Filling sorts → Nat → Nat → (unknownHost (Page.M p) K).State → (hostOps (Page.M p)).State → Prop := fun F => HostUnder (M := Page.M p) es F.unknown
+  Exact.follow_sound (answers := Intl.Zones.answers p) (to := fun _ _ _ => standsFor) (HR := HR) hP (fun F => HostUnder.lasts (M := Page.M p) es F.unknown)
+    (fun _ hu _ h => show HostUnder (M := Page.M p) es _ _ _ _ _ from hu ▸ h) closed hH h hF hu
 
 /-- Whether the terms are new to a state: their Symbols are none of its unknowns, and no cell of it is there. -/
 def newTo (us : List (Nat × Shape)) (ts : List (Term sorts)) (a : State) : Bool :=
@@ -194,7 +198,7 @@ theorem clicked_sound {P : Prog} (hP : ∀ s ∈ summaries p, s.Right P) {budget
       (HostUnder es (withTerms p F ts).unknown) (a.small K) c :=
     ⟨is.frames, is.context, is.agent, is.store, ⟨by rw [show (a.small K : Small p K).host.log = [] from rfl, List.map_nil, List.append_nil]; exact logged, is.causes, is.current, is.quiet⟩⟩
   have hH (F : Filling sorts) (hF : Filling.Knows (M := Page.M p) F K) :
-      HostGoes (unknownHost (Page.M p) K) (hostOps (Page.M p)) isClick F (Exact.Filled F) (HostUnder es F.unknown) := host_goes (Exact.fills p _ F) hF es
+      HostGoes (unknownHost (Page.M p) K) (hostOps (Page.M p)) (fun _ _ => standsFor) F (Exact.Filled F) (HostUnder es F.unknown) := host_goes (Exact.fills p _ F) hF es
   unfold clicked at h
   split at h
   case h_2 => cases h
@@ -202,16 +206,18 @@ theorem clicked_sound {P : Prog} (hP : ∀ s ∈ summaries p, s.Right P) {budget
   split at h
   case h_2 => cases h
   next c₁ h₁ h₂ =>
-  obtain ⟨f', hf', each⟩ := Exact.waits_under (answers := Intl.Zones.answers p) hF' (hH _ hF') (HostUnder.lasts es _) hneed hu'
+  let HR : Filling sorts → Nat → Nat → (unknownHost (Page.M p) K).State → (hostOps (Page.M p)).State → Prop := fun F => HostUnder (M := Page.M p) es F.unknown
+  obtain ⟨f', hf', each⟩ := Exact.waits_under (answers := Intl.Zones.answers p) (to := fun _ _ _ => standsFor) (HR := HR) hF' (hH _ hF')
+    (HostUnder.lasts (M := Page.M p) es (withTerms p F ts).unknown) hneed hu'
   refine ⟨f', hf', fun ch hne => ?_, ?_⟩
   · have hb : isClick ch = false := by
       cases hb : isClick ch with
       | true => exact absurd ((isClick_iff ch).1 hb) hne
       | false => rfl
-    rcases each ch with ⟨_, h⟩ | ⟨c, d, h, _, _⟩
+    rcases each ch _ rfl with ⟨_, h⟩ | ⟨c, d, h, _, _⟩
     · exact h
     · rw [hb, h₂] at h; cases h
-  · rcases each click with ⟨h', _⟩ | ⟨c₂, d, h', hd, hud⟩
+  · rcases each click _ rfl with ⟨h', _⟩ | ⟨c₂, d, h', hd, hud⟩
     · rw [show isClick click = true from rfl, h₁] at h'; cases h'
     · rw [show isClick click = true from rfl, h₁] at h'; cases h'
       obtain ⟨w', G, hw', hG, hGK, hw, _⟩ := follows hP closed hH h hF' hud

@@ -155,7 +155,7 @@ variable {P : Machine.Program} {to : Filling sorts → H.State → H'.State → 
 
 /-- What is said of the hosts' states under one filling is so under another one that says the same of what they keep. -/
 def HostAgrees (K : Knowledge sorts) (host : Nat → H.State → Bool) (HR : Filling sorts → Nat → Nat → H.State → H'.State → Prop) : Prop :=
-  ∀ {F G : Filling sorts} {n k k' : Nat} {s : H.State} {t : H'.State}, Agree K n F G → host n s = true → HR F k k' s t → HR G k k' s t
+  ∀ {F G : Filling sorts} {n k k' : Nat} {s : H.State} {t : H'.State}, Agree K n F G → F.unknown = G.unknown → host n s = true → HR F k k' s t → HR G k k' s t
 
 /-- spec 025 FR5: where a call has a summary, the steps of the program come to what it says. They can leave Lists behind, so the cells that are made later are elsewhere. -/
 theorem call_goes [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : ∀ F, Lasts (HR F)) (ht : HostAgrees K host HR)
@@ -207,7 +207,7 @@ theorem call_goes [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : 
       ⟨congrArg (fun L => Frame.alg alg (pc + 1) L dst :: fs.map F.frame) (F.setLocal_locals L d v), rfl, rfl, trivial, by rw [← Nat.add_assoc]; exact hk _ j hh⟩
     obtain ⟨⟨⟨⟨_, hf⟩, hc⟩, ha⟩, hhost⟩ := hw'
     exact ⟨here.frames.trans (hA.frames hf), here.context.trans (context_agree hA hc), here.agent.trans (hA.addr _ (by simpa only [Nat.blt_eq] using ha)), hR₂,
-      ht hA hhost here.host⟩
+      ht hA hG.symm hhost here.host⟩
 
 /-! ## The run -/
 

@@ -253,9 +253,12 @@ theorem HostUnder.report {es : List Entry} {u : Ref → Option (LanguageValue M.
   current := h.current
   quiet := ⟨h.quiet.jobs, h.quiet.tasks, h.quiet.timers, h.quiet.lists⟩
 
+/-- The one choice of the host with unknowns that stands for a choice of the page: whether it is a click. -/
+def standsFor (ch : Host.Choice) (x : Bool) : Prop := x = isClick ch
+
 /-- spec 025 FR2: the real host does what the other one does, with values in the place of the unknowns, whatever it had logged before. -/
 theorem host_goes (hs : Fills M F R) (hF : F.Knows K) (es : List Entry) :
-    HostGoes (unknownHost M K) (hostOps M) isClick F R (HostUnder es F.unknown) := by
+    HostGoes (unknownHost M K) (hostOps M) (fun _ _ => standsFor) F R (HostUnder es F.unknown) := by
   intro a args σ τ s t k k' hR hh
   rcases args with _ | ⟨v, _ | ⟨w, ws⟩⟩
   · simp only [unknownHost]
@@ -264,7 +267,8 @@ theorem host_goes (hs : Fills M F R) (hF : F.Knows K) (es : List Entry) :
       obtain rfl := Nat.beq_eq.mp ha
       show AnswersAlike _ _ _ _ _ ((hostOps M).op n%"Click.AwaitClick" [] (k' + 1) τ t)
       rw [op_await]
-      refine .choose fun ch => ?_
+      refine .choose fun ch x hx => ?_
+      cases hx
       cases hc : isClick ch with
       | true => exact .inr ⟨.enum n%"unused", σ, τ, s, t, rfl, Host.choose_valid.2 ⟨hc, rfl⟩, hR, HostUnder.lasts es _ 0 hh⟩
       | false => exact .inl ⟨rfl, Host.choose_invalid.2 hc⟩

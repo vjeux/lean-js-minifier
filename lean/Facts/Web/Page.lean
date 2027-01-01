@@ -134,7 +134,7 @@ theorem PageFilled.agree {O : Outside → Outside → Prop} {s t : Web.State M} 
 theorem map_snoc {α β : Type} (f : α → β) (l : List α) (a : α) : l.map f ++ [f a] = (l ++ [a]).map f := by rw [List.map_append]; rfl
 
 section
-variable {O : Outside → Outside → Prop} {s t : Web.State M} {to : Host.Choice → Host.Choice} (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat)
+variable {O : Outside → Outside → Prop} {s t : Web.State M} {to : Host.Choice → Host.Choice → Prop} (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat)
 include hR hh
 
 theorem enqueueAMicrotask_alike (task : Value M) :
@@ -229,7 +229,7 @@ theorem keptByAll_sound (h : Fills M F R) (hR : R σ τ) (s : Web.State M) (o : 
     · cases hc
 
 section
-variable {O : Outside → Outside → Prop} {s t : Web.State M} {to : Host.Choice → Host.Choice} (h : Fills M F R) (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat)
+variable {O : Outside → Outside → Prop} {s t : Web.State M} {to : Host.Choice → Host.Choice → Prop} (h : Fills M F R) (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat)
 include h hR hh
 
 theorem enterTheCause_alike (x : Value M) : AnswersAlike to F R (PageFilled F O) (Web.enterTheCause x k σ s) (Web.enterTheCause (F.val x) k' τ t) := by

@@ -127,7 +127,7 @@ end
 /-! ## The task queues -/
 
 section
-variable {O : Outside → Outside → Prop} {s t : Web.State M} {to : Host.Choice → Host.Choice} (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat)
+variable {O : Outside → Outside → Prop} {s t : Web.State M} {to : Host.Choice → Host.Choice → Prop} (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat)
 include hR hh
 
 theorem isAnyTaskRunnable_alike : AnswersAlike to F R (PageFilled F O) (Web.isAnyTaskRunnable k σ s) (Web.isAnyTaskRunnable k' τ t) := by
@@ -334,17 +334,18 @@ theorem happen_alike (ch : Host.Choice) : ∃ τ' t', Web.happen τ t ch = (F.va
 /-- `NextWork` asks for the same choices in the real page, and each of them does the same there, when the scenario allows the same events and has the same answers. It can allow
 an event more often than the run with unknowns does: `hO` says what becomes of what is left. -/
 theorem nextWork_alike (he : ∀ ch, ch ∈ Web.State.happening t.events ↔ ch ∈ Web.State.happening s.events) (hv : t.server = s.server) (k k' : Nat) :
-    AnswersAlike id F R (PageFilled F O) (Web.nextWork k σ s) (Web.nextWork k' τ t) := by
+    AnswersAlike Eq F R (PageFilled F O) (Web.nextWork k σ s) (Web.nextWork k' τ t) := by
   obtain ⟨o, rfl, hh⟩ := hh.to_page
   have ht : (F.page s o).turn = s.turn := rfl
   unfold Web.nextWork
   rw [ht]
   cases s.turn with
   | nothing =>
-    refine .choose fun ch => ?_
+    refine .choose fun ch _ hx => ?_
+    cases hx
     have hc : decide (ch ∈ (F.page s o).offers) = decide (ch ∈ s.offers) := decide_eq_decide.2 (offers_page he hv ch)
     unfold Host.choose
-    simp only [id, hc]
+    simp only [hc]
     cases decide (ch ∈ s.offers) with
     | false => exact .inl ⟨rfl, rfl⟩
     | true =>
@@ -359,10 +360,10 @@ end
 /-- A value that is a choice, when it has no unknowns and no addresses in it. -/
 theorem drawn_alike {O : Outside → Outside → Prop} {s t : Web.State M} (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat) (allowed : Host.Choice → Bool)
     {value : Host.Choice → Value M} (hv : ∀ ch, F.val (value ch) = value ch) :
-    AnswersAlike id F R (PageFilled F O) (Host.drawn allowed value k σ s) (Host.drawn allowed value k' τ t) := by
-  refine .choose fun ch => ?_
+    AnswersAlike Eq F R (PageFilled F O) (Host.drawn allowed value k σ s) (Host.drawn allowed value k' τ t) := by
+  refine .choose fun ch _ hx => ?_
+  cases hx
   unfold Host.choose
-  simp only [id]
   cases allowed ch with
   | false => exact .inl ⟨rfl, rfl⟩
   | true => exact .inr ⟨value ch, σ, τ, s, t, rfl, by rw [hv], hR, hh⟩
@@ -382,7 +383,7 @@ theorem values_page (s : Web.State M) (o : Outside) : (F.page s o).values = s.va
   rw [h₁, h₂, h₃, h₄, h₅, List.map_append, List.map_append, List.map_append, List.map_append]
 
 section
-variable {O : Outside → Outside → Prop} {s t : Web.State M} {to : Host.Choice → Host.Choice} (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat)
+variable {O : Outside → Outside → Prop} {s t : Web.State M} {to : Host.Choice → Host.Choice → Prop} (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat)
 include hR hh
 
 theorem registersForCleanup_alike : AnswersAlike to F R (PageFilled F O) (Web.registersForCleanup k σ s) (Web.registersForCleanup k' τ t) :=
@@ -416,7 +417,7 @@ def garbageToTake (garbage : Value M) : Host.Op M (Web.State M) := fun step σ s
   | false => .stop (.unsupported n%"#unknown")
 
 theorem garbageToTake_alike {O : Outside → Outside → Prop} {s t : Web.State M} (h : Fills M F R) (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat) (garbage : Value M) :
-    AnswersAlike id F R (PageFilled F O) (garbageToTake garbage k σ s) (Host.garbageToTake (F.val garbage) k' τ t) := by
+    AnswersAlike Eq F R (PageFilled F O) (garbageToTake garbage k σ s) (Host.garbageToTake (F.val garbage) k' τ t) := by
   unfold garbageToTake
   cases garbage with
   | list r =>
@@ -429,7 +430,8 @@ theorem garbageToTake_alike {O : Outside → Outside → Prop} {s t : Web.State 
       have h₂ : Host.addressesIn τ (.list (F.addr r)) = [] := by show Val.refsOfList (M.elems τ (F.addr r)) = []; rw [h.elems r hR, he]; rfl
       obtain ⟨h₃, h₄⟩ := (list_makes h []).made hR
       simp only [Filling.val, Host.garbageToTake, h₁, h₂]
-      refine .choose fun ch => ?_
+      refine .choose fun ch _ hx => ?_
+      cases hx
       cases ch with
       | collect objs => cases objs with
         | nil =>

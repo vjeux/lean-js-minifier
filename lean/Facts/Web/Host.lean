@@ -106,7 +106,7 @@ theorem op_startATimer (more : Web.StoreOps M) (assembly : Web.AssemblyOps M) (k
 /-- spec 020 FR8: what runs in the place of an operation of a page does what lean-web's page does with any values in the place of the unknowns. -/
 theorem pageOps_go (h : Fills M F R) (hF : F.Knows K) {O : Nat → Nat → Outside → Outside → Prop} (hO : Outsides O) {alg : AlgId} {args : List (Value M)}
     {f : Host.Op M (Web.State M)} (hf : K.pageOps alg args = some f) (more : Web.StoreOps M) (assembly : Web.AssemblyOps M) {s t : Web.State M} {k k' : Nat} (hR : R σ τ)
-    (hh : PageFilled F (O k k') s t) : AnswersAlike id F R (PageFilled F (O (k + 1) (k' + 1))) (f (k + 1) σ s)
+    (hh : PageFilled F (O k k') s t) : AnswersAlike Eq F R (PageFilled F (O (k + 1) (k' + 1))) (f (k + 1) σ s)
       ((Web.environment M more assembly).toOps.op alg (args.map F.val) (k' + 1) τ t) := by
   have next : PageFilled F (O (k + 1) (k' + 1)) s t := hO.lasts_page 0 hh
   unfold Knowledge.pageOps at hf
@@ -177,14 +177,14 @@ theorem pageOps_go (h : Fills M F R) (hF : F.Knows K) {O : Nat → Nat → Outsi
     have hm := named_mem hf
     simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
     obtain ⟨rfl, rfl⟩ := hm
-    show AnswersAlike id F R _ _ ((Web.environment M more assembly).toOps.op n%"WaitForAnAnswer" [.text method, .str url, F.val steps] (k' + 1) τ t)
+    show AnswersAlike Eq F R _ _ ((Web.environment M more assembly).toOps.op n%"WaitForAnAnswer" [.text method, .str url, F.val steps] (k' + 1) τ t)
     rw [op_waitForAnAnswer]
     exact waitForAnAnswer_alike hR next (k + 1) (k' + 1) (.text method) url steps
   · next key ordering n steps =>
     have hm := named_mem hf
     simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
     obtain ⟨rfl, rfl⟩ := hm
-    show AnswersAlike id F R _ _ ((Web.environment M more assembly).toOps.op n%"StartATimer" [.math (.int (.ofNat key)), .str ordering, .math (.int (.ofNat n)), F.val steps]
+    show AnswersAlike Eq F R _ _ ((Web.environment M more assembly).toOps.op n%"StartATimer" [.math (.int (.ofNat key)), .str ordering, .math (.int (.ofNat n)), F.val steps]
       (k' + 1) τ t)
     rw [op_startATimer]
     exact startATimer_alike hR next (k + 1) (k' + 1) key ordering n steps
@@ -239,7 +239,7 @@ theorem op_onStore {more : Web.StoreOps M} {assembly : Web.AssemblyOps M} {alg :
     (hh : Web.hooks.run alg args = none) (ho : Web.own alg args = none) (ha : assembly alg args = none) : (Web.environment M more assembly).toOps.op alg args = Web.onStore g := by
   simp only [Host.Environment.toOps, Host.Environment.op, Web.environment, hh, ho, ha, hg, Option.map_some]
 
-theorem onStore_alike {to : Host.Choice → Host.Choice} {HR : Web.State M → Web.State M → Prop} {f g : Web.StoreOp M} (hf : StoreAlike F R (f σ) (g τ)) {s t : Web.State M}
+theorem onStore_alike {to : Host.Choice → Host.Choice → Prop} {HR : Web.State M → Web.State M → Prop} {f g : Web.StoreOp M} (hf : StoreAlike F R (f σ) (g τ)) {s t : Web.State M}
     (hh : HR s t) (k k' : Nat) : AnswersAlike to F R HR (Web.onStore f k σ s) (Web.onStore g k' τ t) := by
   unfold Web.onStore
   revert hf
@@ -274,9 +274,9 @@ operations on the store, and so can WebAssembly. -/
 theorem page_goes (h : Fills M F R) (hF : F.Knows K) {O : Nat → Nat → Outside → Outside → Prop} (hO : Outsides O) (S : Web.Bindings.Source) (agent : Ref)
     {more : Web.StoreOps M} {assembly : Web.AssemblyOps M} (hm : ∀ {alg args g}, Web.Bindings.bindings S (F.addr agent) alg args = some g → more alg args = some g)
     (ha : ∀ args, ∀ alg ∈ bindingNames, assembly alg args = none) :
-    HostGoes (K.page M (K.bindings S agent)) (Web.environment M more assembly).toOps id F R fun k k' => PageFilled F (O k k') := by
+    HostGoes (K.page M (K.bindings S agent)) (Web.environment M more assembly).toOps (fun _ _ => Eq) F R fun k k' => PageFilled F (O k k') := by
   intro alg args σ τ s t k k' hR hh
-  show AnswersAlike id F R _ (match K.pageOps alg args with
+  show AnswersAlike Eq F R _ (match K.pageOps alg args with
     | some f => f (k + 1) σ s
     | none => match K.bindings S agent alg args with
       | some f => Web.onStore f (k + 1) σ s
@@ -295,14 +295,14 @@ theorem page_goes (h : Fills M F R) (hF : F.Knows K) {O : Nat → Nat → Outsid
 
 The declarations are in the Record of the agent, so the host of a real page is made for the address where that one is. -/
 
-theorem AnswersAlike.imp {State State' Choice Choice' : Type} {to : Choice' → Choice} {HR HR' : State → State' → Prop} {x : HostAnswer M State Choice}
+theorem AnswersAlike.imp {State State' Choice Choice' : Type} {to : Choice' → Choice → Prop} {HR HR' : State → State' → Prop} {x : HostAnswer M State Choice}
     {y : HostAnswer M State' Choice'} (h : AnswersAlike to F R HR x y) (hi : ∀ {s t}, HR s t → HR' s t) : AnswersAlike to F R HR' x y := by
   cases h with
   | value hR hh => exact .value hR (hi hh)
   | call hR hh => exact .call hR (hi hh)
   | stop => exact .stop
   | choose h =>
-    exact .choose fun ch => (h ch).imp id fun ⟨v, σ, τ, s, t, h₁, h₂, hR, hh⟩ => ⟨v, σ, τ, s, t, h₁, h₂, hR, hi hh⟩
+    exact .choose fun ch x hx => (h ch x hx).imp id fun ⟨v, σ, τ, s, t, h₁, h₂, hR, hh⟩ => ⟨v, σ, τ, s, t, h₁, h₂, hR, hi hh⟩
 
 /-- What the state of the host with unknowns and that of the real page have to do with each other, for a run as it goes on: the page's agent is where the filling says, and its
 state is the other one filled in. What `O` says of the outside can depend on what the unknowns are. -/
@@ -330,7 +330,7 @@ include hO in
 /-- spec 025 FR2: `page_goes` for a page whose host is made for its own agent. -/
 theorem goes (h : Fills M F R) (hF : F.Knows K) (S : Web.Bindings.Source) {more : Web.StoreOps M} {assembly : Web.AssemblyOps M}
     (hm : ∀ {alg args g}, Web.Bindings.bindings S agent' alg args = some g → more alg args = some g) (ha : ∀ args, ∀ alg ∈ bindingNames, assembly alg args = none) :
-    HostGoes (K.page M (K.bindings S agent)) (Web.environment M more assembly).toOps id F R (PageUnder agent agent' O F) := by
+    HostGoes (K.page M (K.bindings S agent)) (Web.environment M more assembly).toOps (fun _ _ => Eq) F R (PageUnder agent agent' O F) := by
   intro alg args σ τ s t k k' hR hh
   obtain ⟨rfl, hh⟩ := hh
   exact (page_goes h hF (hO F.unknown) S agent hm ha k k' hR hh).imp fun hh => ⟨rfl, hh⟩
@@ -346,7 +346,7 @@ def answerInside {State State' Choice : Type} (f : State → State') : HostAnswe
   | .choose answer => .choose fun ch => (answer ch).map fun (v, σ, s) => (v, σ, f s)
   | .stop why => .stop why
 
-theorem AnswersAlike.inside {State State' Whole Whole' Choice Choice' : Type} {to : Choice' → Choice} {HR : State → State' → Prop} {HR' : Whole → Whole' → Prop}
+theorem AnswersAlike.inside {State State' Whole Whole' Choice Choice' : Type} {to : Choice' → Choice → Prop} {HR : State → State' → Prop} {HR' : Whole → Whole' → Prop}
     {x : HostAnswer M State Choice} {y : HostAnswer M State' Choice'} (h : AnswersAlike to F R HR x y) {f : State → Whole} {g : State' → Whole'}
     (hf : ∀ {s t}, HR s t → HR' (f s) (g t)) : AnswersAlike to F R HR' (answerInside f x) (answerInside g y) := by
   cases h with
@@ -354,8 +354,8 @@ theorem AnswersAlike.inside {State State' Whole Whole' Choice Choice' : Type} {t
   | call hR hh => exact .call hR (hf hh)
   | stop => exact .stop
   | choose h =>
-    refine .choose fun ch => ?_
-    rcases h ch with ⟨h₁, h₂⟩ | ⟨v, σ, τ, s, t, h₁, h₂, hR, hh⟩
+    refine .choose fun ch x hx => ?_
+    rcases h ch x hx with ⟨h₁, h₂⟩ | ⟨v, σ, τ, s, t, h₁, h₂, hR, hh⟩
     · exact .inl ⟨by rw [h₁]; rfl, by rw [h₂]; rfl⟩
     · exact .inr ⟨v, σ, τ, f s, g t, by rw [h₁]; rfl, by rw [h₂]; rfl, hR, hf hh⟩
 

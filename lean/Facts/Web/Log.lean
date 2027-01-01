@@ -139,7 +139,7 @@ def Knowledge.logAnError (K : Knowledge M.toSorts) (kind : Name) (thrown : Value
   | false => .stop (.unsupported n%"#unknown")
 
 section
-variable {O O' : Outside → Outside → Prop} {s t : Web.State M} {to : Host.Choice → Host.Choice} (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat)
+variable {O O' : Outside → Outside → Prop} {s t : Web.State M} {to : Host.Choice → Host.Choice → Prop} (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat)
 include hR hh
 
 /-- `O` is what was said of the two sides before the entry, and `O'` after it. -/

@@ -74,7 +74,7 @@ theorem bytesOfParts_same : ∀ {vs : List (Value M)} {bs : List Nat}, Web.bytes
     · cases h
 
 section
-variable {O : Outside → Outside → Prop} {s t : Web.State M} {to : Host.Choice → Host.Choice} (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat)
+variable {O : Outside → Outside → Prop} {s t : Web.State M} {to : Host.Choice → Host.Choice → Prop} (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat)
 include hR hh
 
 /-- Something new in the store, where the host keeps its state. -/
