@@ -10,7 +10,7 @@ relaxedAutoImplicit = false
 [[require]]
 name = "lean-web"
 git = "https://github.com/vjeux/lean-web"
-rev = "af3590054069492b3b7d3ea59b9bc64b04fff650"
+rev = "ec6bd7bffaf794a9cc1e0c697d147f6fa2e11df0"
 
 # What is proved of every run of a program, for any tool that needs to know it: every module of lean/Facts. It knows nothing of the minifier.
 [[lean_lib]]
