@@ -160,33 +160,22 @@ inductive Guard where
   | none
   /-- `Object.prototype`: none of its names, but all of them together aren't known. -/
   | plain
-  /-- `Math` and `Map`: every name that the standard doesn't know. -/
-  | shared
+  /-- `Math` and `Map`: these names, which engines have there and the standard doesn't know. -/
+  | shared (more : List String)
   /-- `Map.prototype`: the same. -/
-  | prototype
+  | prototype (more : List String)
   /-- `Error.prototype`: what engines say of an error. -/
   | errors
   /-- `Function.prototype`: who called the function, and with what. -/
   | functions
 deriving BEq, Inhabited
 
-/-- Names that the steps of the standard ask for. No engine has more of these. -/
-def namesOfTheSteps : List String := ["then", "toJSON", "next", "return", "throw", "length", "prototype", "cause", "raw"]
 
-/-- Names that engines do have on built-in objects. -/
-def namesOfEngines : List String := ["captureStackTrace", "prepareStackTrace", "stackTraceLimit", "toSource", "BYTES_PER_ELEMENT", "parse", "pause", "wake", "cleanupSome", "sumPrecise",
-  "dispose", "asyncDispose", "allKeyed", "allSettledKeyed", "zip", "zipKeyed", "chunks", "windows", "includes", "join", "toTemporalInstant", "input", "$_", "lastMatch", "$&", "lastParen",
-  "$+", "leftContext", "$`", "rightContext", "$'", "multiline", "$*", "$1", "$2", "$3", "$4", "$5", "$6", "$7", "$8", "$9"]
 
 /-- What an engine gives an error. -/
 def namesOfErrors : List String := ["message", "stack", "fileName", "lineNumber", "columnNumber", "line", "column", "sourceURL", "toSource"]
 
-/-- Whether an engine may have a property of that name where the standard has none. An index or a Symbol is never one. -/
-def isOpen (k : Key) : Bool := match k with
-  | .str s =>
-    let isNumber := (s.toList.all fun c => "0123456789.-+eInfinityNaN".toList.contains c) && !["a", "e", "f", "i", "n", "t", "y"].any fun c => s.startsWith c
-    !isNumber && !s.startsWith "\x00" && !namesOfTheSteps.contains s
-  | _ => false
+
 
 /-- Whether a name is one that only engines know there, if the standard has it or not. -/
 def Guard.hides (g : Guard) (k : Key) : Bool := match g, k with
@@ -194,7 +183,10 @@ def Guard.hides (g : Guard) (k : Key) : Bool := match g, k with
   | .functions, .str s => s == "caller" || s == "arguments"
   | _, _ => false
 
-def Guard.isOpen (g : Guard) (k : Key) : Bool := (g == .shared || g == .prototype) && Quick.isOpen k
+/-- Whether an engine has a property of that name where the standard has none. -/
+def Guard.isOpen (g : Guard) (k : Key) : Bool := match g, k with
+  | .shared more, .str s | .prototype more, .str s => more.contains s
+  | _, _ => false
 
 structure Obj where
   proto : Option Nat
@@ -611,7 +603,7 @@ partial def lookupToSet (i : Nat) (k : Key) : M σ (Option Property) := do
     let above ← match o.proto with
       | some j => lookupToSet j k
       | none => pure none
-    if above.isNone && (o.guard == .shared || o.guard == .prototype) && namesOfEngines.contains s then unknown "a property that engines have"
+    if above.isNone && o.guard.isOpen k then unknown "a property that engines have"
     return above
 
 def valueOfProperty (this : Value) (p : Property) : M σ Value :=
@@ -750,7 +742,7 @@ def ownKeys (i : Nat) : M σ (Array Key) := do
 
 /-- Engines may list more of a constructor, and less of an error. -/
 def mustBeListed (o : Obj) : M σ Unit := do
-  if o.guard == .shared then unknown "the properties of a built-in object"
+  if o.guard matches .shared _ then unknown "the properties of a built-in object"
   if let .error _ := o.kind then
     if o.props.items.any fun (k, p) => p.enumerable && (match k with | .str s => namesOfErrors.contains s | _ => false) then unknown "the properties of an error"
 

@@ -154,7 +154,9 @@ def checkBrowser (budget : Nat) (files : List String) : IO UInt32 := do
     let src := Source.ofString (← IO.FS.readFile path)
     let answers ← (engines.map fun (name, p) => (name, Task.spawn fun _ => say budget p src)).mapM fun (name, t) => return (name, ← IO.wait t)
     match answers.filterMap fun (name, a) => a.toOption.map fun lines => s!"{name} prints {lines}" with
-    | [] => IO.println s!"{path}: stops"
+    | [] =>
+      let whys := (answers.filterMap fun (_, a) => match a with | .error why => some why | .ok _ => none).eraseDups
+      IO.println s!"{path}: stops: {"; ".intercalate whys}"
     | ends =>
       bad := bad + 1
       IO.println s!"WRONG: {path}: {", ".intercalate ends}"

@@ -27,67 +27,54 @@ def no : Expr := .lit (.bool false)
 /-! ## What this page doesn't know
 
 The IDL of the texts declares far more than they have steps for here. A member without steps is there, and the run stops where a script uses it: `setTimeout`, `alert`,
-`document.cookie`. What is left are the members that no text here declares, and the steps that answer without knowing. -/
+`document.cookie`. What is left are the members that no text here declares, and the steps that answer without knowing. Which members there are in the browsers comes from data about them
+(`Names`), by the interface. A name that no browser has is missing, as the standards say. -/
 
-/-- [[GetOwnProperty]] of an object that the IDL makes for an interface or a namespace: a property that is neither there nor above is one that a browser may have. Every lookup
-comes by here: [[Get]], [[Set]], [[HasProperty]], [[DefineOwnProperty]] and [[Delete]] all begin with it. What a Symbol would name, the texts say. -/
+/-- The table of the names that browsers have on the objects of an interface. Beside it there is an algorithm of that name, which nobody calls: it is how an object is marked. -/
+def tableFor (interface : Name) : Name := n%"Dom.NamesOf." * 2 ^ (8 * interface.bytes.length) + interface
+
+/-- The elements of this page are `Element`s and nothing more, so that one has the names of all kinds of elements, but for those that a `Node` has for all of them. -/
+def tables : List (Name × List (Lit × Lit)) :=
+  let above := (Names.ofInterfaces.filter fun (i, _) => [n%"Node", n%"EventTarget"].contains i).flatMap fun (_, s) => BuiltIns.namesIn s
+  Names.ofInterfaces.map fun (i, s) =>
+    let more := match Nat.beq i n%"Element" with
+      | true => Page.namesOfElements.filter fun n => !above.contains n
+      | false => []
+    (tableFor i, BuiltIns.tableOf (BuiltIns.namesIn s ++ more))
+
+def marks : List Alg := Names.ofInterfaces.map fun (i, _) => operation (tableFor i) [] [Page.stop 1]
+
+/-- The slot with the mark. The name of the table is found beside each mark in the table of all. -/
+def namesSlot : Name := n%"Dom.Names"
+def tablesByMark : Name := n%"Dom.TablesByMark"
+
+/-- [[GetOwnProperty]] of an object that the IDL makes for an interface or a namespace: a name that browsers have there stops, if the object doesn't have it. Every lookup comes by here:
+[[Get]], [[Set]], [[HasProperty]], [[DefineOwnProperty]] and [[Delete]] all begin with it. What a Symbol would name, the texts say. -/
 def getOwnProperty : Alg :=
   { operation n%"Dom.GetOwnProperty" [n%"O", n%"P"] [
       .let_ 1 n%"own" (.call n%"OrdinaryGetOwnProperty" [v n%"O", v n%"P"]),
-      .if_ 2 (.and [.is (v n%"own") undef, .isA (v n%"P") .string, .is (.call n%"BuiltIns.IsInTheChain" [.field (v n%"O") n%"Prototype", v n%"P"]) no]) [Page.stop 0x0201] [],
+      .if_ 2 (.and [.is (v n%"own") undef, .isA (v n%"P") .string, .hasSlot (v n%"O") namesSlot,
+        .pred .isInTable [.prim .tableValue [.lit (.enum tablesByMark), .field (v n%"O") namesSlot], v n%"P"]]) [Page.stop 0x0201] [],
       .return_ 3 (v n%"own")] with completion := true }
+
+/-- `Page.MayBeAnElement ( _name_ )`: the page knows its elements. A window has each element by its `id`, and some by their `name` (HTML §7.2.2.3). -/
+def mayBeAnElement : Alg := operation n%"Page.MayBeAnElement" [n%"name"] [
+  .let_ 1 n%"document" (.field (.field (.prim .currentRealm []) n%"GlobalObject") n%"associated Document"),
+  .forEach 2 n%"node" (.call n%"InclusiveDescendants" [v n%"document"]) [
+    .if_ 0x0201 (.hasSlot (v n%"node") n%"Element") [
+      .if_ 0x020101 (.exists_ n%"a" (.field (v n%"node") n%"attribute list")
+          (.and [.or [.is (.field (v n%"a") n%"local name") (str u%"id"), .is (.field (v n%"a") n%"local name") (str u%"name")], .is (.field (v n%"a") n%"value") (v n%"name")])) [
+        .return_ 0x02010101 yes] []] []],
+  .return_ 3 no]
 
 /-- [[OwnPropertyKeys]] of such an object, and of the window: a browser may have more of them. -/
 def ownPropertyKeys : Alg := { operation n%"Dom.OwnPropertyKeys" [n%"O"] [Page.stop 1, .return_ 2 (.list [])] with completion := true }
-
-/-- Names that a window has from standards without a text here, and from browsers. A script that declares a variable of that name finds something in it there. -/
-def otherNames : List Utf16 := [
-  -- CSSOM and CSSOM View
-  u%"CSS", u%"CSSRule", u%"CSSStyleDeclaration", u%"CSSStyleSheet", u%"MediaList", u%"MediaQueryList", u%"MediaQueryListEvent", u%"Screen", u%"StyleSheet", u%"StyleSheetList",
-  u%"VisualViewport", u%"devicePixelRatio", u%"getComputedStyle", u%"innerHeight", u%"innerWidth", u%"matchMedia", u%"moveBy", u%"moveTo", u%"outerHeight", u%"outerWidth",
-  u%"pageXOffset", u%"pageYOffset", u%"resizeBy", u%"resizeTo", u%"screen", u%"screenLeft", u%"screenTop", u%"screenX", u%"screenY", u%"scroll", u%"scrollBy", u%"scrollTo",
-  u%"scrollX", u%"scrollY", u%"visualViewport",
-  -- UI Events, Pointer Events, Touch Events, animations and transitions
-  u%"Animation", u%"AnimationEvent", u%"CompositionEvent", u%"FocusEvent", u%"InputEvent", u%"KeyboardEvent", u%"KeyframeEffect", u%"Touch", u%"TouchEvent", u%"TouchList",
-  u%"TransitionEvent", u%"WheelEvent", u%"onanimationcancel", u%"onanimationend", u%"onanimationiteration", u%"onanimationstart", u%"ongotpointercapture", u%"onlostpointercapture",
-  u%"onpointercancel", u%"onpointerdown", u%"onpointerenter", u%"onpointerleave", u%"onpointermove", u%"onpointerout", u%"onpointerover", u%"onpointerrawupdate", u%"onpointerup",
-  u%"onselectionchange", u%"onselectstart", u%"ontouchcancel", u%"ontouchend", u%"ontouchmove", u%"ontouchstart", u%"ontransitioncancel", u%"ontransitionend",
-  u%"ontransitionrun", u%"ontransitionstart",
-  -- files, streams, requests and sockets
-  u%"Blob", u%"ByteLengthQueuingStrategy", u%"CloseEvent", u%"CompressionStream", u%"CountQueuingStrategy", u%"DecompressionStream", u%"File", u%"FileList", u%"FileReader",
-  u%"FormData", u%"Headers", u%"ProgressEvent", u%"ReadableStream", u%"Request", u%"Response", u%"TransformStream", u%"WebSocket", u%"WebTransport", u%"WritableStream",
-  u%"XMLHttpRequest", u%"XMLHttpRequestEventTarget", u%"XMLHttpRequestUpload", u%"fetch", u%"fetchLater",
-  -- time, work, storage and keys
-  u%"Cache", u%"CacheStorage", u%"Crypto", u%"CryptoKey", u%"IDBCursor", u%"IDBDatabase", u%"IDBFactory", u%"IDBIndex", u%"IDBKeyRange", u%"IDBObjectStore",
-  u%"IDBOpenDBRequest", u%"IDBRequest", u%"IDBTransaction", u%"IDBVersionChangeEvent", u%"IdleDeadline", u%"Performance", u%"PerformanceEntry", u%"PerformanceMark",
-  u%"PerformanceMeasure", u%"PerformanceNavigation", u%"PerformanceObserver", u%"PerformanceTiming", u%"Scheduler", u%"ServiceWorker", u%"ServiceWorkerContainer",
-  u%"ServiceWorkerRegistration", u%"SubtleCrypto", u%"caches", u%"cancelIdleCallback", u%"cookieStore", u%"crypto", u%"indexedDB", u%"performance", u%"requestIdleCallback",
-  u%"scheduler",
-  -- what watches the page, and what says things
-  u%"IntersectionObserver", u%"IntersectionObserverEntry", u%"Notification", u%"ReportingObserver", u%"ResizeObserver", u%"ResizeObserverEntry", u%"Selection",
-  u%"SpeechSynthesis", u%"SpeechSynthesisUtterance", u%"TrustedHTML", u%"TrustedScript", u%"TrustedScriptURL", u%"TrustedTypePolicy", u%"TrustedTypePolicyFactory",
-  u%"URLPattern", u%"ViewTransition", u%"console", u%"getSelection", u%"speechSynthesis", u%"trustedTypes",
-  -- sound, pictures and devices
-  u%"AudioBuffer", u%"AudioContext", u%"AudioNode", u%"DOMMatrix", u%"DOMMatrixReadOnly", u%"DOMPoint", u%"DOMPointReadOnly", u%"DOMQuad", u%"DOMRect", u%"DOMRectList",
-  u%"DOMRectReadOnly", u%"DeviceMotionEvent", u%"DeviceOrientationEvent", u%"GPU", u%"Gamepad", u%"GamepadButton", u%"GamepadEvent", u%"Geolocation",
-  u%"GeolocationPosition", u%"MediaRecorder", u%"MediaSource", u%"MediaStream", u%"MediaStreamTrack", u%"OfflineAudioContext", u%"PaymentRequest", u%"RTCPeerConnection",
-  u%"SVGElement", u%"SVGSVGElement", u%"VideoDecoder", u%"VideoEncoder", u%"VideoFrame", u%"WebGL2RenderingContext", u%"WebGLRenderingContext", u%"ondevicemotion",
-  u%"ondeviceorientation", u%"ondeviceorientationabsolute",
-  -- ECMAScript beside ES2026, and WebAssembly
-  u%"Intl", u%"Temporal", u%"WebAssembly",
-  -- single browsers
-  u%"GestureEvent", u%"InstallTrigger", u%"WebKitCSSMatrix", u%"WebKitMutationObserver", u%"browser", u%"chrome", u%"defaultStatus", u%"defaultstatus",
-  u%"documentPictureInPicture", u%"dump", u%"find", u%"fullScreen", u%"getScreenDetails", u%"launchQueue", u%"mozInnerScreenX", u%"mozInnerScreenY", u%"navigate", u%"netscape",
-  u%"offscreenBuffering", u%"openDatabase", u%"queryLocalFonts", u%"safari", u%"scrollByLines", u%"scrollByPages", u%"scrollMaxX", u%"scrollMaxY", u%"sharedStorage",
-  u%"showDirectoryPicker", u%"showOpenFilePicker", u%"showSaveFilePicker", u%"sidebar", u%"styleMedia", u%"updateCommands", u%"viewport", u%"webkit", u%"webkitAudioContext",
-  u%"webkitCancelAnimationFrame", u%"webkitConvertPointFromNodeToPage", u%"webkitConvertPointFromPageToNode", u%"webkitRequestAnimationFrame", u%"webkitRequestFileSystem",
-  u%"webkitResolveLocalFileSystemURL", u%"webkitSpeechRecognition", u%"webkitURL"]
 
 /-- [[GetOwnProperty]] of the window. A script declares variables of its own there, so only the names stop that other standards and the browsers give it. -/
 def getOwnPropertyOfTheWindow : Alg :=
   { operation n%"Dom.GetOwnPropertyOfTheWindow" [n%"O", n%"P"] [
       .let_ 1 n%"own" (.call n%"OrdinaryGetOwnProperty" [v n%"O", v n%"P"]),
-      .if_ 2 (.and [.is (v n%"own") undef, Page.isOneOf n%"P" (Page.windowNames ++ otherNames)]) [Page.stop 0x0201] [],
+      .if_ 2 (.and [.is (v n%"own") undef, Page.isOfABrowser n%"P"]) [Page.stop 0x0201] [],
       .return_ 3 (v n%"own")] with completion := true }
 
 /-- [[Set]] of the window. By a name that nothing above it has here, the assignment makes a property of the window itself, without a question to the guards above. In a browser an element
@@ -102,19 +89,31 @@ def setOfTheWindow : Alg := BuiltIns.completing n%"Dom.SetOfTheWindow" [n%"O", n
 /-- [[SetPrototypeOf]] of the window. In a browser its prototype can't be changed. -/
 def setPrototypeOfTheWindow : Alg := BuiltIns.completing n%"Dom.SetPrototypeOfTheWindow" [n%"O", n%"V"] [Page.stop 1, .return_ 2 no]
 
-def guardObject (p : StepPath) (o : Expr) : List Notation.Step := BuiltIns.setMethods p o [(n%"GetOwnProperty", getOwnProperty), (n%"OwnPropertyKeys", ownPropertyKeys)]
+/-- The guard of an object that the IDL has made for an interface or a namespace, and its mark. What lean-web's texts declare there, and not every browser has, goes: then it is a name that
+browsers have and this page hasn't. -/
+def guardObject (p : StepPath) (o identifier : Expr) : List Notation.Step :=
+  BuiltIns.setMethods p o [(n%"GetOwnProperty", getOwnProperty), (n%"OwnPropertyKeys", ownPropertyKeys)] ++
+  Names.ofInterfaces.mapIdx (fun i (interface, _) =>
+    let gone := (Names.lacking.filter (·.1 == interface)).flatMap fun (_, s) => BuiltIns.namesIn s
+    .if_ (p * 65536 + i) (.is identifier (str (Utf16.ofString (Name.toString interface))))
+      (.act ((p * 65536 + i) * 256 + 1) .setInternalMethod [o, .lit (.field namesSlot), .lit (.algorithm (tableFor interface))] ::
+        gone.mapIdx fun j name => .if_ ((p * 65536 + i) * 65536 + j) (.pred .hasOwnProperty [o, str name]) [.act (((p * 65536 + i) * 65536 + j) * 256) .removeOwnProperty [str name, o]] []) [])
 
 /-- `Dom.Guard ( _realm_ )`: what the IDL has made for its interfaces and namespaces stops where a script asks it for more, and so do the built-in objects (`BuiltIns`). -/
 def guardAll : Alg := operation n%"Dom.Guard" [n%"realm"] ([
   .let_ 1 n%"global" (.field (v n%"realm") n%"GlobalObject"),
   .forEach 2 n%"objects" (.field (v n%"realm") n%"initial objects") [
-    .if_ 0x0201 (.hasField (v n%"objects") n%"interface object") (guardObject 0x0201 (.field (v n%"objects") n%"interface object")) [],
-    .if_ 0x0202 (.hasField (v n%"objects") n%"interface prototype object") (guardObject 0x0202 (.field (v n%"objects") n%"interface prototype object")) []],
+    .let_ 0x0200 n%"identifier" (.field (.field (v n%"objects") n%"construct") n%"identifier"),
+    .if_ 0x0201 (.hasField (v n%"objects") n%"interface object") (guardObject 0x0201 (.field (v n%"objects") n%"interface object") (v n%"identifier")) [],
+    .if_ 0x0202 (.hasField (v n%"objects") n%"interface prototype object") (guardObject 0x0202 (.field (v n%"objects") n%"interface prototype object") (v n%"identifier")) []],
   .forEach 3 n%"namespace" (.prim .listConcat [.call n%"NamespacesExposedIn" [v n%"realm"], .call n%"CallbackInterfacesWithConstants" [v n%"realm"]]) ([
-    .let_ 0x0301 n%"object" (.mustBeNormal (.call n%"Get" [v n%"global", .field (v n%"namespace") n%"identifier"]))] ++ guardObject 0x0302 (v n%"object")),
+    .let_ 0x0301 n%"object" (.mustBeNormal (.call n%"Get" [v n%"global", .field (v n%"namespace") n%"identifier"]))] ++
+      guardObject 0x0302 (v n%"object") (.field (v n%"namespace") n%"identifier")),
   .perform 4 (.call n%"BuiltIns.Guard" [v n%"realm"])] ++
+  ((BuiltIns.namesIn Names.lackingGlobals).mapIdx fun i name => .if_ (0x0400 + i) (.pred .hasOwnProperty [v n%"global", str name]) [
+    .act (0x040000 + i) .removeOwnProperty [str name, v n%"global"]] []) ++
   BuiltIns.setMethods 5 (v n%"global") [(n%"GetOwnProperty", getOwnPropertyOfTheWindow), (n%"OwnPropertyKeys", ownPropertyKeys), (n%"Set", setOfTheWindow),
-    (n%"SetPrototypeOf", setPrototypeOfTheWindow)] ++ [
+    (n%"HasProperty", Page.hasPropertyOfTheGlobal), (n%"Get", Page.getOfTheGlobal), (n%"SetPrototypeOf", setPrototypeOfTheWindow), (Page.isGlobal, Page.dontKnow)] ++ [
   .return_ 6 unused])
 
 /-- Steps that answer here although they can't know: what depends on where the page is, and when, and the words of an engine. They are left out, so a run stops there. -/
@@ -142,7 +141,7 @@ def messageOfTheEngine : Alg := operation n%"AnImplementationDefinedMessage" [] 
 
 /-- The texts' program, as far as this page knows what it says. -/
 def asFarAsKnown (P : Notation.Program) : Notation.Program :=
-  let P := BuiltIns.asFarAsKnown (P.leave unknowable)
+  let P := Page.asFarAsKnown (P.leave unknowable)
   let other (a : Alg) (algs : NameMap Alg) := algs.modify (fun b => { b with body := a.body }) a.id
   { P with algs := other createASimpleException (other messageOfTheEngine (P.algs.modify (before [.if_ 0 otherEvents [Page.stop 0x0100] []]) n%"AddAnEventListener")) }
 
@@ -264,13 +263,14 @@ def ofTheShell : List Name := [n%"Idl.NewRealm", n%"Idl.GiveADocument", n%"Idl.G
 
 def page : Notation.Program where
   algs := .ofEntries ((Run.Interfaces.shell.algs.toList.filter fun (id, _) => ofTheShell.contains id) ++
-    (BuiltIns.algs ++ console.algs ++ [openAlg, visitAlg, click, runTheScript, makeTheTree, guardAll, getOwnProperty, ownPropertyKeys, getOwnPropertyOfTheWindow, setOfTheWindow, setPrototypeOfTheWindow, reportAnException,
+    (BuiltIns.algs ++ Page.algsOfDeclarations ++ [Page.hasPropertyOfTheGlobal, Page.getOfTheGlobal, mayBeAnElement] ++ marks ++ console.algs ++ [openAlg, visitAlg, click, runTheScript, makeTheTree, guardAll, getOwnProperty, ownPropertyKeys, getOwnPropertyOfTheWindow, setOfTheWindow, setPrototypeOfTheWindow, reportAnException,
       itself n%"get Window.window", itself n%"get Window.self", itself n%"get Window.frames",
       noBehaviorOfHTML n%"activation behavior of html", noBehaviorOfHTML n%"legacy-pre-activation behavior of html",
       noBehaviorOfHTML n%"legacy-canceled-activation behavior of html",
       makesAnEvent n%"new UIEvent", makesAnEvent n%"new MouseEvent", makesAnEvent n%"new PointerEvent", Page.dontKnow,
       operation n%"Idl.TheGlobal" [] [.return_ 1 (str u%"Window")], Host.Test.atomic n%"Dom.TheElementThatIsClicked" [], Host.Test.atomic n%"KeepTheDocument" [n%"document"],
       Host.Test.atomic n%"LogAnError" [n%"kind", n%"thrown", n%"string"]]).map fun a => (a.id, a))
+  tables := .ofEntries ((tablesByMark, Names.ofInterfaces.map fun (i, _) => (.algorithm (tableFor i), .enum (tableFor i))) :: tables ++ Page.tables)
   fills := [Run.Interfaces.requiresGlobalObject, Run.Interfaces.requiresGlobalThis, Run.Interfaces.createGlobalObject, defineGlobalProperties, Page.tracker]
 
 /-- A click is a `PointerEvent` (UI Events §3.4). What that has beside an `Event` is not declared here, so a script that asks for it stops, and so does one that makes such an event

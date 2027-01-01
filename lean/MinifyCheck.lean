@@ -3,6 +3,7 @@ import Facts.Syntax.PrintTokens
 import Facts.Syntax.Random
 import Facts.Syntax.Sketch
 import Minify.Check.Engines
+import Minify.Check.Names
 import Minify.Click
 import Minify.Dom
 
@@ -28,6 +29,9 @@ on the page that prints.
 `lake exe minify-check engines [--long] <known.md> <folder> <prelude.js>` holds the page that prints against what real engines print for lean-web's collection of programs: the folder
 is `tests/profiles` of lean-web, and the prelude `crates/differential/src/prelude.js`. The page has to say what the engine says, or stop, but for the ones in the table of a file
 (`tests/engines.md`).
+
+`lake exe minify-check names <data.json>` prints `lean/Minify/Run/Names.lean`, which says what browsers have that the pages don't: `data.json` is that of the npm package
+`@mdn/browser-compat-data`.
 -/
 
 open Minify Facts.Syntax
@@ -183,6 +187,7 @@ def main (args : List String) : IO UInt32 := do
     return if count (some false) == 0 then 0 else 1
   | ["trees", n] => checkTrees (n.toNat?.getD 1000)
   | "browser" :: files => Engines.checkBrowser budget files
+  | ["names", data] => Names.write data
   | "page" :: first :: others => Engines.checkPage budget first others
   | ["engines", table, folder, prelude] => Engines.check table folder prelude budget false
   | ["engines", "--long", table, folder, prelude] => Engines.check table folder prelude budget true
@@ -191,5 +196,5 @@ def main (args : List String) : IO UInt32 := do
   | _ =>
     IO.eprintln <| "usage: minify-check text <file.js>…\n       minify-check view <file.js>…\n       minify-check quick <file.js>…\n       minify-check trees <how many>\n" ++
       "       minify-check click [--page button|dom] <script.js> <other.js>…\n       minify-check page <script.js> <other.js>…\n       minify-check browser <file.js>…\n" ++
-      "       minify-check engines [--long] <known.md> <folder> <prelude.js>"
+      "       minify-check engines [--long] <known.md> <folder> <prelude.js>\n       minify-check names <data.json>"
     return 2

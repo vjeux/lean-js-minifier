@@ -107,14 +107,16 @@ So it can say whether a compiler has broken a page. Here are five small apps, ea
 
 ## What it leaves alone, and what is still wrong
 
-The pages of the theorems aren't browsers. Where a script asks for something that a browser may have and the page doesn't know, the run stops, and the script comes out as it is. The theorem says so, too: two scripts that fail in the same way for lack of a `document` don't count as the same. That is so for a global that isn't there (`document`, `window`, `console`), a list of the globals, the message and the stack of an error that the standard throws, the time zone, the visitor's language, the clock, random numbers. The same goes for what an engine has beside the standard, which changes with its version: `Error.captureStackTrace`, `RegExp.$1`, a method or a syntax that comes with a later edition. `tests/browser` has scripts for these, and `lake exe minify-check browser tests/browser/*.js` says that the run of each stops.
+The pages of the theorems aren't browsers. Where a script asks for something that a browser may have and the page doesn't know, the run stops, and the script comes out as it is. The theorem says so, too: two scripts that fail in the same way for lack of a `document` don't count as the same. That is so for a global that isn't there (`document`, `window`, `console`), a list of the globals, the message and the stack of an error that the standard throws, the time zone, the visitor's language, the clock, random numbers. The same goes for what an engine has beside the standard, which changes with its version: `Error.captureStackTrace`, `RegExp.$1`, a method or a syntax that comes with a later edition. `tests/browser` has scripts for these, and `lake exe minify-check browser tests/browser/*.js` says that the run of each stops, and why.
+
+Which names browsers have comes from MDN's data about them, `@mdn/browser-compat-data` 8.1.14 ([lean/Minify/Run/Names.lean](lean/Minify/Run/Names.lean)). So the theorems speak of the browsers of December 2026. A name that none of them has is missing, as the standards say: `typeof setImmediate` is `"undefined"`, and so is `children.type` for an array.
 
 An error that nothing catches is compared as a console shows it: its class, its name, its message and its properties. So is a promise that is rejected and that nobody handles. What the engine says in an error of its own isn't compared, and neither is the place where an error was made, which a console shows, too: a shorter script has everything in another place.
 
 Still taken from lean-web's model of an engine, so a script that shows one of them can come out wrong:
 
 - how often, and in which order, `sort` calls its comparison;
-- single cases in which one engine doesn't do what ES2026 says, such as the order in which it converts a key and looks at a value. [tests/engines.md](tests/engines.md) has a line for each that is known. `lake exe minify-check engines` runs the 242 programs about such cases that lean-web has collected and that fit this page, and compares with what the real engines print. Of 726 answers 178 are those of the engine, 494 runs stop, and 54 say something else, which are the ones in that table.
+- single cases in which one engine doesn't do what ES2026 says, such as the order in which it converts a key and looks at a value. [tests/engines.md](tests/engines.md) has a line for each that is known. `lake exe minify-check engines` runs the 242 programs about such cases that lean-web has collected and that fit this page, and compares with what the real engines print. Of 726 answers 187 are those of the engine, 479 runs stop, and 60 say something else, which are the ones in that table.
 
 ## What comes next
 

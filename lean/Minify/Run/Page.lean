@@ -1,5 +1,6 @@
 import Facts.Source
 import Minify.Run.Errors
+import Minify.Run.Names
 import Minify.Run.Same
 import Run.Test262
 
@@ -23,8 +24,12 @@ open Host.Test (undef)
 
 /-! ## What this page doesn't know
 
-A browser has much that this page has not. Where a script asks for it, the run stops, so the check says no: a script and a shorter one that both
-fail for lack of a `document` are not the same (spec 010 FR9). -/
+A browser has much that this page has not. Where a script asks for it, the run stops, so the check says no: a script and a shorter one that both fail for lack of a `document` are not the
+same (spec 010 FR9).
+
+`Names.ofTheGlobal` has the names that the global object of a browser has, or inherits. An element with an `id` has a property there, too. Each page says by `Page.MayBeAnElement` whether it
+knows of some other name that no element has it. Who reads a name that an element may have gets no answer. But who gives it a value makes a property of the global object's own, whether an
+element has that name or not, and nobody can see a difference (`hasName`, `changes`). -/
 
 /-- An internal method that stops when a condition holds, and does what an ordinary object does otherwise. -/
 def guarded (id method : Name) (params : List Name) (when_ : Cond) : Alg :=
@@ -32,34 +37,94 @@ def guarded (id method : Name) (params : List Name) (when_ : Cond) : Alg :=
       .if_ 1 when_ [stop 0x0101] [],
       .return_ 2 (.call method (.var n%"O" :: params.map .var))] with completion := true }
 
-/-- "There is no such property here or in the prototypes." -/
-def missing : Cond := .not (.is (.returnIfAbrupt (.call n%"OrdinaryHasProperty" [.var n%"O", .var n%"P"])) (.lit (.bool true)))
+/-- Whether a name is one that the global object of a browser has. -/
+def globalNames : Name := n%"Page.GlobalNames"
+def isOfABrowser (x : Name) : Cond := .pred .isInTable [.lit (.enum globalNames), .var x]
 
-/-- The name of a global that a script declares with `var` or `function` is looked up as an own property first. Those that HTML gives a window are not
-known here. Any other name that the page doesn't have stops the run when it is read. -/
-def windowNames : List Utf16 := [
-  u%"alert", u%"atob", u%"blur", u%"btoa", u%"captureEvents", u%"clearInterval", u%"clearTimeout", u%"clientInformation", u%"close",
-  u%"closed", u%"confirm", u%"createImageBitmap", u%"crossOriginIsolated", u%"customElements", u%"document", u%"external", u%"focus",
-  u%"frameElement", u%"frames", u%"history", u%"isSecureContext", u%"length", u%"location", u%"locationbar", u%"menubar", u%"name",
-  u%"navigation", u%"navigator", u%"onabort", u%"onafterprint", u%"onauxclick", u%"onbeforeinput", u%"onbeforematch", u%"onbeforeprint",
-  u%"onbeforetoggle", u%"onbeforeunload", u%"onblur", u%"oncancel", u%"oncanplay", u%"oncanplaythrough", u%"onchange", u%"onclick",
-  u%"onclose", u%"oncommand", u%"oncontextlost", u%"oncontextmenu", u%"oncontextrestored", u%"oncopy", u%"oncuechange", u%"oncut",
-  u%"ondblclick", u%"ondrag", u%"ondragend", u%"ondragenter", u%"ondragleave", u%"ondragover", u%"ondragstart", u%"ondrop",
-  u%"ondurationchange", u%"onemptied", u%"onended", u%"onerror", u%"onfocus", u%"onformdata", u%"onhashchange", u%"oninput", u%"oninvalid",
-  u%"onkeydown", u%"onkeypress", u%"onkeyup", u%"onlanguagechange", u%"onload", u%"onloadeddata", u%"onloadedmetadata", u%"onloadstart",
-  u%"onmessage", u%"onmessageerror", u%"onmousedown", u%"onmouseenter", u%"onmouseleave", u%"onmousemove", u%"onmouseout", u%"onmouseover",
-  u%"onmouseup", u%"onoffline", u%"ononline", u%"onpagehide", u%"onpagereveal", u%"onpageshow", u%"onpageswap", u%"onpaste", u%"onpause",
-  u%"onplay", u%"onplaying", u%"onpopstate", u%"onprogress", u%"onratechange", u%"onrejectionhandled", u%"onreset", u%"onresize", u%"onscroll",
-  u%"onscrollend", u%"onsecuritypolicyviolation", u%"onseeked", u%"onseeking", u%"onselect", u%"onslotchange", u%"onstalled", u%"onstorage",
-  u%"onsubmit", u%"onsuspend", u%"ontimeupdate", u%"ontoggle", u%"onunhandledrejection", u%"onunload", u%"onvolumechange", u%"onwaiting",
-  u%"onwebkitanimationend", u%"onwebkitanimationiteration", u%"onwebkitanimationstart", u%"onwebkittransitionend", u%"onwheel", u%"open",
-  u%"opener", u%"origin", u%"originAgentCluster", u%"parent", u%"personalbar", u%"postMessage", u%"print", u%"prompt", u%"queueMicrotask",
-  u%"releaseEvents", u%"reportError", u%"scrollbars", u%"self", u%"setInterval", u%"setTimeout", u%"status", u%"statusbar", u%"stop",
-  u%"structuredClone", u%"toolbar", u%"top", u%"window"]
+/-- Whether the page can't say that no element has a name. -/
+def mayBeAnElement (name : Expr) : Cond := .is (.call n%"Page.MayBeAnElement" [name]) (.lit (.bool true))
 
-/-- What a window inherits in a browser, and its prototype: the names of Web IDL on `Window.prototype` and `EventTarget.prototype`. -/
-def inheritedNames : List Utf16 :=
-  [u%"constructor", u%"addEventListener", u%"removeEventListener", u%"dispatchEvent", u%"when", u%"TEMPORARY", u%"PERSISTENT", u%"__proto__"]
+/-- “The object has no such property, and neither has it in a browser”, where a table has the names that browsers have there. -/
+def isMissingFrom (id table : Name) : Alg := Host.Test.operation id [n%"O", n%"P"] [
+  .if_ 1 (.or [.not (.isA (v n%"P") .string), .is (.call n%"BuiltIns.IsInTheChain" [v n%"O", v n%"P"]) (.lit (.bool true)), .pred .isInTable [.lit (.enum table), v n%"P"]]) [
+    .return_ 0x0101 (.lit (.bool false))] [],
+  .return_ 2 (.lit (.bool true))]
+
+/-- [[HasProperty]] of an object that has less than in a browser: it says what is its own, and what is missing. -/
+def hasPropertyUnless (id : Name) (missing : Cond) : Alg := completing id [n%"O", n%"P"] [
+  .if_ 1 (.pred .hasOwnProperty [v n%"O", v n%"P"]) [.return_ 0x0101 (.lit (.bool true))] [],
+  .if_ 2 missing [.return_ 0x0201 (.lit (.bool false))] [],
+  stop 3]
+
+/-- [[Get]] of such an object. -/
+def getUnless (id : Name) (missing : Cond) : Alg := completing id [n%"O", n%"P", n%"Receiver"] [
+  .if_ 1 (.pred .hasOwnProperty [v n%"O", v n%"P"]) [.return_ 0x0101 (.returnIfAbrupt (.call n%"OrdinaryGet" [v n%"O", v n%"P", v n%"Receiver"]))] [],
+  .if_ 2 missing [.return_ 0x0201 undef] [],
+  stop 3]
+
+def isMissing : Alg := isMissingFrom n%"Page.IsMissing" globalNames
+def missing : Cond := .is (.call n%"Page.IsMissing" [v n%"O", v n%"P"]) (.lit (.bool true))
+
+def hasPropertyOfTheGlobal : Alg := hasPropertyUnless n%"Page.GlobalHasProperty" (.and [missing, .not (mayBeAnElement (v n%"P"))])
+def getOfTheGlobal : Alg := getUnless n%"Page.GlobalGet" (.and [missing, .not (mayBeAnElement (v n%"P"))])
+
+/-- What browsers have on an element of any kind. An element of these pages has no interface of HTML's, but it stands for one that has. -/
+def namesOfElements : List Utf16 := ((Names.ofInterfaces.filter fun (i, _) => (Name.toString i).endsWith "Element").flatMap fun (_, s) => BuiltIns.namesIn s).eraseDups
+
+/-- The global objects of these pages have this mark, an internal method that nobody calls. -/
+def isGlobal : Name := n%"IsGlobal"
+
+/-- The names of the global object that a script can't declare, or of which nobody knows it. What the web's standards give the global object is a property of its own that can be configured
+(Web IDL §3.7), but for `window`, `document`, `location` and `top`. So a script can declare a class, a function or a constant with such a name, and never meets what was there. With `var` it
+does, and there the run stops. -/
+def fixedNames : Name := n%"Page.FixedNames"
+def isFixed : Cond := .pred .isInTable [.lit (.enum fixedNames), v n%"P"]
+
+/-- “Is there a variable of that name?”, for a reference. A name that isn't there may still be that of an element. Then nobody knows what is read, but what is written goes to the global
+object in any case. So the reference has nothing to resolve to, and who reads it is asked (`changes`). -/
+def hasName : Alg := completing n%"Page.HasName" [n%"O", n%"P"] [
+  .if_ 1 (.and [.hasInternalMethod (v n%"O") isGlobal, .not (.pred .hasOwnProperty [v n%"O", v n%"P"]), missing]) [.return_ 0x0101 (.lit (.bool false))] [],
+  .return_ 2 (.returnIfAbrupt (.call n%"HasProperty" [v n%"O", v n%"P"]))]
+
+/-- The own property that a declaration of a class, a function or a constant finds. -/
+def ownToDeclare : Alg := completing n%"Page.OwnToDeclare" [n%"O", n%"P"] [
+  .if_ 1 isFixed [.return_ 0x0101 (.returnIfAbrupt (.internalMethod (v n%"O") n%"GetOwnProperty" [v n%"P"]))] [],
+  .return_ 2 (.call n%"OrdinaryGetOwnProperty" [v n%"O", v n%"P"])]
+
+/-- A function of the script becomes a property of the global object. -/
+def defineTheFunction : Alg := completing n%"Page.DefineTheFunction" [n%"O", n%"P", n%"desc"] [
+  .if_ 1 (.and [.not isFixed, .is (.call n%"OrdinaryGetOwnProperty" [v n%"O", v n%"P"]) undef]) [
+    .return_ 0x0101 (.call n%"ValidateAndApplyPropertyDescriptor" [v n%"O", v n%"P", .returnIfAbrupt (.internalMethod (v n%"O") n%"IsExtensible" []), v n%"desc", undef])] [],
+  .return_ 2 (.returnIfAbrupt (.call n%"DefinePropertyOrThrow" [v n%"O", v n%"P", v n%"desc"]))]
+
+/-- What the algorithms of the language do for the global object of a browser in the place of some steps. -/
+def changesOfDeclarations : List (Name × List BuiltIns.Change) := [
+  (n%"HasRestrictedGlobalProperty", [.method n%"GetOwnProperty" ownToDeclare.id]), (n%"CanDeclareGlobalFunction", [.method n%"GetOwnProperty" ownToDeclare.id]),
+  (n%"CreateGlobalFunctionBinding", [.method n%"GetOwnProperty" ownToDeclare.id, .call n%"DefinePropertyOrThrow" defineTheFunction.id])]
+
+/-- Before a step that finds nothing by a name, the run stops if it may be that of an element. -/
+def asksAt (p : StepPath) (reference : Name) : BuiltIns.Change := .stopsBefore p (mayBeAnElement (.field (.var reference) n%"ReferencedName"))
+
+/-- The same for a page that says by `Page.MayBeAnElement` what it knows of its elements. `GetValue` throws a ReferenceError, and so does strict code that gives a value to such a name. -/
+def changes : List (Name × List BuiltIns.Change) := changesOfDeclarations ++ [
+  (n%"Object Environment Record.HasBinding", [.call n%"HasProperty" hasName.id]), (n%"GetValue", [asksAt 0x0200 n%"V"]), (n%"PutValue", [asksAt 0x020100 n%"V"])]
+
+def asFarAsKnown (P : Notation.Program) : Notation.Program :=
+  let P := BuiltIns.changed changes (BuiltIns.asFarAsKnown P)
+  -- `typeof name`, where the reference has nothing to resolve to
+  let typeof (c : SdoCase) : SdoCase := { c with alg := (asksAt 0x020100 n%"val").alg c.alg }
+  { P with sdos := P.sdos.modify (fun op => { op with rules := op.rules.modify (·.map typeof) n%"UnaryExpression.4" }) n%"Evaluation" }
+
+def algsOfDeclarations : List Alg := [isMissing, hasName, ownToDeclare, defineTheFunction]
+
+def tables : List (Name × List (Lit × Lit)) :=
+  (globalNames, BuiltIns.tableOf (BuiltIns.namesIn Names.ofTheGlobal)) :: (fixedNames, BuiltIns.tableOf (BuiltIns.namesIn Names.fixed)) :: BuiltIns.tables
+
+/-- `Page.MayBeAnElement ( _name_ )` of a page that doesn't say which elements it has. -/
+def mayBeAnElementHere : Alg := Host.Test.operation n%"Page.MayBeAnElement" [n%"name"] [.return_ 1 (.lit (.bool true))]
+
+/-- What a window inherits in a browser that an ordinary object has, too, with another value or another effect. -/
+def inheritedNames : List Utf16 := [u%"constructor", u%"__proto__"]
 
 /-- [[Set]] of the global object. In a browser it inherits from `Window.prototype`, from the object that has the elements with an `id` by their names, from `EventTarget.prototype` and
 from `Object.prototype`. By any name but those that are known there, an assignment makes a property of the global object's own, as in an ordinary one. It does so as well where an element
@@ -68,7 +133,7 @@ def setOfTheGlobal : Alg := completing n%"Page.GlobalSet" [n%"O", n%"P", n%"V", 
   .let_ 1 n%"own" (.call n%"OrdinaryGetOwnProperty" [v n%"O", v n%"P"]),
   .if_ 2 (.not (.is (v n%"own") undef)) [
     .return_ 0x0201 (.returnIfAbrupt (.call n%"OrdinarySetWithOwnDescriptor" [v n%"O", v n%"P", v n%"V", v n%"Receiver", v n%"own"]))] [],
-  .if_ 3 (.or [.is (v n%"P") (.lit (.symbol n%"Symbol.toStringTag")), isOneOf n%"P" (inheritedNames ++ windowNames)]) [stop 0x0301] [],
+  .if_ 3 (.or [.is (v n%"P") (.lit (.symbol n%"Symbol.toStringTag")), isOneOf n%"P" inheritedNames, isOfABrowser n%"P"]) [stop 0x0301] [],
   .return_ 4 (.returnIfAbrupt (.internalMethod (.field (v n%"O") n%"Prototype") n%"Set" [v n%"P", v n%"V", v n%"Receiver"]))]
 
 def notOwn : Cond := .is (.call n%"OrdinaryGetOwnProperty" [.var n%"O", .var n%"P"]) (.lit .undefined)
@@ -77,13 +142,14 @@ def always : Cond := .is (.lit (.bool true)) (.lit (.bool true))
 
 /-- The internal methods of the global object. -/
 def globalMethods : List (Name × Alg) := [
-  (n%"HasProperty", guarded n%"Page.GlobalHasProperty" n%"OrdinaryHasProperty" [n%"P"] missing),
-  (n%"Get", guarded n%"Page.GlobalGet" n%"OrdinaryGet" [n%"P", n%"Receiver"] missing),
-  (n%"GetOwnProperty", guarded n%"Page.GlobalGetOwnProperty" n%"OrdinaryGetOwnProperty" [n%"P"] (.and [notOwn, isOneOf n%"P" windowNames])),
+  (n%"HasProperty", hasPropertyOfTheGlobal),
+  (n%"Get", getOfTheGlobal),
+  (n%"GetOwnProperty", guarded n%"Page.GlobalGetOwnProperty" n%"OrdinaryGetOwnProperty" [n%"P"] (.and [notOwn, isOfABrowser n%"P"])),
   (n%"OwnPropertyKeys", guarded n%"Page.GlobalOwnPropertyKeys" n%"OrdinaryOwnPropertyKeys" [] always),
   (n%"GetPrototypeOf", guarded n%"Page.GlobalGetPrototypeOf" n%"OrdinaryGetPrototypeOf" [] always),
   (n%"Set", setOfTheGlobal),
-  (n%"SetPrototypeOf", guarded n%"Page.GlobalSetPrototypeOf" n%"OrdinarySetPrototypeOf" [n%"V"] always)]
+  (n%"SetPrototypeOf", guarded n%"Page.GlobalSetPrototypeOf" n%"OrdinarySetPrototypeOf" [n%"V"] always),
+  (isGlobal, dontKnow)]
 
 /-- What depends on where the visitor is: the time zone, and the language. -/
 def ofTheVisitor : List Name := [n%"SystemTimeZoneIdentifier", n%"%Array.prototype.toLocaleString%", n%"%BigInt.prototype.toLocaleString%",
@@ -108,15 +174,18 @@ def mainAlg : Alg := Host.Test.operation n%"Page.Main" [n%"sourceText"] ([
   notifies 5,
   .return_ 6 (.lit (.enum n%"unused"))])
 
-/-- The test host with that algorithm. -/
-def host : Notation.Program :=
+/-- The test host with that algorithm, and with what a page knows of its elements. -/
+def hostWith (mayBeAnElement : Alg) : Notation.Program :=
   { Host.Test.program with
-    algs := .ofEntries (Host.Test.program.algs.toList ++ ((mainAlg :: dontKnow :: globalMethods.map (·.2) ++ BuiltIns.algs ++ console.algs).map fun a => (a.id, a)))
+    algs := .ofEntries (Host.Test.program.algs.toList ++ ((mainAlg :: dontKnow :: mayBeAnElement :: (globalMethods.filter (·.1 != isGlobal)).map (·.2) ++ BuiltIns.algs ++ algsOfDeclarations ++ console.algs).map fun a => (a.id, a)))
+    tables := .ofEntries (Host.Test.program.tables.toList ++ tables)
     fills := Host.Test.program.fills ++ [tracker] }
+
+def host : Notation.Program := hostWith mayBeAnElementHere
 
 /-- ES2026 with Annex B and the host, ready to run. -/
 def program (p : EcmaEngine.Profile) : Machine.Program :=
-  let es := BuiltIns.asFarAsKnown ((Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program).leave ofTheVisitor)
+  let es := asFarAsKnown ((Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program).leave ofTheVisitor)
   match Run.Test262.withHost es EcmaParse.Es2026.AnnexB.edition.ops host with
   | .ok P => P
   | .error _ => { parser := EcmaParse.Es2026.AnnexB.edition.ops }

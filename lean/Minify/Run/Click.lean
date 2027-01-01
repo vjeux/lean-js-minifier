@@ -56,10 +56,21 @@ def dispatch : Alg := Host.Test.operation n%"Click.Dispatch" [n%"realm", n%"butt
   Page.notifies 2,
   .return_ 3 (.lit (.enum n%"unused"))]
 
-/-- An object of the page: what it doesn't have stops the run when it is asked for. -/
+/-- The names that browsers have on an element or on the document. -/
+def objectNames : Name := n%"Click.ObjectNames"
+def tables : List (Name × List (Lit × Lit)) :=
+  [(objectNames, BuiltIns.tableOf (Page.namesOfElements ++ (Names.ofInterfaces.filter fun (i, _) => [n%"Document", n%"Node", n%"EventTarget"].contains i).flatMap fun (_, s) => BuiltIns.namesIn s))]
+
+def isMissing : Alg := Page.isMissingFrom n%"Click.IsMissing" objectNames
+def missing : Cond := .is (.call n%"Click.IsMissing" [v n%"O", v n%"P"]) (.lit (.bool true))
+def hasProperty : Alg := Page.hasPropertyUnless n%"Click.HasProperty" missing
+def get : Alg := Page.getUnless n%"Click.Get" missing
+
+/-- An object of the page: what it doesn't have, and browsers do, stops the run when it is asked for. -/
 def pageObject (p : StepPath) (x : Name) : List Notation.Step :=
   .let_ (p * 256 + 1) x (.call n%"OrdinaryObjectCreate" [.field (.field (v n%"realm") n%"Intrinsics") n%"Object.prototype"]) ::
-    BuiltIns.setMethods (p * 256 + 2) (v x) (Page.globalMethods.filter fun m => !Nat.beq m.1 n%"GetOwnProperty" && !Nat.beq m.1 n%"Set")
+    BuiltIns.setMethods (p * 256 + 2) (v x) ((n%"HasProperty", hasProperty) :: (n%"Get", get) ::
+      Page.globalMethods.filter fun m => [n%"OwnPropertyKeys", n%"GetPrototypeOf", n%"SetPrototypeOf"].contains m.1)
 
 def function (behaviour : Alg) (name : Utf16) : Expr := Host.Test.newFunction behaviour name
 
@@ -99,12 +110,19 @@ def mainAlg : Alg := Host.Test.operation n%"Click.Main" [n%"sourceText"] ([
     .perform 0x1601 (.call n%"Click.AwaitClick" []),
     .perform 0x1602 (.call n%"Click.Dispatch" [v n%"realm", v n%"button", v n%"listeners"])]])
 
+/-- The button is the only element with an `id`, as `getElementById` says. -/
+def mayBeAnElement : Alg := Host.Test.operation n%"Page.MayBeAnElement" [n%"name"] [
+  .if_ 1 (.is (v n%"name") (str u%"button")) [.return_ 0x0101 (.lit (.bool true))] [],
+  .return_ 2 (.lit (.bool false))]
+
 def host : Notation.Program :=
-  { Page.host with algs := .ofEntries (Page.host.algs.toList ++
-      ([mainAlg, dispatch, awaitClick, getElementById, addEventListener, setTextContent].map fun a => (a.id, a))) }
+  { Page.hostWith mayBeAnElement with
+    algs := .ofEntries ((Page.hostWith mayBeAnElement).algs.toList ++
+      ([mainAlg, dispatch, awaitClick, getElementById, addEventListener, setTextContent, isMissing, hasProperty, get].map fun a => (a.id, a)))
+    tables := .ofEntries ((Page.hostWith mayBeAnElement).tables.toList ++ tables) }
 
 def program (p : EcmaEngine.Profile) : Machine.Program :=
-  let es := BuiltIns.asFarAsKnown ((Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program).leave Page.ofTheVisitor)
+  let es := Page.asFarAsKnown ((Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program).leave Page.ofTheVisitor)
   match Run.Test262.withHost es EcmaParse.Es2026.AnnexB.edition.ops host with
   | .ok P => P
   | .error _ => { parser := EcmaParse.Es2026.AnnexB.edition.ops }

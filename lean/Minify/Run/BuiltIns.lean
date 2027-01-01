@@ -1,4 +1,5 @@
 import Ecma.Machine.Config
+import Minify.Run.Names
 import Host.Test.Program
 
 /-!
@@ -8,7 +9,8 @@ ES2026 says which objects a realm has, and which properties they have at least. 
 edition brings and what a proposal tries. What is there depends on the version of a browser, and so does whether a text is a program. So where a script asks for what the standard
 doesn't say, the run stops, on every page (spec 010 FR9).
 
-* The built-in objects of a realm get guards: internal methods that stop for a key that neither the object nor what it inherits from has (`objects`).
+* The built-in objects of a realm get guards: internal methods that stop for a name that an engine has there (`objects`). Which names these are comes from data about the browsers of today
+  (`Names`). A name that no browser has is a property that is missing, as the standard says.
 * Some algorithms do something else in the place of one of their steps (`changes`): where they would list all properties of such an object, or say that an error has no `stack` of
   its own, or that a text has an error.
 * What the standard has and an engine hasn't yet is not there (`lacking`).
@@ -48,16 +50,20 @@ def completing (id : Name) (params : List Name) (steps : List Notation.Step) : A
 
 /-! ## Names -/
 
-/-- Names that the standard's own steps look for on any object: on what a promise is resolved with, on what becomes JSON, on an iterator, on what is like an array, on a constructor and
-on the options of an error. An engine that had one of them on a built-in object would do something else than the standard there. So none has. -/
-def askedFor : List Utf16 := [u%"then", u%"toJSON", u%"next", u%"return", u%"throw", u%"length", u%"prototype", u%"cause", u%"raw"]
+/-- The names in a text with spaces between them. -/
+def namesIn (s : String) : List Utf16 := ((s.splitOn " ").filter (· != "")).map Utf16.ofString
 
-/-- Names that engines and the texts after ES2026 have on built-in objects. A script that gives one of these a value of its own finds something in its place. -/
-def ofEngines : List Utf16 := [
-  u%"captureStackTrace", u%"prepareStackTrace", u%"stackTraceLimit", u%"toSource", u%"BYTES_PER_ELEMENT", u%"parse", u%"pause", u%"wake", u%"cleanupSome", u%"sumPrecise",
-  u%"dispose", u%"asyncDispose", u%"allKeyed", u%"allSettledKeyed", u%"zip", u%"zipKeyed", u%"chunks", u%"windows", u%"includes", u%"join", u%"toTemporalInstant",
-  u%"input", u%"$_", u%"lastMatch", u%"$&", u%"lastParen", u%"$+", u%"leftContext", u%"$`", u%"rightContext", u%"$'", u%"multiline", u%"$*", u%"$1", u%"$2", u%"$3", u%"$4", u%"$5",
-  u%"$6", u%"$7", u%"$8", u%"$9"]
+/-- What ES2026 has and not every engine, by the object that has it: V8 has no `Math.sumPrecise`. It is as if it weren't there, so the guard of the object stops a script that asks. -/
+def lacking : List (Name × List Utf16) := [(n%"Math", [u%"sumPrecise"])]
+
+/-- What engines and the texts after ES2026 have on a built-in object, or on what its instances inherit from. -/
+def ofEngines (object : Name) : List Utf16 :=
+  let more := (Names.ofBuiltIns.filter (·.1 == object)).flatMap fun (_, s) => namesIn s
+  let gone := (lacking.filter (·.1 == object)).flatMap (·.2)
+  more ++ gone
+
+/-- A table of names, for `Ecma.Notation.Pred.isInTable`. -/
+def tableOf (names : List Utf16) : List (Lit × Lit) := names.map fun s => (.string s, .bool true)
 
 /-- What an engine gives an error beside what the standard gives it: words of its own, and where it was made. -/
 def ofErrors : List Utf16 := [u%"message", u%"stack", u%"fileName", u%"lineNumber", u%"columnNumber", u%"line", u%"column", u%"sourceURL", u%"toSource"]
@@ -80,12 +86,19 @@ def looksLikeANumber (x : Name) : Cond :=
   .and [.not (.pred .hasCodePointsOtherThan [v x, .list [.lit (.string u%"0123456789.-+eInfinityNaN")]]),
     .not (.or ([u%"a", u%"e", u%"f", u%"i", u%"n", u%"t", u%"y"].map fun s => .pred .startsWith [v x, .lit (.string s)]))]
 
-/-- Whether a key that a built-in object hasn't is one that an engine may have there. No object above has it, either. What an index or a Symbol would name, the standard says. -/
-def isUnknown : Alg := operation n%"BuiltIns.IsUnknown" [n%"O", n%"P"] [
-  .if_ 1 (.not (.isA (v n%"P") .string)) [.return_ 0x0101 no] [],
-  .if_ 2 (.or [looksLikeANumber n%"P", isOneOf n%"P" askedFor]) [.return_ 0x0201 no] [],
-  .if_ 3 (.is (.call n%"BuiltIns.IsInTheChain" [.field (v n%"O") n%"Prototype", v n%"P"]) yes) [.return_ 0x0301 no] [],
-  .return_ 3 yes]
+/-- The mark of an object that has more in an engine: an internal method that nobody calls. Each kind of object has one of its own, and with it goes the table of its names. -/
+def markOf (object : Name) : Name := n%"HasMore." * 2 ^ (8 * object.bytes.length) + object
+
+/-- The objects that an engine has more on. -/
+def withMore : List Name := (Names.ofBuiltIns.map (·.1) ++ lacking.map (·.1)).eraseDups
+
+/-- Whether a name that an object hasn't is one that an engine may have there. What an index or a Symbol would name, the standard says. -/
+def isUnknown : Alg := operation n%"BuiltIns.IsUnknown" [n%"O", n%"P"] <|
+  [.if_ 1 (.not (.isA (v n%"P") .string)) [.return_ 0x0101 no] [],
+    .if_ 2 (looksLikeANumber n%"P") [.return_ 0x0201 no] []] ++
+  (withMore.mapIdx fun i object => .if_ (0x0300 + i) (.hasInternalMethod (v n%"O") (markOf object)) [
+    .if_ (0x030000 + i) (.pred .isInTable [.lit (.enum (markOf object)), v n%"P"]) [.return_ (0x03000000 + i) yes] []] []) ++
+  [.return_ 4 no]
 
 /-- The internal methods that a built-in object has without its guard. Arrays and Strings have some of their own (§10.4.2, §10.4.3). -/
 structure Kind where
@@ -105,7 +118,7 @@ def string : Kind := {
   getOwnProperty := .mustBeNormal (.call n%"String exotic object.[[GetOwnProperty]]" [v n%"O", v n%"P"])
   defineOwnProperty := n%"String exotic object.[[DefineOwnProperty]]" }
 
-/-- “The object has no such property, and neither has what it inherits from, but an engine may.” -/
+/-- “The object has no such property, but an engine may.” -/
 def unknownHere : Cond := .and [.is (v n%"own") undef, .is (.call n%"BuiltIns.IsUnknown" [v n%"O", v n%"P"]) yes]
 
 /-- [[GetOwnProperty]]. Every lookup comes by here: [[Get]], [[HasProperty]] and [[Delete]] begin with it. -/
@@ -114,23 +127,16 @@ def Kind.guardedGetOwnProperty (k : Kind) : Alg := completing k.getOwnPropertyId
   .if_ 2 unknownHere [stop 0x0201] [],
   .return_ 3 (v n%"own")]
 
-/-- [[Set]], also for an object that inherits from this one, as `array.total = 0` does. A property that the script makes is its own, whatever an engine has above, unless that is an
-accessor or can't be written: only names that engines do have stop the run. -/
+/-- [[Set]], also for an object that inherits from this one. What an engine has by that name can be an accessor, or a property that can't be written. -/
 def Kind.guardedSet (k : Kind) : Alg := completing k.setId [n%"O", n%"P", n%"V", n%"Receiver"] [
   .let_ 1 n%"own" k.getOwnProperty,
-  .if_ 2 unknownHere [
-    .if_ 0x0201 (isOneOf n%"P" ofEngines) [stop 0x020101] [],
-    .if_ 0x0202 (.is (v n%"Receiver") (v n%"O")) [
-      .return_ 0x020201 (.returnIfAbrupt (.call n%"CreateDataProperty" [v n%"O", v n%"P", v n%"V"]))] []] [],
+  .if_ 2 unknownHere [stop 0x0201] [],
   .return_ 3 (.returnIfAbrupt (.call n%"OrdinarySetWithOwnDescriptor" [v n%"O", v n%"P", v n%"V", v n%"Receiver", v n%"own"]))]
 
 /-- [[DefineOwnProperty]], the same for a property that is made on the built-in object itself. -/
 def Kind.guardedDefineOwnProperty (k : Kind) : Alg := completing k.definePropertyId [n%"O", n%"P", n%"Desc"] [
   .let_ 1 n%"own" k.getOwnProperty,
-  .if_ 2 unknownHere [
-    .if_ 0x0201 (isOneOf n%"P" ofEngines) [stop 0x020101] [],
-    .let_ 0x0202 n%"extensible" (.returnIfAbrupt (.internalMethod (v n%"O") n%"IsExtensible" [])),
-    .return_ 0x0203 (.call n%"ValidateAndApplyPropertyDescriptor" [v n%"O", v n%"P", v n%"extensible", v n%"Desc", v n%"own"])] [],
+  .if_ 2 unknownHere [stop 0x0201] [],
   .return_ 3 (.returnIfAbrupt (.call k.defineOwnProperty [v n%"O", v n%"P", v n%"Desc"]))]
 
 /-- [[GetOwnProperty]] of an object from which all errors inherit, or all functions. They are a script's own as often as not, and a script asks them for anything: `error.code`. So only
@@ -199,9 +205,18 @@ def objects : List (Name × Role) :=
 def setMethods (p : StepPath) (o : Expr) (methods : List (Name × Alg)) : List Notation.Step :=
   methods.mapIdx fun i (m, a) => .act (p * 256 + i + 1) .setInternalMethod [o, .lit (.field m), .lit (.algorithm a.id)]
 
-/-- `BuiltIns.Guard ( _realm_ )`: the built-in objects of a realm get their guards. -/
+/-- `Map.prototype` for `Map`. -/
+def prototypeOf (name : Name) : Name := name * 2 ^ 80 + n%".prototype"
+
+/-- `BuiltIns.Guard ( _realm_ )`: the built-in objects of a realm get their guards, and the marks of their tables: `Iterator` and `Iterator.prototype` have the same one, as the data says of
+a name only that it belongs to `Iterator`. -/
 def guard : Alg := operation n%"BuiltIns.Guard" [n%"realm"] <|
-  (objects.mapIdx fun i (name, role) => setMethods (i + 1) (.field (.field (v n%"realm") n%"Intrinsics") name) role.guards).flatten ++ [.return_ 0xFF (.lit (.enum n%"unused"))]
+  let object (name : Name) : Expr := .field (.field (v n%"realm") n%"Intrinsics") name
+  (objects.mapIdx fun i (name, role) => setMethods (i + 1) (object name) role.guards).flatten ++
+  (withMore.mapIdx fun i name => setMethods (0x0100 + i) (object name) [(markOf name, Page.dontKnow)] ++
+    match objects.any (·.1 == prototypeOf name) with
+    | true => setMethods (0x0200 + i) (object (prototypeOf name)) [(markOf name, Page.dontKnow)]
+    | false => []).flatten ++ [.return_ 0xFF (.lit (.enum n%"unused"))]
 
 /-! ## Errors -/
 
@@ -379,6 +394,8 @@ inductive Change where
   | stopsFor (error : Name)
   /-- A call comes after the step that gives a variable its value. -/
   | after (x : Name) (e : Expr)
+  /-- Before one step the run stops when a condition holds. -/
+  | stopsBefore (p : StepPath) (c : Cond)
 
 def Change.expr (c : Change) : Expr → Expr
   | .returnIfAbrupt e => .returnIfAbrupt (c.expr e)
@@ -394,6 +411,17 @@ def Change.expr (c : Change) : Expr → Expr
     | _ => .call a args
   | e => e
 termination_by structural e => e
+
+/-- What comes before a step. -/
+def Change.before (c : Change) (s : Notation.Step) : List Notation.Step := match c with
+  | .stopsBefore q when_ =>
+    let isIt := match s with
+      | .return_ p _ | .throw_ p _ => Nat.beq p q
+      | _ => false
+    match isIt with
+    | true => [.if_ q when_ [stop (q * 256)] []]
+    | false => []
+  | _ => []
 
 /-- What comes behind a step. -/
 def Change.behind (c : Change) (s : Notation.Step) : List Notation.Step := match c, s with
@@ -422,7 +450,7 @@ def Change.step (c : Change) : Notation.Step → Notation.Step
 termination_by structural s => s
 def Change.steps (c : Change) : List Notation.Step → List Notation.Step
   | [] => []
-  | s :: ss => c.step s :: (c.behind s ++ c.steps ss)
+  | s :: ss => c.before s ++ c.step s :: (c.behind s ++ c.steps ss)
 termination_by structural ss => ss
 end
 
@@ -453,12 +481,12 @@ def changes : List (Name × List Change) :=
     (n%"FunctionDeclarationInstantiation", [named]), (n%"GlobalDeclarationInstantiation", [named]), (n%"EvalDeclarationInstantiation", [named]),
     (n%"PerformEval", [.stopsFor n%"SyntaxError"]), (n%"CreateDynamicFunction", [.stopsFor n%"SyntaxError"]), (n%"RegExpInitialize", [.stopsFor n%"SyntaxError"])]
 
-/-- What ES2026 has and not every engine, by the object that has it: V8 has no `Math.sumPrecise`. It is as if it weren't there, so the guard of the object stops a script that asks. -/
-def lacking : List (Name × List Utf16) := [(n%"Math", [u%"sumPrecise"])]
-
 def keyOf : PropertyDef → PropKey
   | .data k .. | .accessor k .. => k
   | .only _ _ p => keyOf p
+
+def changed (changes : List (Name × List Change)) (P : Notation.Program) : Notation.Program :=
+  { P with algs := changes.foldl (fun algs (id, cs) => algs.modify (fun a => cs.foldl (fun a c => c.alg a) a) id) P.algs }
 
 /-- The program of the language, as far as all engines do what it says. -/
 def asFarAsKnown (P : Notation.Program) : Notation.Program :=
@@ -467,6 +495,9 @@ def asFarAsKnown (P : Notation.Program) : Notation.Program :=
       (fun a => { a with body := createForInIterator.body }) createForInIterator.id
     intrinsics := lacking.foldl (fun os (id, names) => os.modify (fun o =>
       { o with properties := o.properties.filter fun p => !names.any fun s => decide (keyOf p = .string s) }) id) P.intrinsics }
+
+/-- The tables that come to those of a page. -/
+def tables : List (Name × List (Lit × Lit)) := withMore.map fun object => (markOf object, tableOf (ofEngines object))
 
 /-- The algorithms that come to those of a page. -/
 def algs : List Alg := [guard, isInTheChain, isUnknown, ordinary.guardedGetOwnProperty, ordinary.guardedSet, ordinary.guardedDefineOwnProperty, array.guardedDefineOwnProperty,

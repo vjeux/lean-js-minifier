@@ -16,6 +16,7 @@ or stops, so that it gets a line here or loses it. What many scripts could run i
 | `bound-function-of-one-with-a-computed-name` | JavaScriptCore | a bound function is called `bound `, when its target has its name from a key in brackets | the target's name comes behind that |
 | `calls-of-a-sort` | SpiderMonkey, JavaScriptCore | a sort asks its comparison about other pairs than V8 does | leaves open which; the page does as V8 |
 | `cause-of-an-aggregate-error` | JavaScriptCore | the error of `Promise.any` has a property `cause`, which is undefined | it has none |
+| `concat-closes-what-failed` | V8 | `Iterator.concat` closes an iterator whose `next` has failed | it isn't closed |
 | `constant-that-is-not-assigned` | SpiderMonkey | `constant ??= 2` throws in a `with` and beside an `eval`, also when there is nothing to assign | it leaves the constant alone then |
 | `delete-in-a-field` | JavaScriptCore | `delete object?.[key]` as the initializer of a field reads the property and leaves it there | it deletes it |
 | `delete-of-a-parameter` | JavaScriptCore | `delete parameter` is *true* in a function that uses `arguments` | it is *false* |
@@ -23,6 +24,7 @@ or stops, so that it gets a line here or loses it. What many scripts could run i
 | `finally-takes-other-jobs` | JavaScriptCore | what waits for the promise of `finally` runs two promise jobs earlier | after as many jobs as its steps take |
 | `folding-in-a-class-of-strings` | V8 | with the flags `v` and `i`, `\p{ASCII}` and `\q{s}` don't match U+017F and U+212A | they do |
 | `for-of-an-uninitialized-variable` | JavaScriptCore | `for (a of values)` goes on when `a` has no value yet | it is a ReferenceError |
+| `from-async-closes-twice` | V8 | `Array.fromAsync` closes an iterator twice when one of its values rejects | once |
 | `from-async-rejects-later` | V8 | `Array.fromAsync` rejects one or two promise jobs later | after as many jobs as its steps take |
 | `getter-written-twice` | JavaScriptCore | `{ get a() {}, b: 1, get a() {} }` has `b` before `a` | `a` comes first |
 | `indent-below-one` | V8 | `JSON.stringify` breaks the lines for an indent between 0 and 1 | all is in one line |
@@ -37,6 +39,7 @@ or stops, so that it gets a line here or loses it. What many scripts could run i
 | `length-of-a-frozen-array` | V8 | the length of a frozen empty array can be written, if it couldn't be extended before | it can't |
 | `literal-duplicate-after-spread` | V8 | `{ ...o, a: 1, b: 2, a: 3 }` has `b` before `a` | `a` comes first |
 | `literal-order-after-spread` | V8 | `{ ...o, get a() {}, b: 1 }` has `b` before `a` | `a` comes first |
+| `long-array-before-its-elements` | V8, SpiderMonkey | `join` throws for what is longer than an array can be, or has too many separators, before it asks for an element | it asks for the elements first |
 | `name-found-again-for-the-write` | V8, JavaScriptCore | an assignment in a `with` or behind an `eval` looks for its variable again when it has the value; JavaScriptCore does so for a pattern | it is found before |
 | `normalize-replaces-lone-surrogates` | SpiderMonkey | `normalize` puts U+FFFD in the place of half a pair | it stays as it is |
 | `parameter-of-a-pattern-without-a-value` | SpiderMonkey | a parameter in a pattern is undefined before its turn, when a function inside uses it | it is a ReferenceError |
@@ -55,4 +58,5 @@ or stops, so that it gets a line here or loses it. What many scripts could run i
 | `value-before-super-without-this` | JavaScriptCore | `super.a = value` before `super()` evaluates the value, and then throws | it throws first |
 | `with-asks-once` | V8, SpiderMonkey, JavaScriptCore | the object of a `with` isn't asked a second time whether it has a name, or only in some places | it is asked again before each read and write |
 | `with-counts-from-the-end-too-late` | V8 | `with` of a typed array counts a negative index from the length that is left after the value was converted | from the length at the start |
+| `with-initializer-first` | V8, JavaScriptCore | `x = y` in a `with` looks for `y` first; JavaScriptCore does so for a default in a pattern | `x` is found first |
 | `with-reads-before-it-writes` | JavaScriptCore | an assignment in a `with` and an `eval` reads the property first, when a `let` around both has its name | it only writes |
