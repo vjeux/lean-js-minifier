@@ -1,10 +1,10 @@
-import Facts.Compose
+import Facts.Within
 
 /-!
-# Whether two states differ in addresses alone
+# Whether a store is another one with its unknowns filled in
 
 A table says for each cell of a small store where that cell is in another store. `Table.fits` checks it, cell by cell, and then the second store is the
-first with its cells elsewhere, and garbage beside them (spec 020 FR1, FR2). Whoever made the table is not trusted.
+first with its unknowns filled in and its cells elsewhere, and garbage beside them (spec 020 FR1, FR2). Whoever made the table is not trusted.
 -/
 
 namespace Facts.Exact
@@ -59,13 +59,11 @@ theorem addr_inj {t : Table} {size : Nat} (h : t.goesBack size = true) {a b : Na
     | some s' => have hs' := (goesBack_spec h hb).1; rw [addr_of hb] at e; omega
     | none => obtain ⟨hb', eb⟩ := addr_after (size := size) hb; rw [eb] at e; omega
 
-/-- The renaming of a table. -/
-def filling (t : Table) (size : Nat) (h : t.goesBack size = true) : Filling sorts where
+/-- The filling of a table, with what the unknowns are. -/
+def filling (t : Table) (size : Nat) (h : t.goesBack size = true) (unknown : Ref → Option (LanguageValue sorts)) : Filling sorts where
   addr := t.addr size
   addr_inj := addr_inj h
-  unknown _ := none
-
-theorem filling_pure (t : Table) (size : Nat) (h : t.goesBack size = true) : (t.filling size h).Pure := fun _ => rfl
+  unknown := unknown
 
 end Table
 
@@ -94,9 +92,9 @@ theorem atFits_spec {F : Filling sorts} : ∀ {c d : Option Cell}, atFits F c d 
 /-- Whether each cell of `σ` is in `τ` where `F` says. -/
 def storeFits (F : Filling sorts) (σ τ : Store) : Bool := (List.range σ.size).all fun r => atFits F (σ.cell? r) (τ.cell? (F.addr r))
 
-theorem storeFits_spec {t : Table} {σ τ : Store} (hs : t.to.size = σ.size) (h : t.goesBack τ.size = true) (hf : storeFits (t.filling τ.size h) σ τ = true) :
-    Filled (t.filling τ.size h) σ τ := by
-  have next (k : Nat) : (t.filling τ.size h).addr (σ.size + k) = τ.size + k := by
+theorem storeFits_spec {t : Table} {σ τ : Store} (hs : t.to.size = σ.size) (h : t.goesBack τ.size = true) {u : Ref → Option (LanguageValue sorts)}
+    (hf : storeFits (t.filling τ.size h u) σ τ = true) : Filled (t.filling τ.size h u) σ τ := by
+  have next (k : Nat) : (t.filling τ.size h u).addr (σ.size + k) = τ.size + k := by
     have e := (Table.addr_after (t := t) (size := τ.size) (r := σ.size + k) (Array.getElem?_eq_none_iff.2 (by omega))).2
     show t.addr τ.size (σ.size + k) = τ.size + k
     rw [e]; omega
