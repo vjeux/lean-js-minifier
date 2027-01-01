@@ -394,7 +394,11 @@ def otherExprs (e : Expr) : List Expr :=
         | _ => []) ++ asSplit is
     | .object ps => (without ps).map .object
     | .call f opt as =>
-      (match f with | .member o _ _ => [o] | .assign none _ v => [.call v opt as] | _ => []) ++ (without as).map (.call f opt ·) ++ otherCalls f as ++ typeTests e ++ fromTheEnd e ++
+      (match f with | .member o _ _ => [o] | .assign none _ v => [.call v opt as] | _ => []) ++
+        -- What a function that is given here comes to.
+        (as.filterMap fun
+          | .expr (.func g) => match g.body with | [.return_ (some e)] => if g.async || g.generator then none else some e | _ => none
+          | _ => none) ++ (without as).map (.call f opt ·) ++ otherCalls f as ++ typeTests e ++ fromTheEnd e ++
         (match f with
           | .member o opt' (.name m) => ((shorterMethods.find? (·.1 == m)).map fun p => p.2.map fun m' => Expr.call (.member o opt' (.name m')) opt as).getD []
           | _ => []) ++
@@ -469,7 +473,8 @@ def otherExprs (e : Expr) : List Expr :=
     | .member o opt k => foundTests e ++ fromTheEnd e ++ if opt then [.member o false k] else []
     | .chain e => [e]
     | .func f =>
-      (withoutParameter f).map .func ++ (if f.body.isEmpty then [] else [.func { f with body := [] }]) ++ (if f.async then [.func { f with async := false }] else []) ++
+      (withoutParameter f).map .func ++ (if f.body.isEmpty then [] else [.func { f with body := [] }]) ++
+        (match f.body with | [.return_ (some e)] => if f.arrow && !f.async && !f.generator then [e] else [] | _ => []) ++ (if f.async then [.func { f with async := false }] else []) ++
         (destructured f).map .func ++ (withRest f).map .func ++
         -- `x=>f(x)` is `f`.
         (match f.params, f.body with
@@ -937,26 +942,58 @@ def reused (scopes : Scopes) (ss : Script) : List Made :=
   if parts.length * names.length > 2000 then [] else
   parts.flatMap fun e => names.map fun x _ => mapped (fun f => if f == e then .name x else f) ss
 
-/-- An object that only its properties are asked of, as variables. -/
-def dissolved (c : Ctx) (ss : Script) : List Made :=
-  (constantsIn c ss).filterMap fun (x, v) => match v with
-    | .object ps =>
-      let fields := ps.filterMap fun
-        | .value (.name k) e => some (k, e)
-        | .method (.name k) .method f => if usesOwn f || f.generator then none else some (k, .func { f with arrow := true })
-        | _ => none
-      let uses := (gathered (fun | .member (.name y) false (.name _) => if y == x then [()] else [] | _ => []) ss).size
-      if fields.length != ps.length || uses < c.usage.readsOf x then none
-      else
-        let name (k : String) : String := x ++ "%" ++ k
-        let set (k : String) (e : Expr) : Expr := .assign none (.target (.name (name k))) e
-        some fun _ => .decl .var (fields.map fun (k, _) => .slot (.target (.name (name k))) none) :: mapped (fun e => match e with
-          | .member (.name y) false (.name k) => if y == x then .name (name k) else e
-          | .assign op (.target (.member (.name y) false (.name k))) v => if y == x then .assign op (.target (.name (name k))) v else e
-          | .update p up (.member (.name y) false (.name k)) => if y == x then .update p up (.name (name k)) else e
-          | .assign none (.target (.name y)) (.object _) => if y == x then seqOf (fields.map fun (k, e) => set k e) else e
-          | e => e) ss
+/-- All values that the script gives to a variable, also where somebody uses them at once. -/
+def valuesOf (x : String) (ss : Script) : List Expr := (gathered (fun | .assign none (.target (.name y)) v => if x == y then [v] else [] | _ => []) ss).toList
+
+/-- Variables whose values are all of one kind that `take` knows, each with what that gives. -/
+def variablesOfKind {α : Type} (c : Ctx) (scopes : Scopes) (ss : Script) (take : Expr → Option α) : List (String × List α) :=
+  scopes.order.toList.filterMap fun x => do
+    let vs := valuesOf x ss
+    guard (!vs.isEmpty && c.usage.updatesOf x == 0 && vs.length == c.usage.writesOf x)
+    return (x, ← vs.mapM take)
+
+/-- An object that only its properties are asked of, as variables. Where it gets another value, all of them do. -/
+def dissolved (c : Ctx) (scopes : Scopes) (ss : Script) : List Made :=
+  let fieldsOf (e : Expr) : Option (List (String × Expr)) := match e with
+    | .object ps => ps.mapM fun
+      | .value (.name k) e => some (k, e)
+      | .method (.name k) .method f => if usesOwn f || f.generator then none else some (k, .func { f with arrow := true })
+      | _ => none
     | _ => none
+  (variablesOfKind c scopes ss fieldsOf).filterMap fun (x, all) =>
+    let uses := (gathered (fun | .member (.name y) false (.name _) => if y == x then [()] else [] | _ => []) ss).size
+    if uses < c.usage.readsOf x then none else some fun _ =>
+      let name (k : String) : String := x ++ "%" ++ k
+      let keys := (all.flatMap fun fields => fields.map (·.1)).eraseDups
+      .decl .var (keys.map fun k => .slot (.target (.name (name k))) none) :: mapped (fun e => match e with
+        | .member (.name y) false (.name k) => if y == x then .name (name k) else e
+        | .assign op (.target (.member (.name y) false (.name k))) v => if y == x then .assign op (.target (.name (name k))) v else e
+        | .update p up (.member (.name y) false (.name k)) => if y == x then .update p up (.name (name k)) else e
+        | .assign none (.target (.name y)) o => if y != x then e else match fieldsOf o with
+          | some fields =>
+            let more := keys.filter fun k => !fields.any (·.1 == k)
+            -- Somebody can ask the value of the assignment for a property.
+            .seq ((fields ++ more.map fun k => (k, Expr.undefined)).map (fun (k, v) => .assign none (.target (.name (name k))) v) ++ [.object (keys.map fun k => .value (.name k) (.name (name k)))])
+          | none => e
+        | e => e) ss
+
+mutual
+/-- Patterns that ask for one property, as the pattern for that. -/
+partial def openedPattern (k : String) : Pattern → Pattern
+  | .object [.mk (.name x) p init] none => if x == k && init.isNone then openedPattern k p else .object [.mk (.name x) (openedPattern k p) init] none
+  | .object ps rest => .object (ps.map fun | .mk x p init => .mk x (openedPattern k p) init) (rest.map (openedPattern k))
+  | .array ps rest => .array (ps.map (openedSlot k)) (rest.map (openedPattern k))
+  | p => p
+partial def openedSlot (k : String) : Slot → Slot
+  | .slot p init => .slot (openedPattern k p) init
+  | s => s
+end
+
+/-- Whether a pattern asks for a property together with others. -/
+partial def asksWithOthers (k : String) : Pattern → Bool
+  | .object ps rest => (ps.length + rest.toList.length > 1 && ps.any fun | .mk (.name x) .. => x == k | _ => false) || ps.any fun | .mk _ p _ => asksWithOthers k p
+  | .array ps _ => ps.any fun | .slot p _ => asksWithOthers k p | _ => false
+  | _ => false
 
 /-- Objects with one property as what is in it. -/
 def unwrapped (ss : Script) : List Made :=
@@ -966,10 +1003,13 @@ def unwrapped (ss : Script) : List Made :=
     let isAlone := objects.all fun ps => match ps with
       | [.value (.name _) _] => true
       | ps => !ps.any fun | .value (.name k') _ => k == k' | .spread _ => true | _ => false
-    if !isAlone then none
+    let asks := (gathered (fun | .func f => f.params.filterMap (fun | .slot p _ => some p | _ => none) | .assign _ p _ => [p] | _ => []) ss).any (asksWithOthers k)
+    if !isAlone || asks then none
     else some fun _ => mapped (fun e => match e with
       | .object [.value (.name k') v] => if k == k' then v else e
       | .member o _ (.name k') => if k == k' then o else e
+      | .func f => .func { f with params := f.params.map (openedSlot k) }
+      | .assign op p v => .assign op (openedPattern k p) v
       | e => e) ss
 
 /-- An expression that becomes a call of a function of the script: one of its parts is given to it, together with the rest. -/
@@ -1111,25 +1151,44 @@ def gettersAsFunctions (ss : Script) : List (String × Made) :=
     let ss := ss.map (classesStmt fun c => { c with elements := c.elements.filter fun | .method _ (.name k') .get _ => isLeft k' | _ => true })
     withVariables [(x, some (.func g))] ss
 
-/-- An array of which only some elements are asked by their numbers, as variables. -/
-def arraysAsVariables (c : Ctx) (ss : Script) : List Made :=
-  (constantsIn c ss).filterMap fun (x, v) => match v with
-    | .array is =>
-      let values := is.filterMap fun | .expr e => some e | _ => none
-      let places := gathered (fun
-        | .member (.name y) false (.computed (.num n)) | .assign _ (.target (.member (.name y) false (.computed (.num n)))) _ | .update _ _ (.member (.name y) false (.computed (.num n))) =>
-          if x == y then [n] else []
-        | _ => []) ss
-      if values.length != is.length || places.size < c.usage.readsOf x then none else some fun _ =>
-      let name (n : Float) : String := x ++ "%" ++ numberName n
-      let all := (places.toList.map name ++ (List.range is.length).map fun i => name i.toFloat).eraseDups
-      .decl .var (all.map fun x => .slot (.target (.name x)) none) :: mapped (fun e => match e with
-        | .member (.name y) false (.computed (.num n)) => if x == y then .name (name n) else e
-        | .assign op (.target (.member (.name y) false (.computed (.num n)))) v => if x == y then .assign op (.target (.name (name n))) v else e
-        | .update p up (.member (.name y) false (.computed (.num n))) => if x == y then .update p up (.name (name n)) else e
-        | .assign none (.target (.name y)) (.array _) => if x == y then seqOf ((values.zipIdx.map fun (v, i) => .assign none (.target (.name (name i.toFloat))) v) ++ [zero]) else e
-        | e => e) ss
+/-- An array of which only some elements are asked by their numbers, as variables. Where it gets another value, all of them do. -/
+def arraysAsVariables (c : Ctx) (scopes : Scopes) (ss : Script) : List Made :=
+  let elementsOf (e : Expr) : Option (List Expr) := match e with
+    | .array is => is.mapM fun | .expr e => some e | _ => none
     | _ => none
+  (variablesOfKind c scopes ss elementsOf).filterMap fun (x, all) =>
+    let places := gathered (fun
+      | .member (.name y) false (.computed (.num n)) | .assign _ (.target (.member (.name y) false (.computed (.num n)))) _ | .update _ _ (.member (.name y) false (.computed (.num n))) =>
+        if x == y then [n] else []
+      | _ => []) ss
+    if places.size < c.usage.readsOf x then none else some fun _ =>
+    let name (n : Float) : String := x ++ "%" ++ numberName n
+    let size := (all.map (·.length)).foldl max 0
+    let names := (List.range size).map fun i => name i.toFloat
+    .decl .var ((places.toList.map name ++ names).eraseDups.map fun x => .slot (.target (.name x)) none) :: mapped (fun e => match e with
+      | .member (.name y) false (.computed (.num n)) => if x == y then .name (name n) else e
+      | .assign op (.target (.member (.name y) false (.computed (.num n)))) v => if x == y then .assign op (.target (.name (name n))) v else e
+      | .update p up (.member (.name y) false (.computed (.num n))) => if x == y then .update p up (.name (name n)) else e
+      | .assign none (.target (.name y)) a => if x != y then e else match elementsOf a with
+        | some es => .seq ((names.zip (es ++ List.replicate (size - es.length) .undefined)).map (fun (y, v) => .assign none (.target (.name y)) v) ++ [.array (names.map fun y => .expr (.name y))])
+        | none => e
+      | e => e) ss
+
+mutual
+/-- Another expression for one that stands in some places, in one of these. -/
+partial def nthVisit (old new : Expr) (k : Nat) : Visit (StateM Nat) where
+  expr := nthExpr old new k
+  stmt s := (nthVisit old new k).inStmt s
+  stmts ss := ss.mapM (nthVisit old new k).inStmt
+  target
+    | .name y => pure (.name y)
+    | e => (nthVisit old new k).inExpr e
+partial def nthExpr (old new : Expr) (k : Nat) (e : Expr) : StateM Nat Expr := do
+  if e == old then
+    let n ← modifyGet fun n => (n, n + 1)
+    return if n == k then new else e
+  (nthVisit old new k).inExpr e
+end
 
 /-- A variable of the script that gets a constant somewhere in a function has it from the start, and not there. -/
 def setAtStart (scopes : Scopes) (ss : Script) : List Made :=
@@ -1140,7 +1199,11 @@ def setAtStart (scopes : Scopes) (ss : Script) : List Made :=
   let inside := (gathered (fun e => match e with
     | .func f => (gathered sets f.body).toList
     | _ => []) ss).toList.eraseDups
-  inside.map fun e _ => .expr e :: mapped (fun f => if f == e then zero else f) ss
+  -- In all places, and in one of them.
+  inside.flatMap fun e =>
+    let n := (gathered (fun f => if f == e then [()] else []) ss).size
+    (fun _ => .expr e :: mapped (fun f => if f == e then zero else f) ss) :: if n < 2 then [] else (List.range n).map fun k _ =>
+      .expr e :: ((ss.mapM (nthVisit e zero k).inStmt).run 0).1
 
 mutual
 /-- Every function of a script changed, those inside of others first. -/
@@ -1165,20 +1228,19 @@ def variablesOutside (ss : Script) : List Made :=
   (all.filter (!·.isEmpty)).eraseDups.map fun ds _ =>
     .decl .var ds :: ss.map (funcsStmt fun f => if declared f == ds then { f with body := f.body.tail } else f)
 
-/-- A list that gets one element, as that element: what is done with each is done with it. -/
-def listsAsVariables (c : Ctx) (ss : Script) : List Made :=
-  (constantsIn c ss).filterMap fun (x, v) => match v with
-    | .array [] =>
-      let uses := (gathered (fun
-        | .call (.member (.name y) _ (.name m)) _ [.expr _] => if x == y && ["push", "map", "forEach"].contains m then [()] else []
-        | .member (.name y) _ (.computed (.num 0)) => if x == y then [()] else []
-        | _ => []) ss).size
-      if uses < c.usage.readsOf x then none else some fun _ => mapped (fun e => match e with
-        | .call (.member (.name y) _ (.name m)) _ [.expr a] => if x != y then e else if m == "push" then .assign none (.target (.name x)) a else .call a false [.expr (.name x)]
-        | .member (.name y) _ (.computed (.num 0)) => if x == y then .name x else e
-        | .assign none (.target (.name y)) (.array []) => if x == y then zero else e
-        | e => e) ss
-    | _ => none
+/-- A list that has one element at most, as that element: what is done with each is done with it. An empty one is nothing. -/
+def listsAsVariables (scopes : Scopes) (ss : Script) : List Made :=
+  let asked := (gathered (fun
+    | .call (.member (.name y) _ (.name "push")) _ [.expr _] | .member (.name y) _ (.computed (.num 0)) => [y]
+    | _ => []) ss).toList.eraseDups
+  (asked.filter scopes.variables.contains).flatMap fun x => [zero, .undefined].map fun nothing _ => mapped (fun e => match e with
+    | .call (.member (.name y) _ (.name m)) _ [.expr a] =>
+      if x != y then e else if m == "push" then .assign none (.target (.name x)) a else if m == "map" || m == "forEach" then .call a false [.expr (.name x)] else e
+    | .member (.name y) _ (.computed (.num 0)) => if x == y then .name x else e
+    | .assign op (.target (.member (.name y) _ (.computed (.num 0)))) v => if x == y then .assign op (.target (.name x)) v else e
+    | .assign none (.target (.name y)) (.array []) => if x == y then .assign none (.target (.name x)) nothing else e
+    | .assign none (.target (.name y)) (.array [.expr a]) => if x == y then .assign none (.target (.name x)) a else e
+    | e => e) ss
 
 /-- What a function that is called with `new` gives its object, when it does nothing else. -/
 def madeBy (f : Func) : Option Expr := do
@@ -1306,8 +1368,8 @@ def wideVariants (c : Ctx) (scopes : Scopes) (ss : Script) : Array Variant :=
   byRule "rotation" (rotations c ss) ++ byRule "outline" (outlined ss) ++ byRule "outline with" (outlinedWith scopes ss) ++ byRule "step" (stepped ss) ++
     byRule "reroute" (rerouted c ss) ++ byRule "constructor" ((constructorsAsFunctions ss).map (·.2)) ++
     byRule "method" ((methodsAsFunctions ss).map (·.2)) ++ byRule "getter" ((gettersAsFunctions ss).map (·.2)) ++ byRule "class" (classesAsFunctions ss) ++
-    byRule "hidden" (withoutHidden ss) ++ byRule "array" (arraysAsVariables c ss) ++ byRule "list" (listsAsVariables c ss) ++ byRule "outside" (variablesOutside ss) ++ byRule "start" (setAtStart scopes ss) ++
-    byRule "property" (propertiesAsVariables ss) ++ byRule "parameter" (parameterless c ss) ++ byRule "spread" (spread c ss) ++ byRule "dissolve" (dissolved c ss) ++
+    byRule "hidden" (withoutHidden ss) ++ byRule "array" (arraysAsVariables c scopes ss) ++ byRule "list" (listsAsVariables scopes ss) ++ byRule "outside" (variablesOutside ss) ++ byRule "start" (setAtStart scopes ss) ++
+    byRule "property" (propertiesAsVariables ss) ++ byRule "parameter" (parameterless c ss) ++ byRule "spread" (spread c ss) ++ byRule "dissolve" (dissolved c scopes ss) ++
     byRule "unwrap" (unwrapped ss) ++ byRule "errors" (errorsAsMessages ss) ++ byRule "share" (shared c ss) ++ byRule "merge" (mergedVariables ss scopes) ++ byRule "recall" (recalled c ss)
 
 /-- Changes that are wrong nearly always. -/

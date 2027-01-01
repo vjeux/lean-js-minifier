@@ -18,11 +18,14 @@ open Facts (Source)
 /-- How many steps of the standard a run may take. No proof looks at the number. -/
 @[irreducible] def budget : Nat := 100000000
 
+/-- The same for a script of some length, and for its shorter forms: a longer one has more to do. -/
+@[irreducible] def budgetFor (src : Source) : Nat := budget + 10000 * src.length
+
 /-- The minifier. The script itself runs once. When one of its runs doesn't end, or asks for a choice, nothing is tried. -/
 def minify (src : Source) : Source :=
-  let seen := Page.results budget src
+  let seen := Page.results (budgetFor src) src
   match seen.all Option.isSome with
-  | true => (Search.best .print (fun out => Page.agree seen (Page.results budget out)) (seen.headD none) src).val
+  | true => (Search.best .print (fun out => Page.agree seen (Page.results (budgetFor src) out)) (seen.headD none) src).val
   | false => src
 
 /-- spec 001 FR2: the script comes out as it is, or as one that can stand for it on that page: in the engine of each browser and for every list of choices
@@ -31,7 +34,7 @@ theorem minify_correct (src : Source) : minify src = src ∨ Page.Same src (mini
   unfold minify
   simp only
   split
-  · exact (Search.best .print (fun out => Page.agree (Page.results budget src) (Page.results budget out)) ((Page.results budget src).headD none) src).property.imp id Page.check_sound
+  · exact (Search.best .print (fun out => Page.agree (Page.results (budgetFor src) src) (Page.results (budgetFor src) out)) ((Page.results (budgetFor src) src).headD none) src).property.imp id Page.check_sound
   · exact .inl rfl
 
 end Minify
