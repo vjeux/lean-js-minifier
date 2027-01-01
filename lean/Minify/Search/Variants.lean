@@ -84,8 +84,6 @@ def changing {α : Type} (f : α → List α) (as : List α) : List (List α) :=
 def withoutParameter (f : Func) : List Func :=
   (without f.params).map fun params => { f with params }
 
-def zero : Expr := .num 0
-def one : Expr := .num 1
 
 /-- Numbers that could stand for one. -/
 def otherNumbers (x : Float) : List Expr :=
@@ -596,7 +594,9 @@ def otherStmts (s : Stmt) : List (List Stmt) :=
   | .try_ b h f => [b, b ++ f.getD []] ++ (h.map fun h => h.body).toList ++ (h.map fun h => [Stmt.try_ b (some { h with body := [] }) f]).toList ++
       (if f.isSome && h.isSome then [[.try_ b h none]] else []) ++ (h.bind fun h => h.param.map fun _ => [Stmt.try_ b (some { h with param := none }) f]).toList
   | .switch e cs => (without cs).map (fun cs => [.switch e cs]) ++ cs.map (·.body.filter fun | .break_ none => false | _ => true)
-  | .class_ c => (without c.elements).map fun es => [.class_ { c with elements := es }]
+  | .class_ c => (without c.elements).map (fun es => [.class_ { c with elements := es }]) ++
+      -- A class can share the name of a variable when it is the value of one.
+      (c.name.map fun x => [Stmt.decl .var [.slot (.target (.name x)) none], .expr (.assign none (.target (.name x)) (.class_ { c with name := none }))]).toList
   | .func f => (withoutParameter f ++ withRest f).map fun f => [.func f]
   | .decl kind ds => (without ds).map fun ds => if ds.isEmpty then [] else [.decl kind ds]
   | _ => []
@@ -819,7 +819,8 @@ def spread (c : Ctx) (ss : Script) : List Made :=
 
 /-- Two variables of one function as one. -/
 def mergedVariables (ss : Script) (scopes : Scopes) : List Made :=
-  (groupsOf scopes).flatMap fun xs => xs.flatMap fun x => xs.filterMap fun y => if x == y then none else some fun _ => ss.map (mergeStmt x y)
+  let classes := lexicalNames ss
+  (groupsOf scopes).flatMap fun xs => let xs := xs.filter fun x => !classes.contains x; xs.flatMap fun x => xs.filterMap fun y => if x == y then none else some fun _ => ss.map (mergeStmt x y)
 
 /-- What stands more than once, as a variable. -/
 def shared (c : Ctx) (ss : Script) : List Made :=

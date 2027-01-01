@@ -107,12 +107,45 @@ def known (g : Goal) (c : Ctx) (ss : Script) : List Variant :=
     return (.part part e, fun _ => (numbered (fun m f => if m == n then e else f) ss).1)
 
 
-/-- The variants of a script, those first that are right most often. -/
-def variantsOf (g : Goal) (ss : Script) (banned : List Change) : Array Variant :=
-  let (ss, scopes) := resolve ss
-  let c := Ctx.of ss g.lib
-  let all := (known g c ss).toArray ++ wideVariants c scopes ss ++ narrowVariants ss ++ lateVariants scopes ss
-  if banned.isEmpty then all else all.filter fun (how, _) => !banned.contains how
+/-- How long a script is that is called large. For such a one the search begins with larger steps. -/
+def large : Nat := 2500
+
+/-- A script without what never runs, and with a value in the place of what always has that value, all at once. Where that isn't right, one half after the other. -/
+partial def swept (g : Goal) (naming : Naming) (c : Candidate) (rounds : Nat := 4) : Candidate :=
+  let ss := (resolve c.script).1
+  let ctx := Ctx.of ss g.lib
+  let (looking, parts) := probed ss
+  let r := Quick.run g.page (g.fuel * 4) looking
+  if r.ending != g.want.ending then c else
+  let edit (n : Nat) (part : Expr) : Option Expr := match (r.probes[n]?).getD .never with
+    | .never => if part matches .name _ then none else some zero
+    | .always v => if (effectOf part).isPure then (literalOf v).filter fun e => measured ctx e ≤ measured ctx part else none
+    | .changing => none
+  let edits := parts.zipIdx.filterMap fun (part, n) => (edit n part).map fun e => (n, e)
+  let put (edits : Array (Nat × Expr)) : Script :=
+    let to : Std.HashMap Nat Expr := .ofList edits.toList
+    (numbered (fun n e => to.getD n e) ss).1
+  let rec fitting (sure new : Array (Nat × Expr)) (left : Nat) : Array (Nat × Expr) × Nat :=
+    if new.isEmpty || left == 0 then (sure, left)
+    else if g.accepts (put (sure ++ new)) then (sure ++ new, left - 1)
+    else if new.size == 1 then (sure, left - 1)
+    else
+      let (sure, left) := fitting sure (new.extract 0 (new.size / 2)) (left - 1)
+      fitting sure (new.extract (new.size / 2) new.size) left
+  match g.try_ naming c.size (put (fitting #[] edits 200).1) with
+  | some new => if rounds == 0 then new else swept g naming new (rounds - 1)
+  | none => c
+
+/-- The variants of a script in groups, those first that are right most often. -/
+def variantGroups (g : Goal) (banned : List Change) : Array (Script → Array Variant) :=
+  let group (f : Ctx → Scopes → Script → Array Variant) (ss : Script) : Array Variant :=
+    let (ss, scopes) := resolve ss
+    let all := f (Ctx.of ss g.lib) scopes ss
+    if banned.isEmpty then all else all.filter fun (how, _) => !banned.contains how
+  #[group fun c _ ss => (known g c ss).toArray, group wideVariants, group fun _ _ ss => narrowVariants ss, group fun _ scopes ss => lateVariants scopes ss]
+
+/-- All variants of a script. -/
+def variantsOf (g : Goal) (ss : Script) (banned : List Change) : Array Variant := (variantGroups g banned).flatMap fun group => group ss
 
 /-- The same in an order that a number gives. With 0 they stay as they are. -/
 def shuffled (seed : Nat) (vs : Array Variant) : Array Variant := Id.run do
@@ -130,17 +163,20 @@ def shuffled (seed : Nat) (vs : Array Variant) : Array Variant := Id.run do
 /-- Goes to shorter variants until there is none, or until `limit` of them were looked at. Gives their number, and the way, the shortest first. Each `seed` is another
 way. The best of `chunk` variants is taken each time. While there is none, more and more of them are looked at together, so that they don't wait for each other. -/
 partial def climb (g : Goal) (naming : Naming) (limit : Nat) (best : Candidate) (banned : List Change := []) (seed : Nat := 0) (chunk : Nat := 64) : Nat × List Candidate :=
-  pass best [] 0 0 chunk false (shuffled seed (variantsOf g best.script banned))
+  pass best [] 0 0 0 chunk false (groups[0]! best.script)
 where
-  pass (best : Candidate) (trace : List Candidate) (seen i size : Nat) (found : Bool) (vs : Array Variant) : Nat × List Candidate :=
+  -- The usual way makes a group of variants when it comes there, as that takes long for a large script.
+  groups : Array (Script → Array Variant) := if seed == 0 then variantGroups g banned else #[fun ss => shuffled seed (variantsOf g ss banned)]
+  pass (best : Candidate) (trace : List Candidate) (seen k i size : Nat) (found : Bool) (vs : Array Variant) : Nat × List Candidate :=
     if seen > limit then (seen, best :: trace)
     else if i ≥ vs.size then
-      if found then pass best trace seen 0 size false vs else (seen, best :: trace)
+      if k + 1 < groups.size then pass best trace seen (k + 1) 0 size found (groups[k + 1]! best.script)
+      else if found then pass best trace seen 0 0 size false (groups[0]! best.script) else (seen, best :: trace)
     else
       let part := (vs.extract i (i + size)).toList
       match bestOf g naming best.size part with
-      | some c => pass c (best :: trace) (seen + part.length) i chunk true (shuffled seed (variantsOf g c.script banned))
-      | none => pass best trace (seen + part.length) (i + size) (min 512 (size * 2)) found vs
+      | some c => pass c (best :: trace) (seen + part.length) k i chunk true (groups[k]! c.script)
+      | none => pass best trace (seen + part.length) k (i + size) (min 512 (size * 2)) found vs
 
 /-- The variants of a script that show the same and aren't longer than `most`, the shortest first, each text once. -/
 def neighbors (g : Goal) (naming : Naming) (most : Nat) (banned : List Change) (from_ : Candidate) : Nat × List Candidate :=

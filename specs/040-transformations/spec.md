@@ -59,6 +59,12 @@ Shorter scripts can be much slower: a sort can become an insertion into a list, 
 
 The search changes one thing after the other, and where it ends depends on what it changed first: of 256 random ways, five made 128 bytes of `tests/click/shapes/lamp.js`, and the usual one 217. So it takes up to 128 ways, until the best end was found eight times, and goes on from the best three, from scripts nearby that are a bit longer. A rule that does several steps at once helps more than more ways do: since a class can become functions in one step, 58 of the 256 ways come to 128 bytes. All of that is counted in variants (`Goal.limit`, `Effort`). Written by helper 2, Dec 31 2026.
 
+### DEC-5 — Large files by their parts
+
+A file is often made of several programs. The search cuts it where no variable is on both sides, and runs each part alone: when the parts show together what the whole shows, each of them is a search of its own (`Minify.Search.separate`, `pieces`, `byParts`). Then it goes on from all of them together, and the check looks at the whole once. Where a part is shorter as its answers, it only prints these. A file of 13 test programs, 21.7 KB, comes to 3,361 bytes in 44 s that way, and without it to 5,380 in 93 s.
+
+A large part begins with a larger step, too: what never runs goes at once, and what always has the same value becomes that value (`Minify.Search.swept`). A library of 25 KB of which three functions are used comes to 1,120 bytes in 16 s. Written by helper 2, Dec 31 2026.
+
 ### DEC-1 — Renamings first
 
 T1 to T4 need only that the machine is equivariant (lean-web-facts spec 020 FR4), with the facts; they keep the tree's shape, so both runs take the same steps. They are also what removes the most from real programs: white space, comments and long names. Rewrites need runs in pieces and rules per construct, and come after. Coordinator's decision, Dec 31 2026.

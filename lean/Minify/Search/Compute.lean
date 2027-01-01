@@ -62,18 +62,20 @@ partial def packed (us : Array Nat) (digits : List Char) (calls : List Source) :
   | [] => (us, calls)
   | d :: free => Id.run do
     let mut best : Nat × Array Nat := (0, #[])
-    let mut seen : Std.HashMap (List Nat) Nat := {}
-    for size in [3:48] do
-      -- Only what stands twice at all is counted.
-      seen := {}
-      for i in [0:us.size + 1 - size] do
-        let t := (us.extract i (i + size)).toList
-        seen := seen.insert t (seen.getD t 0 + 1)
-      for (t, n) in seen.toList do
-        if n ≥ 2 && n * (size - 1) > size + 17 + best.1 then
-          let n := countOf t.toArray us
+    -- For each place a number that stands for the text of this length that begins there.
+    let mut hashes : Array UInt64 := us.map fun u => u.toUInt64 + 1
+    for size in [2:48] do
+      for i in [0:us.size + 1 - size] do hashes := hashes.set! i (hashes[i]! * 0x100000001B3 + us[i + size - 1]!.toUInt64 + 1)
+      if size < 3 then continue
+      -- How often each of them stands there, and where first. Only what stands twice at all is counted.
+      let mut seen : Std.HashMap UInt64 (Nat × Nat) := .emptyWithCapacity us.size
+      for i in [0:us.size + 1 - size] do seen := seen.alter hashes[i]! fun | some (n, j) => some (n + 1, j) | none => some (1, i)
+      for (_, n, i) in seen.toList do
+        if n ≥ 2 && n * (size - 1) ≥ size + 17 + best.1 then
+          let t := us.extract i (i + size)
+          let n := countOf t us
           let gain := n * (size - 1) - (size + 17)
-          if n * (size - 1) > size + 17 && (gain > best.1 || (gain == best.1 && best.2.toList > t)) then best := (gain, t.toArray)
+          if n * (size - 1) > size + 17 && (gain > best.1 || (gain == best.1 && best.2.toList > t.toList)) then best := (gain, t)
     if best.1 == 0 then return (us, calls)
     let t := best.2
     let rec put (i : Nat) (out : Array Nat) : Array Nat :=
@@ -96,7 +98,7 @@ def printers (lines : List String) : List Source :=
     let us := us.toList
     let whole := [quotedBy 0x22 us, quotedBy 0x27 us, quotedBy 0x60 us].foldl (fun a b => if b.length < a.length then b else a) (quotedBy 0x22 us)
     whole ++ calls.flatten ++ text ".split(" ++ text by_ ++ [0x29] ++ each
-  let both (sep : String) (by_ : String) : List Source := joined sep by_ false :: if (lines.map (·.length)).sum < 4000 then [joined sep by_ true] else []
+  let both (sep : String) (by_ : String) : List Source := joined sep by_ false :: if (lines.map (·.length)).sum < 30000 then [joined sep by_ true] else []
   let split := (match "|,;~^_#".toList.find? isFree with | some c => both (toString c) ("\"" ++ toString c ++ "\"") | none => []) ++
     (match digits.find? isFree with | some d => both (toString d) (toString d) | none => []) ++ (if isFree '\n' then both "\n" "`\n`" else [])
   calls :: list :: split

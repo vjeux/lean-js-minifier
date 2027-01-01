@@ -154,32 +154,28 @@ def declaredIn (vars : List String) (es : List Expr) : Option (List String × Li
     | _ => between := between ++ [e]
   return if between.isEmpty && !slots.isEmpty then some (names, slots) else none
 
-/-- The ways to declare variables in a list of statements, as whole lists. -/
-def declarations (vars : List String) (body : List Stmt) : List (List Stmt) :=
-  let pulled := body.flatMap fun s => match headOf s with
-    | some (es, rebuild) => let es' := allPulled vars es; if es' == es then [s] else rebuild es'
-    | none => [s]
-  go body ++ if pulled == body then [] else go pulled
-where go (body : List Stmt) : List (List Stmt) := Id.run do
+/-- A way to declare variables in a list of statements: what comes in front of it, and what one of them becomes. -/
+structure Declared where
+  front : List Stmt := []
+  place : Nat
+  new : List Stmt
+
+/-- The ways to declare variables in a list of statements. -/
+def declarations (vars : List String) (body : List Stmt) : List Declared := Id.run do
   let plain (xs : List String) : List Slot := xs.map fun x => .slot (.target (.name x)) none
-  let mut out := [.decl .var (plain vars) :: body]
+  let mut out : List Declared := [⟨[.decl .var (plain vars)], body.length, []⟩]
   for (s, k) in body.zipIdx do
-    let before := body.take k
-    let after := body.drop (k + 1)
+    let front (xs : List String) : List Stmt := if xs.isEmpty then [] else [.decl .var (plain xs)]
     match s with
-    | .for_ none t st b => out := (before ++ [.for_ (some (.decl .var (plain vars))) t st b] ++ after) :: out
+    | .for_ none t st b => out := ⟨[], k, [.for_ (some (.decl .var (plain vars))) t st b]⟩ :: out
     | .forIn (.assign p) e b =>
       if p matches .target (.member ..) then pure () else
         let names := patternNames p
-        let others := vars.filter fun x => !names.contains x
-        if names.all vars.contains then
-          out := ((if others.isEmpty then [] else [.decl .var (plain others)]) ++ before ++ [.forIn (.decl .var p none) e b] ++ after) :: out
+        if names.all vars.contains then out := ⟨front (vars.filter fun x => !names.contains x), k, [.forIn (.decl .var p none) e b]⟩ :: out
     | .forOf a (.assign p) e b =>
       if p matches .target (.member ..) then pure () else
         let names := patternNames p
-        let others := vars.filter fun x => !names.contains x
-        if names.all vars.contains then
-          out := ((if others.isEmpty then [] else [.decl .var (plain others)]) ++ before ++ [.forOf a (.decl .var p none) e b] ++ after) :: out
+        if names.all vars.contains then out := ⟨front (vars.filter fun x => !names.contains x), k, [.forOf a (.decl .var p none) e b]⟩ :: out
     | _ => pure ()
     let some (es, rebuild) := headOf s | continue
     let n := es.length
@@ -197,9 +193,9 @@ where go (body : List Stmt) : List (List Stmt) := Id.run do
           let first := headed (es.take i)
           match s with
           | .for_ _ t st b =>
-            if j == n then out := (before ++ first ++ [.for_ (some decl) t st b] ++ after) :: out
-            else out := (before ++ first ++ [decl] ++ rebuild (es.drop j) ++ after) :: out
-          | _ => out := (before ++ first ++ [decl] ++ rebuild (es.drop j) ++ after) :: out
+            if j == n then out := ⟨[], k, first ++ [.for_ (some decl) t st b]⟩ :: out
+            else out := ⟨[], k, first ++ [decl] ++ rebuild (es.drop j)⟩ :: out
+          | _ => out := ⟨[], k, first ++ [decl] ++ rebuild (es.drop j)⟩ :: out
   return out
 
 /-- The shortest way to declare the variables of a function. -/
@@ -207,10 +203,31 @@ def placed (ss : List Stmt) : List Stmt :=
   let directives := ss.takeWhile (· matches .directive _)
   let (vars, body) := variablesOf (ss.drop directives.length)
   if vars.isEmpty then ss else
-  let best := (declarations vars body).foldl (init := none) fun (best : Option (Nat × List Stmt)) ss =>
-    let n := sizeOfStmts ss
-    if best.any (·.1 ≤ n) then best else some (n, ss)
+  let pulled := body.flatMap fun s => match headOf s with
+    | some (es, rebuild) => let es' := allPulled vars es; if es' == es then [s] else rebuild es'
+    | none => [s]
+  let best := (of vars body :: if pulled == body then [] else [of vars pulled]).foldl (init := none) fun (best : Option (Nat × List Stmt)) new =>
+    if best.any (·.1 ≤ new.1) then best else some new
   directives ++ (best.map (·.2)).getD (ss.drop directives.length)
+where
+  /-- The shortest way for these statements, and its length. Only what is different is printed for each. -/
+  of (vars : List String) (body : List Stmt) : Nat × List Stmt :=
+    -- A statement with what has to be between it and the next one.
+    let inside (ss : List Stmt) : Nat := sizeOfStmts (ss ++ [.expr zero]) - 1
+    let sizes := (body.map fun s => inside [s]).toArray
+    let last := sizeOfStmts (body.drop (body.length - 1))
+    let all := sizes.sum
+    let end_ := sizes.back?.getD 0
+    let sizeWith (d : Declared) : Nat :=
+      if d.place ≥ body.length then inside d.front + all - end_ + last
+      else if d.place + 1 == body.length then inside d.front + all - end_ + sizeOfStmts d.new
+      else inside d.front + all - sizes[d.place]! + inside d.new - end_ + last
+    let best := (declarations vars body).foldl (init := none) fun (best : Option (Nat × Declared)) d =>
+      let n := sizeWith d
+      if best.any (·.1 ≤ n) then best else some (n, d)
+    match best with
+    | some (n, d) => (n, d.front ++ body.take d.place ++ d.new ++ body.drop (d.place + 1))
+    | none => (all, body)
 
 mutual
 partial def placeVisit (_ : Unit) : Visit Id where
