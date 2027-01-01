@@ -118,9 +118,7 @@ def refuse (σ : M.Store) : StepResult M H := .stop (.unsupported n%"#unknown") 
 
 /-- `act` -/
 def Knowledge.actOn (a : Action) (E : Env M) : Res M (List (Value M)) → StepResult M H
-  | .ok vs σ => match K.acts a vs with
-    | true => acted alg pc L dst fs cx ag h k p (Act.run a E vs σ cx)
-    | false => refuse alg pc L dst fs cx ag h k σ
+  | .ok vs σ => acted alg pc L dst fs cx ag h k p (K.act a E vs σ cx)
   | .fail _ σ => refuse alg pc L dst fs cx ag h k σ
 
 /-- Run the target of a call. What something stands for in place of its steps is refused. -/
@@ -321,23 +319,18 @@ theorem nextOf_goes (hF : F.Knows K) (hR : R σ τ) (hh : HR k k' h h') (x r ski
   · next hv => rw [hF.visit hv]; exact next_goes ⟨rfl, rfl, rfl, hR, hh⟩
   · exact stop_goes
 
+theorem acted_goes (hh : HR k k' h h') {x y : Acted M} (hx : AlikeA F R x y) :
+    Goes to F R HR (acted alg pc L dst fs cx ag h k p x) (acted alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p y) := by
+  cases hx with
+  | ok hR => exact goOn_goes alg pc L dst fs _ ag k k' hR hh
+  | fail => exact stop_goes
+
 theorem actOn_goes (hs : Fills M F R) (hF : F.Knows K) (hh : HR k k' h h') {a : Action} {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
     Goes to F R HR (K.actOn alg pc L dst fs cx ag h k p a E x)
       (Machine.actOn alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p a (F.env E) y) := by
   cases hx with
+  | ok hR => exact acted_goes alg pc L dst fs cx ag k k' p hh (act_alike hs hF hR a _ cx)
   | fail => exact stop_goes
-  | @ok vs σ τ hR =>
-    simp only [Knowledge.actOn, Machine.actOn]
-    split
-    · next ha =>
-      have := act_alike (E := E) hs hF hR ha cx
-      revert this
-      generalize Act.run a E vs σ cx = x, Act.run a (F.env E) (vs.map F.val) τ (cx.map F.addr) = y
-      intro this
-      cases this with
-      | ok hR => exact goOn_goes alg pc L dst fs _ ag k k' hR hh
-      | fail => exact stop_goes
-    · exact stop_goes
 
 theorem seekNext_alike (hs : Fills M F R) (hF : F.Knows K) (c : Test) (x r : Nat) : ∀ (most : Nat) (L : Locals M) {σ τ : M.Store}, R σ τ →
     Alike F R (fun q : Sought × Locals M => (q.1, F.locals q.2)) (K.seekNext E c x r most L σ) (Machine.seekNext (F.env E) c x r most (F.locals L) τ)
