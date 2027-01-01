@@ -57,7 +57,9 @@ def ownNames (g : Goal) (ss : Script) : List String :=
 
 /-- The best candidate for each of some scripts, looked for side by side. -/
 def bestOf (g : Goal) (naming : Naming) (most : Nat) (vs : List Variant) : Option Candidate :=
-  let tasks := vs.map fun (how, ss) => Task.spawn fun _ => if g.accepts ss then (g.try_ naming most ss).map fun c => { c with how := some how } else none
+  let tasks := vs.map fun (how, made) => Task.spawn fun _ =>
+    let ss := made ()
+    if g.accepts ss then (g.try_ naming most ss).map fun c => { c with how := some how } else none
   (tasks.filterMap Task.get).foldl (fun (best : Option Candidate) c => if best.any (·.size ≤ c.size) then best else some c) none
 
 /-- How many clicks a page is looked at: if what it shows comes again and again, long enough to see that twice. -/
@@ -88,7 +90,7 @@ def known (g : Goal) (c : Ctx) (ss : Script) : List Variant :=
     let .always v ← r.probes[n]? | none
     let e ← literalOf v
     guard (measured c e ≤ measured c part)
-    return (.part part e, (numbered (fun m f => if m == n then e else f) ss).1)
+    return (.part part e, fun _ => (numbered (fun m f => if m == n then e else f) ss).1)
 
 /-- How many variants are looked at together. -/
 def chunk : Nat := 64
@@ -97,7 +99,7 @@ def chunk : Nat := 64
 def variantsOf (g : Goal) (ss : Script) (banned : List Change) : Array Variant :=
   let (ss, scopes) := resolve ss
   let c := Ctx.of ss g.lib
-  let all := (known g c ss ++ wideVariants c scopes ss ++ narrowVariants ss ++ lateVariants scopes ss).toArray
+  let all := (known g c ss).toArray ++ wideVariants c scopes ss ++ narrowVariants ss ++ lateVariants scopes ss
   if banned.isEmpty then all else all.filter fun (how, _) => !banned.contains how
 
 /-- The same in an order that a number gives. With 0 they stay as they are. -/
@@ -132,7 +134,8 @@ where
 def neighbors (g : Goal) (naming : Naming) (most : Nat) (banned : List Change) (from_ : Candidate) : Nat × List Candidate :=
   let vs := variantsOf g from_.script banned
   let tasks := (List.range (vs.size / 16 + 1)).map fun k => Task.spawn fun _ =>
-    (vs.extract (k * 16) (k * 16 + 16)).toList.filterMap fun (how, ss) =>
+    (vs.extract (k * 16) (k * 16 + 16)).toList.filterMap fun (how, made) =>
+      let ss := made ()
       if g.accepts ss then (g.try_ naming (most + 1) ss).map fun c => { c with how := some how } else none
   let all := (tasks.flatMap Task.get).filter fun c => c.text != from_.text
   let all := all.mergeSort fun a b => a.size ≤ b.size

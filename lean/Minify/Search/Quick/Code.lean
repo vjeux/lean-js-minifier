@@ -1718,7 +1718,16 @@ def run (page : Page) (fuel : Nat) (ss : Script) (want : Option (Array String) :
           match ← drain with
           | .normal => pure ()
           | e => ending := e; break
-    return { shown := ← w.out.get, ending, used := fuel - (← w.fuel.get), probes := ← w.probes.get }
+    let report : Report := { shown := ← w.out.get, ending, used := fuel - (← w.fuel.get), probes := ← w.probes.get }
+    -- A function holds the world that it lives in, and the world holds the function. Nobody would ever free such a circle, and the search makes one for each variant.
+    w.codes.set #[]
+    w.heap.set #[]
+    w.frames.set #[]
+    w.listeners.set #[]
+    w.jobs.set #[]
+    w.promises.set #[]
+    w.generators.set #[]
+    return report
   with
   | .ok r => r
   | .error _ => { shown := #[], ending := .unknown "nothing", used := 0 }
