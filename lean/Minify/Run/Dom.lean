@@ -157,6 +157,12 @@ def itself (name : Name) : Alg :=
 /-- The constructor steps of an event that the script makes itself and whose dictionary this page doesn't know. -/
 def makesAnEvent (name : Name) : Alg := operation name [n%"thisObject", n%"type", n%"eventInitDict"] [Page.stop 1]
 
+/-- What HTML says of a click on one of its elements (§6.4.2, §4.6.4 and others), which lean-web has no steps for yet. An element of this page isn't one of HTML's, so it has no such
+behavior, and a run stops for one that is. -/
+def noBehaviorOfHTML (name : Name) : Alg := operation name [n%"object"] [
+  .if_ 1 (.and [.isA (v n%"object") (.withSlot n%"Element"), .is (.field (v n%"object") n%"namespace") (str u%"http://www.w3.org/1999/xhtml")]) [Page.stop 0x0101] [],
+  .return_ 2 null]
+
 /-- What is there of a realm from the start: a document for its window, which has a browsing context (HTML §7.3.2.1). So what happens in the document comes to the window, too. -/
 def defineGlobalProperties : Alg := operation n%"HostDefineGlobalProperties" [n%"global"] [
   .perform 1 (.call n%"Idl.GiveADocument" [v n%"global"]),
@@ -200,10 +206,23 @@ def click : Alg := operation n%"Dom.Click" [] [
   .perform 5 (.call n%"PerformAMicrotaskCheckpoint" []),
   .return_ 6 unused]
 
+/-! ### The texts
+
+lean-web has the texts of far more than a page needs. This one has those that make its window, its document and its elements. What the others declare it doesn't know, so a script
+that asks for it stops: `SVGElement`, `WebAssembly`, `GPU`, `fetch`. -/
+
+/-- Whether a text has one of these algorithms. -/
+def hasOneOf (ids : List Name) (P : Notation.Program) : Bool := ids.any P.algs.contains
+
+/-- The programs of Infra, Web IDL, DOM, HTML, URL and Encoding, each found by an algorithm that it has, so that the version is lean-web's. -/
+def texts : List Notation.Program :=
+  Run.Interfaces.webs.filter (hasOneOf [n%"MapOf", n%"CreateAnInterfaceObject", n%"Dispatch", n%"PrepareToRunScript", n%"URLParser", n%"UTF8Encode"])
+
+/-- What these texts say that an agent has from the start: each is an operation that gives an Agent Record what it lacks of that. -/
+def ofAnAgent : List Name := Run.Interfaces.ofAnAgent.filter fun a => texts.any (·.algs.contains a)
+
 /-- `Dom.Open ( )`: the page before its script, with its window, its document and the tree in it. It returns its realm. -/
-def openAlg : Alg := operation n%"Dom.Open" [] [
-  .perform 1 (.call n%"a new agent" [agentRecord]),
-  .perform 2 (.call n%"a new similar-origin window agent" [agentRecord]),
+def openAlg : Alg := operation n%"Dom.Open" [] <| (ofAnAgent.mapIdx fun i a => .perform (0x0100 + i) (.call a [agentRecord])) ++ [
   .let_ 3 n%"context" (.mustBeNormal (.call n%"Idl.NewRealm" [])),
   .let_ 4 n%"realm" (.field (v n%"context") n%"Realm"),
   .let_ 5 n%"document" (.field (.field (v n%"realm") n%"GlobalObject") n%"associated Document"),
@@ -222,7 +241,7 @@ def visitAlg : Alg := operation n%"Dom.Visit" [n%"realm", n%"sourceText"] [
 /-! ## The program -/
 
 /-- What this page takes from lean-web's shell: what the texts here ask of those that nobody has written yet. -/
-def ofTheShell : List Name := [n%"Idl.NewRealm", n%"Idl.GiveADocument", n%"Idl.IsNotIsolated", n%"Idl.EventHandlerOf", n%"IsFullyActive", n%"TheBodyElement", n%"ImpliedDocument",
+def ofTheShell : List Name := [n%"Idl.NewRealm", n%"Idl.GiveADocument", n%"Idl.GiveANavigable", n%"a new policy container", n%"Idl.IsNotIsolated", n%"Idl.EventHandlerOf", n%"IsFullyActive", n%"TheBodyElement", n%"ImpliedDocument",
   n%"get Window.document", n%"initial Window of the shell", n%"TheSettingsObjectsOf", n%"NotifyAboutRejectedPromises", n%"TryToUpgradeAnElement", n%"IsAValidCustomElementName",
   n%"LookUpACustomElementRegistry", n%"LookUpACustomElementDefinition", n%"SetAnEventHandlerIDLAttribute", n%"TheValueOfAnEventHandlerIDLAttribute", n%"IsUrlPotentiallyTrustworthy",
   n%"RelativeHighResolutionCoarseTime", n%"CurrentHighResolutionTime", n%"GetTrustedTypeCompliantAttributeValue",
@@ -233,6 +252,8 @@ def page : Notation.Program where
   algs := .ofEntries ((Run.Interfaces.shell.algs.toList.filter fun (id, _) => ofTheShell.contains id) ++
     [openAlg, visitAlg, click, runTheScript, makeTheTree, guardAll, isInTheChain, getOwnProperty, ownPropertyKeys, getOwnPropertyOfTheWindow, reportAnException, thrownText,
       itself n%"get Window.window", itself n%"get Window.self", itself n%"get Window.frames",
+      noBehaviorOfHTML n%"activation behavior of html", noBehaviorOfHTML n%"legacy-pre-activation behavior of html",
+      noBehaviorOfHTML n%"legacy-canceled-activation behavior of html",
       makesAnEvent n%"new UIEvent", makesAnEvent n%"new MouseEvent", makesAnEvent n%"new PointerEvent", Page.dontKnow,
       operation n%"Idl.TheGlobal" [] [.return_ 1 (str u%"Window")], Host.Test.atomic n%"Dom.TheElementThatIsClicked" [], Host.Test.atomic n%"KeepTheDocument" [n%"document"],
       Host.Test.atomic n%"LogAnError" [n%"kind", n%"thrown", n%"string"]].map fun a => (a.id, a))
@@ -247,18 +268,6 @@ idl_fragment clicks :=
   "dictionary UIEventInit : EventInit { };"
   "dictionary MouseEventInit : UIEventInit { };"
   "dictionary PointerEventInit : MouseEventInit { };"
-
-/-! ### The texts
-
-lean-web has the texts of far more than a page needs. This one has those that make its window, its document and its elements. What the others declare it doesn't know, so a script
-that asks for it stops: `SVGElement`, `WebAssembly`, `GPU`, `fetch`. -/
-
-/-- Whether a text has one of these algorithms. -/
-def hasOneOf (ids : List Name) (P : Notation.Program) : Bool := ids.any P.algs.contains
-
-/-- The programs of Infra, Web IDL, DOM, HTML, URL and Encoding, each found by an algorithm that it has, so that the version is lean-web's. -/
-def texts : List Notation.Program :=
-  Run.Interfaces.webs.filter (hasOneOf [n%"MapOf", n%"CreateAnInterfaceObject", n%"Dispatch", n%"PrepareToRunScript", n%"URLParser", n%"UTF8Encode"])
 
 /-- Whether some definitions have one of these interfaces. -/
 def declaresOneOf (names : List String) (all : List Web.Idl.Definition) : Bool :=
