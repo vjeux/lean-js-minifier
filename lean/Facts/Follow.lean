@@ -69,6 +69,71 @@ theorem Filling.Knows.of_unknown {F G : Filling M.toSorts} {K : Knowledge M.toSo
 
 end
 
+/-! ## Where a run waits -/
+
+section
+variable {M : Model} {K : Knowledge M.toSorts} {H : HostOps M} (alg : AlgId) (pc : Nat) (L : Locals M) (dst : Nat) (fs : List (Frame M.toSorts)) (cx : List Ref) (ag : Ref) (h : H.State) (k : Nat)
+  (p : Notation.StepPath)
+
+theorem returnValue_goes_on {C : Prop} {v : Value M} {σ : M.Store} {x : Config M H} {f : H.Choice → Option (Config M H)} (hn : returnValue dst fs cx ag h k v σ = .needs x f) : C := by
+  unfold returnValue at hn; split at hn <;> cases hn
+
+theorem exec_needs {P : Machine.Program} {σ : M.Store} {i : Instr} {x : Config M H} {f : H.Choice → Option (Config M H)}
+    (hn : K.exec alg pc L dst fs cx ag (k + 1) p H h ⟨P, fs, cx, ag⟩ σ i = .needs x f) : x = ⟨.alg alg pc L dst :: fs, cx, ag, σ, h, k⟩ := by
+  cases i with
+  | call d g args =>
+    simp only [Knowledge.exec] at hn
+    unfold Knowledge.callWith at hn
+    split at hn
+    · split at hn
+      · unfold refused at hn; split at hn <;> cases hn
+      · split at hn
+        · unfold Knowledge.enter at hn
+          split at hn
+          · split at hn
+            · unfold started at hn; split at hn <;> cases hn
+            · cases hn
+          · unfold answered at hn
+            split at hn
+            · cases hn
+            · split at hn
+              · unfold started at hn; split at hn <;> cases hn
+              · cases hn
+              · cases hn
+            · cases hn; rfl
+            · cases hn
+          · cases hn
+        · cases hn
+    · cases hn
+  | eval => simp only [Knowledge.exec] at hn; unfold putIn at hn; split at hn <;> cases hn
+  | setField => simp only [Knowledge.exec] at hn; unfold putInField at hn; (repeat' split at hn) <;> cases hn
+  | setElem => simp only [Knowledge.exec] at hn; unfold putInList at hn; (repeat' split at hn) <;> cases hn
+  | act => simp only [Knowledge.exec] at hn; unfold Knowledge.actOn acted at hn; (repeat' split at hn) <;> cases hn
+  | ret => simp only [Knowledge.exec] at hn; unfold returned at hn; split at hn <;> first | exact returnValue_goes_on _ _ _ _ _ _ hn | cases hn
+  | returnIfAbrupt => simp only [Knowledge.exec] at hn; unfold unwrapped at hn; (repeat' split at hn) <;> first | exact returnValue_goes_on _ _ _ _ _ _ hn | cases hn
+  | mustBeNormal => simp only [Knowledge.exec] at hn; unfold normalOnly at hn; (repeat' split at hn) <;> cases hn
+  | branch => simp only [Knowledge.exec] at hn; unfold branchOn at hn; (repeat' split at hn) <;> cases hn
+  | next => simp only [Knowledge.exec] at hn; unfold nextOf at hn; (repeat' split at hn) <;> cases hn
+  | nextSuch => simp only [Knowledge.exec] at hn; unfold nextFound at hn; (repeat' split at hn) <;> cases hn
+  | first => simp only [Knowledge.exec] at hn; unfold firstFound at hn; (repeat' split at hn) <;> cases hn
+  | search => simp only [Knowledge.exec] at hn; unfold searched at hn; (repeat' split at hn) <;> cases hn
+  | assert => simp only [Knowledge.exec] at hn; unfold assertThat at hn; (repeat' split at hn) <;> cases hn
+  | jump | loop | resume | suspend | unsupported => cases hn
+
+/-- A run that waits waits where it is. -/
+theorem needs_same {P : Machine.Program} {c x : Config M H} {f : H.Choice → Option (Config M H)} (hn : K.step P H c = .needs x f) : x = c := by
+  obtain ⟨fs, cx, ag, σ, h, k⟩ := c
+  unfold Knowledge.step at hn
+  split at hn
+  · next e =>
+    cases e
+    split at hn
+    · exact exec_needs _ _ _ _ _ _ _ _ _ _ hn
+    · cases hn
+  · cases hn
+
+end
+
 namespace Exact
 
 open EcmaEngine
@@ -85,12 +150,12 @@ theorem context_agree {K : Knowledge sorts} {n : Nat} {F G : Filling sorts} (h :
     cx.map F.addr = cx.map G.addr :=
   List.map_congr_left fun r hm => h.addr r (by simpa only [Nat.blt_eq] using List.all_eq_true.1 hc r hm)
 
-variable {P : Machine.Program} {to : H'.Choice → H.Choice → Prop} {K : Knowledge sorts} {ss : List (Summary (withAnswers p answers))}
+variable {P : Machine.Program} {to : Filling sorts → H.State → H'.State → H'.Choice → H.Choice → Prop} {K : Knowledge sorts} {ss : List (Summary (withAnswers p answers))}
   {host : Nat → H.State → Bool} {HR : Filling sorts → Nat → Nat → H.State → H'.State → Prop}
 
 /-- What is said of the hosts' states under one filling is so under another one that says the same of what they keep. -/
 def HostAgrees (K : Knowledge sorts) (host : Nat → H.State → Bool) (HR : Filling sorts → Nat → Nat → H.State → H'.State → Prop) : Prop :=
-  ∀ {F G : Filling sorts} {n k k' : Nat} {s : H.State} {t : H'.State}, Agree K n F G → F.unknown = G.unknown → host n s = true → HR F k k' s t → HR G k k' s t
+  ∀ {F G : Filling sorts} {n k k' : Nat} {s : H.State} {t : H'.State}, Agree K n F G → host n s = true → HR F k k' s t → HR G k k' s t
 
 /-- spec 025 FR5: where a call has a summary, the steps of the program come to what it says. They can leave Lists behind, so the cells that are made later are elsewhere. -/
 theorem call_goes [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : ∀ F, Lasts (HR F)) (ht : HostAgrees K host HR)
@@ -142,7 +207,7 @@ theorem call_goes [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : 
       ⟨congrArg (fun L => Frame.alg alg (pc + 1) L dst :: fs.map F.frame) (F.setLocal_locals L d v), rfl, rfl, trivial, by rw [← Nat.add_assoc]; exact hk _ j hh⟩
     obtain ⟨⟨⟨⟨_, hf⟩, hc⟩, ha⟩, hhost⟩ := hw'
     exact ⟨here.frames.trans (hA.frames hf), here.context.trans (context_agree hA hc), here.agent.trans (hA.addr _ (by simpa only [Nat.blt_eq] using ha)), hR₂,
-      ht hA hG.symm hhost here.host⟩
+      ht hA hhost here.host⟩
 
 /-! ## The run -/
 
@@ -161,7 +226,7 @@ def follow (K : Knowledge sorts) (ss : List (Summary (withAnswers p answers))) (
 
 theorem follow_sound [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : ∀ F, Lasts (HR F)) (ht : HostAgrees K host HR)
     (hK : Knowledge.Closed (M := withAnswers p answers) K)
-    (hH : ∀ F : Filling sorts, Filling.Knows (M := withAnswers p answers) F K → HostGoes H H' to F (Filled F) (HR F)) :
+    (hH : ∀ F : Filling sorts, Filling.Knows (M := withAnswers p answers) F K → HostGoes H H' (to F) F (Filled F) (HR F)) :
     ∀ {n : Nat} {F : Filling sorts} {c w : Config (withAnswers p answers) H} {d : Config (withAnswers p answers) H'}, follow K ss P H host n c = some w →
       Filling.Knows (M := withAnswers p answers) F K → Under (M := withAnswers p answers) F (Filled F) (HR F) c d →
       ∃ w' G, Comes P H' d w' ∧ G.unknown = F.unknown ∧ Filling.Knows (M := withAnswers p answers) G K ∧
@@ -187,14 +252,15 @@ theorem follow_sound [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk
       · cases h
 
 /-- What waits for a choice waits there with any values in the place of the unknowns, too, and goes on alike with each choice. -/
-theorem waits_under [AnswersFilled answers] {F : Filling sorts} (hF : Filling.Knows (M := withAnswers p answers) F K) (hH : HostGoes H H' to F (Filled F) (HR F))
+theorem waits_under [AnswersFilled answers] {F : Filling sorts} (hF : Filling.Knows (M := withAnswers p answers) F K) (hH : HostGoes H H' (to F) F (Filled F) (HR F))
     (hk : Lasts (HR F))
     {w x : Config (withAnswers p answers) H} {w' : Config (withAnswers p answers) H'} {f : H.Choice → Option (Config (withAnswers p answers) H)}
     (hn : K.step P H w = .needs x f) (hu : Under (M := withAnswers p answers) F (Filled F) (HR F) w w') :
-    ∃ f', step P H' w' = .needs w' f' ∧ ∀ ch y, to ch y → (f y = none ∧ f' ch = none) ∨
+    ∃ f', step P H' w' = .needs w' f' ∧ ∀ ch y, to F w.host w'.host ch y → (f y = none ∧ f' ch = none) ∨
       ∃ c d, f y = some c ∧ f' ch = some d ∧ Under (M := withAnswers p answers) F (Filled F) (HR F) c d := by
   obtain ⟨y, f', hd, hc⟩ := (step_goes P (fills p answers F) hF hH hk hu).needs _ _ hn
   obtain rfl := needs_config hd
+  obtain rfl := needs_same hn
   exact ⟨f', hd, hc⟩
 
 end Exact

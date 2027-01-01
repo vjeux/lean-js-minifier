@@ -26,13 +26,13 @@ structure Under {H H' : HostOps M} (F : Filling M.toSorts) (R : M.Store → M.St
   store : R c.store d.store
   host : HR c.steps d.steps c.host d.host
 
-/-- When `x` goes on, ends or asks for a choice, `y` does so alike. `to` says of a choice of the real host which one of the other host stands for it. That can depend on the filling:
-a text that somebody types is a choice of the real host, and here an unknown, so a filling says something of the choices of this text alone. -/
-structure Goes {H H' : HostOps M} (to : H'.Choice → H.Choice → Prop) (F : Filling M.toSorts) (R : M.Store → M.Store → Prop) (HR : Nat → Nat → H.State → H'.State → Prop)
+/-- When `x` goes on, ends or asks for a choice, `y` does so alike. `to` says of a choice of the real host which one of the other host stands for it. That can depend on what
+both hosts keep, which says what can happen now, and on the filling: a text that somebody types is a choice of the real host, and here an unknown. -/
+structure Goes {H H' : HostOps M} (to : H.State → H'.State → H'.Choice → H.Choice → Prop) (F : Filling M.toSorts) (R : M.Store → M.Store → Prop) (HR : Nat → Nat → H.State → H'.State → Prop)
     (x : StepResult M H) (y : StepResult M H') : Prop where
   next : ∀ c, x = .next c → ∃ d, y = .next d ∧ Under F R HR c d
   needs : ∀ c f, x = .needs c f → ∃ d g, y = .needs d g ∧
-    ∀ ch x, to ch x → (f x = none ∧ g ch = none) ∨ ∃ c' d', f x = some c' ∧ g ch = some d' ∧ Under F R HR c' d'
+    ∀ ch x, to c.host d.host ch x → (f x = none ∧ g ch = none) ∨ ∃ c' d', f x = some c' ∧ g ch = some d' ∧ Under F R HR c' d'
   done : ∀ v c, x = .done v c → ∃ d, y = .done (F.val v) d ∧ Under F R HR c d
 
 /-- What an operation of the one host answers, and what that of the real one does. -/
@@ -47,9 +47,9 @@ inductive AnswersAlike {State State' Choice Choice' : Type} (to : Choice' → Ch
   | stop {why : Stop} {y : HostAnswer M State' Choice'} : AnswersAlike to F R HR (.stop why) y
 
 /-- The operations of the one host do what those of the real one do. They are asked at the next step of each run. -/
-def HostGoes (H H' : HostOps M) (to : H'.Choice → H.Choice → Prop) (F : Filling M.toSorts) (R : M.Store → M.Store → Prop) (HR : Nat → Nat → H.State → H'.State → Prop) : Prop :=
+def HostGoes (H H' : HostOps M) (to : H.State → H'.State → H'.Choice → H.Choice → Prop) (F : Filling M.toSorts) (R : M.Store → M.Store → Prop) (HR : Nat → Nat → H.State → H'.State → Prop) : Prop :=
   ∀ {a : AlgId} {args : List (Value M)} {σ τ : M.Store} {s : H.State} {t : H'.State} (k k' : Nat), R σ τ → HR k k' s t →
-    AnswersAlike to F R (HR (k + 1) (k' + 1)) (H.op a args (k + 1) σ s) (H'.op a (args.map F.val) (k' + 1) τ t)
+    AnswersAlike (to s t) F R (HR (k + 1) (k' + 1)) (H.op a args (k + 1) σ s) (H'.op a (args.map F.val) (k' + 1) τ t)
 
 /-- The relation of the hosts goes on with the steps, however many the real run takes. -/
 def Lasts {S S' : Type} (HR : Nat → Nat → S → S' → Prop) : Prop := ∀ {k k' s t} (j : Nat), HR k k' s t → HR (k + 1) (k' + 1 + j) s t
@@ -173,7 +173,7 @@ def Knowledge.step (K : Knowledge M.toSorts) (P : Machine.Program) (H : HostOps 
 /-! ## Each instruction goes on alike -/
 
 section
-variable {H H' : HostOps M} {to : H'.Choice → H.Choice → Prop} {HR : Nat → Nat → H.State → H'.State → Prop} {h : H.State} {h' : H'.State}
+variable {H H' : HostOps M} {to : H.State → H'.State → H'.Choice → H.Choice → Prop} {HR : Nat → Nat → H.State → H'.State → Prop} {h : H.State} {h' : H'.State}
 
 theorem next_goes {c : Config M H} {d : Config M H'} (hu : Under F R HR c d) : Goes to F R HR (.next c) (.next d) where
   next _ hc := by cases hc; exact ⟨d, rfl, hu⟩
@@ -536,7 +536,7 @@ theorem refused_goes (hh : HR k k' h h') (which : Name) (d : Nat) {x y : Res M (
   | ok hR => exact goOnWith_goes alg pc L dst fs cx ag k k' hR hh d (thrownAt which _)
 
 theorem answered_goes (hs : Fills M F R) {P : Machine.Program} (d : Nat) (σ₀ τ₀ : M.Store) (h₀ : H.State) (h₀' : H'.State) {x : HostAnswer M H.State H.Choice}
-    {y : HostAnswer M H'.State H'.Choice} (hx : AnswersAlike to F R (HR k k') x y) :
+    {y : HostAnswer M H'.State H'.Choice} (hx : AnswersAlike (to h₀ h₀') F R (HR k k') x y) :
     Goes to F R HR (answered alg pc L dst fs cx ag k p P d σ₀ h₀ x)
       (answered alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) k' p P d τ₀ h₀' y) := by
   cases hx with
@@ -552,7 +552,7 @@ theorem answered_goes (hs : Fills M F R) {P : Machine.Program} (d : Nat) (σ₀ 
   | @choose f g hc =>
     refine .mk (fun _ h => by cases h) (fun c q h => ?_) (fun _ _ h => by cases h)
     simp only [answered, StepResult.needs.injEq] at h
-    obtain ⟨-, rfl⟩ := h
+    obtain ⟨rfl, rfl⟩ := h
     refine ⟨_, _, rfl, fun ch x hx => ?_⟩
     rcases hc ch x hx with ⟨h₁, h₂⟩ | ⟨v, σ, τ, s, t, h₁, h₂, hR, hh⟩
     · exact .inl ⟨by simp only [h₁], by simp only [h₂]⟩
@@ -637,7 +637,7 @@ end
 /-! ## The step of the machine -/
 
 section
-variable {H H' : HostOps M} {to : H'.Choice → H.Choice → Prop} {HR : Nat → Nat → H.State → H'.State → Prop}
+variable {H H' : HostOps M} {to : H.State → H'.State → H'.Choice → H.Choice → Prop} {HR : Nat → Nat → H.State → H'.State → Prop}
 
 /-- A stop is no going on, so what a program sees of a limit changes nothing here. -/
 theorem Goes.seen {P : Machine.Program} {n : Nat} {x : StepResult M H} {y : StepResult M H'} (hg : Goes to F R HR x y) : Goes to F R HR x (seenByProgram P n y) where
