@@ -16,7 +16,7 @@ Sizes in bytes of the programs in `tests/samples`:
 
 - `shop.js`, 1,309: here 53, Terser 723, esbuild 740, UglifyJS 745. Closure Compiler doesn't read its private field.
 - `shop-without-private.js`, 1,284: here 53, Closure Compiler (advanced) 514, UglifyJS 691, Terser 696, esbuild 713.
-- `list.js`, 1,409: **Closure Compiler (advanced) 485**, here 531, UglifyJS 595, Terser 644, esbuild 667.
+- `list.js`, 1,409: here 375, Closure Compiler (advanced) 485, UglifyJS 595, Terser 644, esbuild 667.
 
 The 53 bytes are what the program prints: it has no input, so its answers are known. That can't be done for a program that has one.
 
@@ -28,10 +28,10 @@ It works like a proof by induction. A page that waits for its visitor is in some
 
 The states of a counter never come back: its count is another one after each click. So a state can have unknowns in it, and "the count is some number" is one state. One click from there is run with the number unknown. Both scripts have to show the same text of it, and to come to the same state again, with the count plus 1. Then that is so for every number.
 
-- `tests/click/toggle.js`, a switch that is on or off, 353 bytes: **Terser and UglifyJS 138**, here 144, Closure Compiler (advanced) 144, esbuild 149.
-- `tests/click/counter.js`, a button that counts its clicks, 355 bytes: **Terser, UglifyJS and Closure Compiler (advanced) 146**, here 150, esbuild 158.
+- `tests/click/toggle.js`, a switch that is on or off, 353 bytes: here 126, Terser and UglifyJS 138, Closure Compiler (advanced) 144, esbuild 149.
+- `tests/click/counter.js`, a button that counts its clicks, 355 bytes: here 133, Terser, UglifyJS and Closure Compiler (advanced) 146, esbuild 158.
 
-The check says yes to the outputs of all four other minifiers, too. What is missing here are only ways to write the same shorter, such as `e+=1` for `e=e+1`.
+The check says yes to the outputs of all four other minifiers, too.
 
 The page is written by hand and knows `document.getElementById("button")`, `addEventListener("click", …)` and `textContent = …`. `lake exe minify-check click tests/click/counter.js tests/click/counter/*.js` compares the counter with a script that is the same and with five that are not, one of which shows its difference after 9007199254740991 clicks. `tests/click/toggle` has the same for the switch.
 
