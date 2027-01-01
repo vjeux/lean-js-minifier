@@ -225,11 +225,11 @@ deriving Repr, DecidableEq
 
 def Known.at (k : Known) : Nat := k.ctorIdx
 
-/-- What a part of a script was each time. -/
+/-- What a part of a script was each time: the different values that it had, where they are four at most and no objects. -/
 inductive Seen where
   | never
-  | always (v : Value)
-  | changing
+  | few (vs : Array Value)
+  | many
 deriving Inhabited
 
 inductive Status where
@@ -276,6 +276,9 @@ structure State (σ : Type) where
   jobs : ST.Ref σ (Array (M σ Unit))
   promises : ST.Ref σ (Array (PromiseState σ))
   generators : ST.Ref σ (Array (Phase × (Resume → M σ Pause)))
+  /-- The variables that no declaration makes, but an assignment, and those of them that somebody asked for before that. Their values are in the first frame. -/
+  loose : ST.Ref σ (Array String)
+  early : ST.Ref σ (Array String)
   /-- What has to be shown, when that is known. A run that shows something else stops at once. -/
   want : Option (Array String)
   /-- The values of the parts that are looked at, by their numbers. -/

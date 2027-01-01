@@ -1,4 +1,4 @@
-import Minify.Run.BuiltIns
+import Minify.Run.Page
 import Minify.Search.Names
 import Minify.Search.Quick.Bytes
 import Minify.Search.Quick.Dates
@@ -16,6 +16,9 @@ namespace Minify.Search.Quick
 def natives : Array Native := (arrayMethods ++ stringMethods ++ numberMethods ++ mathMethods ++ objectMethods ++ functionMethods ++ collectionMethods "Map" true false ++
   collectionMethods "Set" false false ++ collectionMethods "WeakMap" true true ++ collectionMethods "WeakSet" false true ++ promiseMethods ++ otherMethods ++
   regexpMethods ++ dateMethods ++ byteMethods).toArray
+
+/-- Names that the global object of a browser has, or inherits. What it does to give one of them a value depends on the browser. -/
+def namesOfThePage : NameSet := .ofList ((_root_.Minify.Page.windowNames ++ _root_.Minify.Page.inheritedNames).map fun x => Facts.Source.toText x.units)
 
 /-- The prototypes by their names, in the order of `Known`. -/
 def knownNames : List (String × Option Known) := [
