@@ -37,7 +37,8 @@ theorem has_steps_of {P : Machine.Program} (h : partsOf P = partsOf Es2026) : Ha
   exact ⟨⟨fun a ha => plain (.inl ha), fun a ha => plain (.inr (.inl ha)), names, fun a ha => plain (.inr (.inr (.inl ha))), early⟩, fun a ha => plain (.inr (.inr (.inr (.inr ha))))⟩
 
 /-- The parts of the page's program, if it can be linked, whatever parses its scripts. -/
-def linkedParts (es : Notation.Program) (parser : ParserOps) := (Run.Test262.withHost (es.leave Page.ofTheVisitor) parser host).toOption.map partsOf
+def linkedParts (es : Notation.Program) (parser : ParserOps) :=
+  (Run.Test262.withHost (BuiltIns.asFarAsKnown (es.leave Page.ofTheVisitor)) parser host).toOption.map partsOf
 
 theorem linked (parser : ParserOps) : linkedParts Ecma.Gen.Es2026.AnnexB.program parser = some (partsOf Es2026) := by kernel_computes
 

@@ -28,19 +28,12 @@ def no : Expr := .lit (.bool false)
 The IDL of the texts declares far more than they have steps for here. A member without steps is there, and the run stops where a script uses it: `setTimeout`, `alert`,
 `document.cookie`. What is left are the members that no text here declares, and the steps that answer without knowing. -/
 
-/-- “Is there a property with this key on the object or on what it inherits from?”, without running any internal method. -/
-def isInTheChain : Alg := operation n%"Dom.IsInTheChain" [n%"O", n%"P"] [
-  .while_ 1 (.not (.is (v n%"O") null)) [
-    .if_ 0x0101 (.pred .hasOwnProperty [v n%"O", v n%"P"]) [.return_ 0x010101 yes] [],
-    .set 0x0102 (v n%"O") (.field (v n%"O") n%"Prototype")],
-  .return_ 2 no]
-
 /-- [[GetOwnProperty]] of an object that the IDL makes for an interface or a namespace: a property that is neither there nor above is one that a browser may have. Every lookup
 comes by here: [[Get]], [[Set]], [[HasProperty]], [[DefineOwnProperty]] and [[Delete]] all begin with it. What a Symbol would name, the texts say. -/
 def getOwnProperty : Alg :=
   { operation n%"Dom.GetOwnProperty" [n%"O", n%"P"] [
       .let_ 1 n%"own" (.call n%"OrdinaryGetOwnProperty" [v n%"O", v n%"P"]),
-      .if_ 2 (.and [.is (v n%"own") undef, .isA (v n%"P") .string, .is (.call n%"Dom.IsInTheChain" [.field (v n%"O") n%"Prototype", v n%"P"]) no]) [Page.stop 0x0201] [],
+      .if_ 2 (.and [.is (v n%"own") undef, .isA (v n%"P") .string, .is (.call n%"BuiltIns.IsInTheChain" [.field (v n%"O") n%"Prototype", v n%"P"]) no]) [Page.stop 0x0201] [],
       .return_ 3 (v n%"own")] with completion := true }
 
 /-- [[OwnPropertyKeys]] of such an object, and of the window: a browser may have more of them. -/
@@ -96,13 +89,18 @@ def getOwnPropertyOfTheWindow : Alg :=
       .if_ 2 (.and [.is (v n%"own") undef, Page.isOneOf n%"P" (Page.windowNames ++ otherNames)]) [Page.stop 0x0201] [],
       .return_ 3 (v n%"own")] with completion := true }
 
-def setMethod (p : StepPath) (o : Expr) (method : Name) (a : Alg) : Notation.Step := .act p .setInternalMethod [o, .lit (.field method), .lit (.algorithm a.id)]
+/-- [[Set]] of the window. By a name that nothing above it has here, the assignment makes a property of the window itself, without a question to the guards above. In a browser an element
+can have that name: such a property can be written, so the value goes to the window all the same. Who reads the name before asks the guards. -/
+def setOfTheWindow : Alg := BuiltIns.completing n%"Dom.SetOfTheWindow" [n%"O", n%"P", n%"V", n%"Receiver"] [
+  .let_ 1 n%"own" (.returnIfAbrupt (.call n%"Dom.GetOwnPropertyOfTheWindow" [v n%"O", v n%"P"])),
+  .if_ 2 (.and [.is (v n%"own") undef, .is (v n%"Receiver") (v n%"O"), .isA (v n%"P") .string,
+      .is (.call n%"BuiltIns.IsInTheChain" [.field (v n%"O") n%"Prototype", v n%"P"]) no]) [
+    .return_ 0x0201 (.returnIfAbrupt (.call n%"CreateDataProperty" [v n%"O", v n%"P", v n%"V"]))] [],
+  .return_ 3 (.returnIfAbrupt (.call n%"OrdinarySetWithOwnDescriptor" [v n%"O", v n%"P", v n%"V", v n%"Receiver", v n%"own"]))]
 
-def guardObject (p : StepPath) (o : Expr) : List Notation.Step :=
-  [setMethod (p * 256 + 1) o n%"GetOwnProperty" getOwnProperty, setMethod (p * 256 + 2) o n%"OwnPropertyKeys" ownPropertyKeys]
+def guardObject (p : StepPath) (o : Expr) : List Notation.Step := BuiltIns.setMethods p o [(n%"GetOwnProperty", getOwnProperty), (n%"OwnPropertyKeys", ownPropertyKeys)]
 
-/-- `Dom.Guard ( _realm_ )`: what the IDL has made for its interfaces and namespaces stops where a script asks it for more, and so do the prototypes of errors, whose messages and
-stacks are the engines' (`Page.errorMethods`). -/
+/-- `Dom.Guard ( _realm_ )`: what the IDL has made for its interfaces and namespaces stops where a script asks it for more, and so do the built-in objects (`BuiltIns`). -/
 def guardAll : Alg := operation n%"Dom.Guard" [n%"realm"] ([
   .let_ 1 n%"global" (.field (v n%"realm") n%"GlobalObject"),
   .forEach 2 n%"objects" (.field (v n%"realm") n%"initial objects") [
@@ -110,10 +108,9 @@ def guardAll : Alg := operation n%"Dom.Guard" [n%"realm"] ([
     .if_ 0x0202 (.hasField (v n%"objects") n%"interface prototype object") (guardObject 0x0202 (.field (v n%"objects") n%"interface prototype object")) []],
   .forEach 3 n%"namespace" (.prim .listConcat [.call n%"NamespacesExposedIn" [v n%"realm"], .call n%"CallbackInterfacesWithConstants" [v n%"realm"]]) ([
     .let_ 0x0301 n%"object" (.mustBeNormal (.call n%"Get" [v n%"global", .field (v n%"namespace") n%"identifier"]))] ++ guardObject 0x0302 (v n%"object")),
-  setMethod 4 (v n%"global") n%"GetOwnProperty" getOwnPropertyOfTheWindow,
-  setMethod 5 (v n%"global") n%"OwnPropertyKeys" ownPropertyKeys] ++
-  (Page.errorPrototypes.mapIdx fun i e => Page.setMethods (0x0600 + i) (.field (.field (v n%"realm") n%"Intrinsics") e) Page.errorMethods).flatten ++ [
-  .return_ 7 unused])
+  .perform 4 (.call n%"BuiltIns.Guard" [v n%"realm"])] ++
+  BuiltIns.setMethods 5 (v n%"global") [(n%"GetOwnProperty", getOwnPropertyOfTheWindow), (n%"OwnPropertyKeys", ownPropertyKeys), (n%"Set", setOfTheWindow)] ++ [
+  .return_ 6 unused])
 
 /-- Steps that answer here although they can't know: what depends on where the page is, and when, and the words of an engine. They are left out, so a run stops there. -/
 def unknowable : List Name := Page.ofTheVisitor ++ [n%"get Document.URL", n%"get Document.documentURI", n%"get Node.baseURI", n%"get Document.characterSet",
@@ -131,7 +128,7 @@ def before (steps : List Notation.Step) (a : Alg) : Alg := match a.body with
 
 /-- The texts' program, as far as this page knows what it says. -/
 def asFarAsKnown (P : Notation.Program) : Notation.Program :=
-  let P := P.leave unknowable
+  let P := BuiltIns.asFarAsKnown (P.leave unknowable)
   { P with algs := P.algs.modify (before [.if_ 0 otherEvents [Page.stop 0x0100] []]) n%"AddAnEventListener" }
 
 /-! ## What the texts leave to the page -/
@@ -186,8 +183,7 @@ def runTheScript : Alg := operation n%"Dom.RunTheScript" [n%"realm", n%"sourceTe
   .let_ 2 n%"settings" (.field (v n%"realm") n%"HostDefined"),
   .perform 3 (.call n%"PrepareToRunScript" [v n%"settings"]),
   .let_ 4 n%"script" (.call n%"ParseScript" [v n%"sourceText", v n%"realm", undef]),
-  .if_ 5 (.isA (v n%"script") (.kind .list)) [
-    .perform 0x0501 (.call n%"ReportAnException" [.prim .first [v n%"script"], .field (v n%"realm") n%"GlobalObject"])] [
+  .if_ 5 (.isA (v n%"script") (.kind .list)) [Page.stop 0x0501] [
     .let_ 0x0502 n%"result" (.call n%"Completion" [.call n%"ScriptEvaluation" [v n%"script"]]),
     .if_ 0x0503 (.isA (v n%"result") (.completion .abrupt .any)) [
       .perform 0x050301 (.call n%"ReportAnException" [.field (v n%"result") n%"Value", .field (v n%"realm") n%"GlobalObject"])] []],
@@ -250,13 +246,13 @@ def ofTheShell : List Name := [n%"Idl.NewRealm", n%"Idl.GiveADocument", n%"Idl.G
 
 def page : Notation.Program where
   algs := .ofEntries ((Run.Interfaces.shell.algs.toList.filter fun (id, _) => ofTheShell.contains id) ++
-    [openAlg, visitAlg, click, runTheScript, makeTheTree, guardAll, isInTheChain, getOwnProperty, ownPropertyKeys, getOwnPropertyOfTheWindow, reportAnException, thrownText,
+    (BuiltIns.algs ++ [openAlg, visitAlg, click, runTheScript, makeTheTree, guardAll, getOwnProperty, ownPropertyKeys, getOwnPropertyOfTheWindow, setOfTheWindow, reportAnException, thrownText,
       itself n%"get Window.window", itself n%"get Window.self", itself n%"get Window.frames",
       noBehaviorOfHTML n%"activation behavior of html", noBehaviorOfHTML n%"legacy-pre-activation behavior of html",
       noBehaviorOfHTML n%"legacy-canceled-activation behavior of html",
       makesAnEvent n%"new UIEvent", makesAnEvent n%"new MouseEvent", makesAnEvent n%"new PointerEvent", Page.dontKnow,
       operation n%"Idl.TheGlobal" [] [.return_ 1 (str u%"Window")], Host.Test.atomic n%"Dom.TheElementThatIsClicked" [], Host.Test.atomic n%"KeepTheDocument" [n%"document"],
-      Host.Test.atomic n%"LogAnError" [n%"kind", n%"thrown", n%"string"]].map fun a => (a.id, a))
+      Host.Test.atomic n%"LogAnError" [n%"kind", n%"thrown", n%"string"]]).map fun a => (a.id, a))
   fills := [Run.Interfaces.requiresGlobalObject, Run.Interfaces.requiresGlobalThis, Run.Interfaces.createGlobalObject, defineGlobalProperties]
 
 /-- A click is a `PointerEvent` (UI Events §3.4). What that has beside an `Event` is not declared here, so a script that asks for it stops, and so does one that makes such an event

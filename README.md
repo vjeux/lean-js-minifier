@@ -24,7 +24,7 @@ The sizes of the programs in `tests/samples` and `tests/shapes`, in bytes. "Prin
 | `life.js`, a cellular automaton | 1,160 | 225, printed | 464, UglifyJS |
 | `list.js`, merge sort on a linked list | 1,408 | 307 | 485, Closure Compiler |
 | `machine.js`, an assembler and its machine | 5,397 | 392, printed | 3,477, esbuild |
-| `markup.js`, a converter for a small markup language | 4,857 | 4,857, as it is | 2,570, Closure Compiler |
+| `markup.js`, a converter for a small markup language | 4,857 | 482, printed | 2,570, Closure Compiler |
 | `matrix.js`, loops and callbacks | 1,334 | 319 | 466, UglifyJS |
 | `paths.js`, Maps and Sets | 1,647 | 214, printed | 765, Closure Compiler |
 | `primes.js`, a sieve | 786 | 192 | 257, Closure Compiler |
@@ -36,7 +36,7 @@ The sizes of the programs in `tests/samples` and `tests/shapes`, in bytes. "Prin
 | `tree.js`, constructors and prototypes | 1,465 | 192, printed | 694, Closure Compiler |
 | `words.js`, counting and sorting | 964 | 169, printed | 396, Closure Compiler |
 
-Ours is the shortest for all of them but `markup.js`. That one gives `globalThis` a new property, the machine stops there, and it comes out as it is.
+Ours is the shortest for all of them.
 
 The others are Terser 5.51.4, UglifyJS 3.19.3, esbuild 0.28.2 and Closure Compiler 20261216 (`ADVANCED`). Terser and UglifyJS count with the better one of two ways to call them, with and without `unsafe`. esbuild gets a function around the script, which isn't counted, as it shortens names only there. Closure Compiler doesn't read `shop.js` and `machine.js`, which have private fields.
 
@@ -91,12 +91,12 @@ The page is written by hand and knows `document.getElementById("button")`, `addE
 
 ## What it leaves alone, and what is still wrong
 
-The pages of the theorems aren't browsers. Where a script asks for something that a browser may have and the page doesn't know, the run stops, and the script comes out as it is. The theorem says so, too: two scripts that fail in the same way for lack of a `document` don't count as the same. That is so for a global that isn't there (`document`, `window`, `console`), a list of the globals, the message and the stack of an error that the standard throws, the time zone, the visitor's language, the clock, random numbers. `tests/browser` has scripts for these.
+The pages of the theorems aren't browsers. Where a script asks for something that a browser may have and the page doesn't know, the run stops, and the script comes out as it is. The theorem says so, too: two scripts that fail in the same way for lack of a `document` don't count as the same. That is so for a global that isn't there (`document`, `window`, `console`), a list of the globals, the message and the stack of an error that the standard throws, the time zone, the visitor's language, the clock, random numbers. The same goes for what an engine has beside the standard, which changes with its version: `Error.captureStackTrace`, `RegExp.$1`, a method or a syntax that comes with a later edition. `tests/browser` has scripts for these, and `lake exe minify-check browser tests/browser/*.js` says that the run of each stops.
 
 Still taken from lean-web's model of an engine, so a script that shows one of them can come out wrong:
 
 - how often, and in which order, `sort` calls its comparison;
-- properties that engines give built-in objects beyond the standard, such as `Error.captureStackTrace`.
+- single cases in which one engine doesn't do what ES2026 says, such as the order in which it converts a key and looks at a value. `lake exe minify-check engines` runs the 242 programs about such cases that lean-web has collected and that fit this page, and compares with what the real engines print. Of 726 answers 181 are those of the engine, 482 runs stop, and 63 say something else.
 
 ## What comes next
 

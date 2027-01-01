@@ -58,7 +58,7 @@ def dispatch : Alg := Host.Test.operation n%"Click.Dispatch" [n%"realm", n%"butt
 /-- An object of the page: what it doesn't have stops the run when it is asked for. -/
 def pageObject (p : StepPath) (x : Name) : List Notation.Step :=
   .let_ (p * 256 + 1) x (.call n%"OrdinaryObjectCreate" [.field (.field (v n%"realm") n%"Intrinsics") n%"Object.prototype"]) ::
-    Page.setMethods (p * 256 + 2) (v x) (Page.globalMethods.filter fun m => !Nat.beq m.1 n%"GetOwnProperty")
+    BuiltIns.setMethods (p * 256 + 2) (v x) (Page.globalMethods.filter fun m => !Nat.beq m.1 n%"GetOwnProperty" && !Nat.beq m.1 n%"Set")
 
 def function (behaviour : Alg) (name : Utf16) : Expr := Host.Test.newFunction behaviour name
 
@@ -85,12 +85,10 @@ def mainAlg : Alg := Host.Test.operation n%"Click.Main" [n%"sourceText"] ([
   .set 14 (kept n%"Button") (v n%"button"),
   .set 15 (kept n%"Listeners") (v n%"listeners"),
   .act 16 .removeContext [v n%"context"]] ++
-  Page.setMethods 17 (v n%"global") Page.globalMethods ++
-  (Page.errorPrototypes.mapIdx fun i e =>
-    Page.setMethods (0x1200 + i) (.field (.field (v n%"realm") n%"Intrinsics") e) Page.errorMethods).flatten ++ [
+  BuiltIns.setMethods 17 (v n%"global") Page.globalMethods ++ [
+  .perform 18 (.call n%"BuiltIns.Guard" [v n%"realm"]),
   .let_ 19 n%"result" (.call n%"TestHost.RunScript" [v n%"context", v n%"sourceText", undef]),
-  .if_ 20 (.isA (v n%"result") (.kind .list)) [
-    .perform 0x1401 (.call n%"HostReportError" [.prim .first [v n%"result"]])] [
+  .if_ 20 (.isA (v n%"result") (.kind .list)) [Page.stop 0x1401] [
     .if_ 0x1402 (.isA (v n%"result") (.completion .abrupt .any)) [
       .perform 0x140201 (.call n%"HostReportError" [.field (v n%"result") n%"Value"])] []],
   .perform 21 (.call n%"TestHost.RunTasks" []),
@@ -103,7 +101,7 @@ def host : Notation.Program :=
       ([mainAlg, dispatch, awaitClick, getElementById, addEventListener, setTextContent].map fun a => (a.id, a))) }
 
 def program (p : EcmaEngine.Profile) : Machine.Program :=
-  let es := (Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program).leave Page.ofTheVisitor
+  let es := BuiltIns.asFarAsKnown ((Run.Test262.inZones p.timeZones Ecma.Gen.Es2026.AnnexB.program).leave Page.ofTheVisitor)
   match Run.Test262.withHost es EcmaParse.Es2026.AnnexB.edition.ops host with
   | .ok P => P
   | .error _ => { parser := EcmaParse.Es2026.AnnexB.edition.ops }
