@@ -1,0 +1,1 @@
+clickCount=0;let b=document.getElementById("button"),s=()=>b.textContent=clickCount+(Object.getOwnPropertyDescriptor(globalThis,"clickCount").configurable?", can be deleted":", stays");b.addEventListener("click",()=>{clickCount++;s()});s()

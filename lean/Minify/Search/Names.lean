@@ -103,8 +103,11 @@ structure Env where
 
 def Env.find? (e : Env) (x : String) : Option String := e.seen.findSome? (·[x]?)
 
+/-- The name that a variable had in the text. -/
+def baseOf (x : String) : String := (((x.splitOn "%").headD x).dropEndWhile (· == '\'')).toString
+
 def unique (x : String) (isDeclared : Bool) : R String := do
-  let base := (((x.splitOn "%").headD x).dropEndWhile (· == '\'')).toString
+  let base := baseOf x
   let sign := if isDeclared || isLocal x then "'" else ""
   let taken := (← get).taken
   let mut y := base ++ sign
@@ -312,17 +315,22 @@ partial def reachOf (parents : Array Nat) (v : Variable) : List Nat := Id.run do
   return seen.toList
 
 /-- Short names for the variables of a script, those that stand most often first. `likes` has pairs of a property and a variable that is put into it: two variables for
-one property get the same name where they can. -/
-def variableNames (s : Scopes) (likes : List (String × String)) : Names := Id.run do
+one property get the same name where they can. Those in `kept` keep the names that they
+had in the text. -/
+def variableNames (s : Scopes) (likes : List (String × String)) (kept : List String := []) : Names := Id.run do
   let n := s.parents.size
   let mut taken : Array NameSet := .replicate n {}
   for (x, uses) in s.free do
     for t in reachOf s.parents { scope := 0, uses } do taken := taken.modify t (·.insert x)
   let mut names : Names := {}
+  for x in kept do
+    names := names.insert x (Resolve.baseOf x)
+    for t in reachOf s.parents (s.variables.getD x { scope := 0 }) do taken := taken.modify t (·.insert (Resolve.baseOf x))
   let mut ofProperty : Std.HashMap String (List String) := {}
   let liked : Std.HashMap String String := .ofList (likes.map fun (p, v) => (v, p))
   let all := (s.order.toList.map fun x => (x, s.variables.getD x { scope := 0 })).mergeSort fun a b => a.2.uses.size ≥ b.2.uses.size
   for (x, v) in all do
+    if kept.contains x then continue
     let reach := reachOf s.parents v
     let isTaken (y : String) : Bool := reserved.contains y || reach.any fun t => taken[t]!.contains y
     let y := match (liked[x]?.bind fun p => (ofProperty.getD p []).find? fun y => !isTaken y) with
@@ -536,6 +544,36 @@ def propertyNames (ps : Properties) (variables : Names) (choice : Properties.Cho
     names := names.insert x y
   return names
 
+/-! ## What a function has of its own -/
+
+mutual
+/-- Whether a function uses what an arrow function doesn't have of its own. -/
+partial def ownVisit (_ : Unit) : Visit (StateM Bool) where
+  expr e := do ownExpr e; return e
+  stmt s := do ownStmt s; return s
+  stmts ss := do ss.forM ownStmt; return ss
+  target e := do ownExpr e; return e
+partial def ownExpr (e : Expr) : StateM Bool Unit := do
+  match e with
+  | .this | .newTarget | .super | .name "arguments" => set true
+  | .func f => if f.arrow then discard ((ownVisit ()).func f)
+  | .class_ c =>
+    c.extends_.forM ownExpr
+  | .object ps =>
+    for p in ps do
+      match p with
+      | .value k e => discard ((ownVisit ()).key k); ownExpr e
+      | .method k _ _ => discard ((ownVisit ()).key k)
+      | .spread e => ownExpr e
+  | e => discard ((ownVisit ()).inExpr e)
+partial def ownStmt (s : Stmt) : StateM Bool Unit := do
+  match s with
+  | .func _ | .class_ _ => pure ()
+  | s => discard ((ownVisit ()).inStmt s)
+end
+
+def usesOwn (f : Func) : Bool := (((ownVisit ()).func f).run false).2
+
 /-! ## All together -/
 
 /-- Which names get short. Those of variables all do. -/
@@ -547,7 +585,11 @@ deriving BEq, Hashable, Repr, Inhabited
 def named (ss : Script) (how : Naming := {}) : Script :=
   let (ss, scopes) := resolve ss
   let ps := Properties.ofScript ss
-  let to := variableNames scopes ps.likes
+  -- Variables of the script are properties of the global object, and a script can ask that for one by its name.
+  let asked := (varNames ss).filter fun x => ps.quoted.contains (Resolve.baseOf x) || ps.counts.contains (Resolve.baseOf x)
+  let asksForGlobal := scopes.free.contains "globalThis" ||
+    usesOwn { name := none, arrow := true, async := false, generator := false, params := [], rest := none, body := ss }
+  let to := variableNames scopes ps.likes (if !asked.isEmpty && asksForGlobal then asked else [])
   let toKey := propertyNames ps to how.properties
   let hidden : Names := .ofList <| ((ps.hidden.toList.mergeSort fun a b => a.2 ≥ b.2).zipIdx).map fun ((x, _), i) => (x, nameAt i)
   let labels : Names := .ofList (ps.labels.toList.zipIdx.map fun (x, i) => (x, nameAt i))

@@ -142,7 +142,7 @@ def best {Given : Type} (page : Quick.Page) (prepare : Source → Given) (passes
       | .button .. => visitFor view
       | p => p
     let want := Quick.run page 20000000 view
-    let isKnown := (want.ending matches .normal | .threw _) && want.early.isEmpty && (match page with | .print => linesOf shown == some want.shown.toList | .button .. => true)
+    let isKnown := (want.ending matches .normal | .threw _) && want.early.isEmpty && (match page with | .print => entriesOf shown == some want.shown.toList | .button .. => true)
     if isKnown then
       let joined := if page matches .print then byParts want view answers (solvePart prepare passes work answers) else none
       -- The whole may do twice what the given one does, and where that is much, an eighth more: the machine needs half a minute for 100000 calls.

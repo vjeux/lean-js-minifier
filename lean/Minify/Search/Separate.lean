@@ -56,7 +56,7 @@ partial def pieces (want : Quick.Report) (parts : List Script) : List Piece :=
       if (if isLast then r.ending == want.ending else r.ending == .normal) && want.shown.extract at_ (at_ + r.shown.size) == r.shown then misfit (i + 1) (at_ + r.shown.size) rs else some i
   match misfit 0 0 runs with
   | none => ((parts.zip runs).map fun (script, want) => Task.spawn fun _ =>
-      { script, want, printed := if want.ending == .normal then ((printers want.shown.toList).map (·.length)).min? else none : Piece }).map Task.get
+      { script, want, printed := if want.ending == .normal && !want.shown.any (·.startsWith Quick.ofAnError) then ((printers want.shown.toList).map (·.length)).min? else none : Piece }).map Task.get
   | some i =>
     if n ≤ 1 then [] else
     let i := max i 1

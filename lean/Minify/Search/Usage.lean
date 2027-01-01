@@ -438,34 +438,4 @@ def into (m : Move) (es : List Expr) : Option (List Expr) := (m.intoAt es).map (
 
 end Move
 
-/-! ## What a function has of its own -/
-
-mutual
-/-- Whether a function uses what an arrow function doesn't have of its own. -/
-partial def ownVisit (_ : Unit) : Visit (StateM Bool) where
-  expr e := do ownExpr e; return e
-  stmt s := do ownStmt s; return s
-  stmts ss := do ss.forM ownStmt; return ss
-  target e := do ownExpr e; return e
-partial def ownExpr (e : Expr) : StateM Bool Unit := do
-  match e with
-  | .this | .newTarget | .super | .name "arguments" => set true
-  | .func f => if f.arrow then discard ((ownVisit ()).func f)
-  | .class_ c =>
-    c.extends_.forM ownExpr
-  | .object ps =>
-    for p in ps do
-      match p with
-      | .value k e => discard ((ownVisit ()).key k); ownExpr e
-      | .method k _ _ => discard ((ownVisit ()).key k)
-      | .spread e => ownExpr e
-  | e => discard ((ownVisit ()).inExpr e)
-partial def ownStmt (s : Stmt) : StateM Bool Unit := do
-  match s with
-  | .func _ | .class_ _ => pure ()
-  | s => discard ((ownVisit ()).inStmt s)
-end
-
-def usesOwn (f : Func) : Bool := (((ownVisit ()).func f).run false).2
-
 end Minify.Search

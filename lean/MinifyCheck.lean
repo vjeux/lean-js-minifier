@@ -129,9 +129,7 @@ def checkQuick (path : String) : IO (Option Bool) := do
     return none
   let shown ← IO.lazyPure fun _ => Page.result budget src .v8
   let some shown := shown | IO.println s!"{path}: the machine comes to no end"; return none
-  let errors := shown.log.filter fun | .error .. => true | _ => false
-  let lines := (shown.log.filter fun | .error .. => false | _ => true).mapM Search.lineOf
-  if lines == some quick.shown.toList && errors.length == (if quick.ending matches .threw _ then 1 else 0) then
+  if Search.entriesOf (some shown) == some quick.shown.toList then
     IO.println s!"{path}: the same {quick.shown.size} lines, {quick.used} steps"
     return some true
   else

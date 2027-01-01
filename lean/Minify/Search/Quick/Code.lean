@@ -908,7 +908,7 @@ partial def unary (p : Place σ) (op : UnaryOp) (e : Expr) : M σ (Code σ) := d
       let .obj i := o | return .bool true
       let some q ← r.askOwn i k | return .bool true
       unless q.configurable do if strict then r.typeError else return .bool false
-      if let .func _ := (← r.obj i).kind then if k == .str "name" || k == .str "length" then unknown "a function without its name"
+      if (← r.obj i).kind matches .func _ | .native _ then if k == .str "name" || k == .str "length" then unknown "a function without its name"
       r.heap.modify fun h => h.modify i fun o =>
         match o.kind, k with
         | .array es, .str s => match indexOfName s with
@@ -1858,18 +1858,6 @@ inductive Page where
   /-- A page with a button that is clicked so many times. What it shows comes again after `period` clicks, if that is known. -/
   | button (clicks : Nat) (period : Nat := 1)
 
-/-- What an error says that nobody caught. -/
-def describe {σ : Type} (r : Rt σ) (v : Value) : M σ String := do
-  match v with
-  | .obj i =>
-    match (← r.obj i).kind with
-    | .error known =>
-      let n ← r.toStr (← r.getName v "name")
-      if known then return s!"{n}: {← r.toStr (← r.getName v "message")}" else return s!"{n} of the engine"
-    | _ => unknown "an object that was thrown"
-  | .sym _ => unknown "a Symbol that was thrown"
-  | v => return s!"{typeName false v} {← r.toStr v}"
-
 /-! ## Whether a page comes back to a state
 
 The check of a page lists its states. When something grows with every click, they never come to an end, and the check says no after a long time. So the search asks about
@@ -1977,7 +1965,7 @@ def shape : M σ UInt64 := do
 
 /-- Does something, and says how it ended. -/
 def attempt (act : M σ Unit) : M σ Ending := tryCatch (do act; return .normal) fun
-  | .thrown v => tryCatch (do return .threw (← describe w.rt v)) fun
+  | .thrown v => tryCatch (do return .threw (← w.rt.tell v)) fun
     | .thrown _ => return .unknown "an error of an error"
     | .unknown why => return .unknown why
     | .fuel => return .fuel
@@ -2023,7 +2011,15 @@ def drain : M σ Unit := do
     job
     i := i + 1
   w.jobs.set #[]
-  if (← w.promises.get).any fun p => p.status == .rejected && !p.isHandled then unknown "a rejection that nobody handles"
+
+/-- When all is done that belongs to an event, the promises are reported that were rejected and still have no handler, in the order in which they were rejected. -/
+def notify : M σ Unit := do
+  for (id, told) in ← w.rejected.swap #[] do
+    let p := (← w.promises.get)[id]!
+    unless p.isHandled do
+      let now ← w.rt.tell p.value
+      unless told == some now do unknown "an error that has changed"
+      w.rt.append s!"{ofAnError}in a promise: {now}"
 
 /-- One click after the other, and what listens to them. An error ends only the listener that throws it, and the page shows it. Says whether the shape of the page is the
 same at the end as `period` clicks before. -/
@@ -2035,12 +2031,15 @@ def visit (button : Value) (clicks period : Nat) : M σ (Ending × Bool) := do
     w.rt.append "\x00click"
     for f in ← w.listeners.get do
       match ← w.attempt (discard (w.rt.call f button #[])) with
-      | .threw what => w.rt.append s!"\x00error {what}"
+      | .threw what => w.rt.append (ofAnError ++ what)
       | .normal => pure ()
       | e => return (e, true)
       match ← w.attempt w.drain with
       | .normal => pure ()
       | e => return (e, true)
+    match ← w.attempt w.notify with
+    | .normal => pure ()
+    | e => return (e, true)
     w.marks.modify (·.push (← w.work.get))
   return (.normal, (← w.shape) == before)
 
@@ -2048,13 +2047,12 @@ def visit (button : Value) (clicks period : Nat) : M σ (Ending × Bool) := do
 def whole (page : Page) (globals : Std.HashMap String Value) (ss : Script) : M σ (Ending × Bool) := do
   let ending ← w.attempt (w.script globals ss)
   unless ending matches .normal | .threw _ do return (ending, true)
-  let drained ← w.attempt w.drain
+  if let .threw what := ending then w.rt.append (ofAnError ++ what)
+  let drained ← w.attempt (do w.drain; w.notify)
   unless drained == .normal do return (drained, true)
   match page with
   | .print => return (ending, true)
-  | .button clicks period =>
-    if let .threw what := ending then w.rt.append s!"\x00error {what}"
-    w.visit (globals.getD "%button" .undef) clicks period
+  | .button clicks period => w.visit (globals.getD "%button" .undef) clicks period
 
 /-- Empties a world. A function holds the world that it lives in, and the world holds the function. Nobody would ever free such a circle, and the search makes one for
 each variant. -/
@@ -2065,6 +2063,7 @@ def forget : M σ Unit := do
   w.listeners.set #[]
   w.jobs.set #[]
   w.promises.set #[]
+  w.rejected.set #[]
   w.generators.set #[]
 
 end World
@@ -2077,7 +2076,7 @@ def run (page : Page) (fuel : Nat) (ss : Script) (want : Option (Array String) :
   match runEST (ε := Exc) (α := Report) fun σ => do
     let (heap, globals) := start
     let w : World σ := { heap := ← ST.mkRef heap, frames := ← ST.mkRef #[#[]], out := ← ST.mkRef #[], fuel := ← ST.mkRef fuel, symbols := ← ST.mkRef #[], registry := ← ST.mkRef #[]
-                         listeners := ← ST.mkRef #[], depth := ← ST.mkRef 0, generators := ← ST.mkRef #[], jobs := ← ST.mkRef #[], promises := ← ST.mkRef #[]
+                         listeners := ← ST.mkRef #[], depth := ← ST.mkRef 0, generators := ← ST.mkRef #[], jobs := ← ST.mkRef #[], promises := ← ST.mkRef #[], rejected := ← ST.mkRef #[]
                          codes := ← ST.mkRef #[], want, probes := ← ST.mkRef #[], loose := ← ST.mkRef #[], early := ← ST.mkRef #[], work := ← ST.mkRef 0, cost := ← ST.mkRef 0, marks := ← ST.mkRef #[]
                          prices := if page matches .print then someAtOnce else everyStep }
     let globals := match page with
