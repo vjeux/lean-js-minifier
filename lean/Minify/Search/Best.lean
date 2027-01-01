@@ -51,7 +51,7 @@ partial def bisect (row : Array Source) (bad good : Nat) : Ask is src Nat := do
   if ← ask row[mid]! then bisect row bad mid else bisect row mid good
 
 /-- Searches, asks, and goes on from what passed without the step that didn't. -/
-partial def improve (g : Goal) (naming : Naming) (from_ : Candidate) (isSure : Bool) (banned : List Source) (rounds : Nat) : Ask is src Unit := do
+partial def improve (g : Goal) (naming : Naming) (from_ : Candidate) (isSure : Bool) (banned : List Change) (rounds : Nat) : Ask is src Unit := do
   let (_, trace) := explore g naming g.limit from_ banned
   let row := trace.toArray
   let some first := row[0]? | return ()
@@ -64,7 +64,7 @@ partial def improve (g : Goal) (naming : Naming) (from_ : Candidate) (isSure : B
   let i ← bisect (row.map (·.text)) 0 (row.size - 1)
   let some good := row[i]? | return ()
   let some refused := row[i - 1]? | return ()
-  improve g naming good true (refused.text :: banned) (rounds - 1)
+  improve g naming good true (refused.how.toList ++ banned) (rounds - 1)
 
 /-- Asks about scripts from the shortest to the longest, until one passes. -/
 def firstOf (outs : List Source) : Ask is src Unit := do
