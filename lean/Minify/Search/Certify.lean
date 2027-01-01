@@ -183,9 +183,16 @@ def Draft.values (d : Draft W) (K : Knowledge sorts) (s : Content) : Option Valu
     guard fits
     v.language?
 
-/-- One shape for what has either, and a longer one than both when a String gets longer. -/
+/-- The Numbers up to here are all integers that follow on each other. -/
+def farthest : Int := 9007199254740992
+
+/-- One shape for what has either, and a wider one than both when a String gets longer, or a Number that is an integer greater or less than it was. -/
 def shapeOfBoth : Shape → Shape → Shape
   | .string n, .string m => if m ≤ n then .string n else .string (max (2 * n) m)
+  | .whole a b, .whole c d =>
+    .whole (match a, c with | some a, some c => if a ≤ c then some a else if -farthest ≤ c then some (-farthest) else none | _, _ => none)
+      (match b, d with | some b, some d => if d ≤ b then some b else if d ≤ farthest then some farthest else none | _, _ => none)
+  | .whole _ _, .number => .number
   | s, _ => s
 
 /-- What has to be unknown beside, when a state comes that is none of the list: what has an unknown in it, and what had more than `limit` values until now. Two places have the same

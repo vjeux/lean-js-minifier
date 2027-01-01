@@ -252,7 +252,7 @@ theorem lands_sound {K : Knowledge sorts} {agent : Ref} {t : Exact.Table} {us : 
   have hFu : F.unknown = unknowns p us ys := by rw [← hF]; rfl
   have filled : Exact.Filled F b.store w.store := by subst hF; exact Exact.storeFits_spec hsize hback hf
   -- the same addresses, and for the unknowns of the state what they are
-  let N : Filling sorts := { addr := (G.comp F).addr, addr_inj := (G.comp F).addr_inj, unknown := unknowns p us (ys.map G.lang) }
+  let N : Filling sorts := { addr := (G.comp F).addr, addr_inj := (G.comp F).addr_inj, unknown := unknowns p us (ys.map G.lang), math := (G.comp F).math }
   have hN : ∀ r, N.unknown r = (F.unknown r).map G.lang := fun r => by rw [hFu]; exact unknownOf_map (M := Page.M p) G.lang us ys r
   have knows : Filling.Knows (M := Page.M p) N (knownIn p us) := free_knows (M := Page.M p) rfl fit
   have same (r : Nat) (hr' : ((knownIn p us).shape r).isSome = true ∨ r < b.store.size) : (G.comp F).val (.sym r) = N.val (.sym r) := by
@@ -275,7 +275,7 @@ theorem lands_sound {K : Knowledge sorts} {agent : Ref} {t : Exact.Table} {us : 
     agent := hu.agent.trans (congrArg G.addr ha)
     store := filled.comp hu.store
     host := W.fits_sound hhost ha' hu.host }
-  exact ⟨N, rfl, is.agree hb hs ⟨fun _ _ => rfl, same⟩ rfl⟩
+  exact ⟨N, rfl, is.agree hb hs ⟨fun _ _ => rfl, same, fun _ _ => rfl⟩ rfl⟩
 
 /-! ## The states of two scripts -/
 
@@ -355,6 +355,12 @@ theorem goTo_agree {us : List (Nat × Shape)} {cs : Cases sorts Turn} {a : W.Sta
     cases h : F.unknown r with
     | some w => exact (F.val_sym_unknown h).trans (Filling.val_sym_unknown _ (hu.trans h)).symm
     | none => exact (F.val_sym h).trans ((congrArg Val.sym ha.symm).trans (Filling.val_sym _ (hu.trans h)).symm)
+  math r hr := (Cases.goTo_math (M := Page.M p) cs F K fun t ht e => by
+    have h := List.all_eq_true.1 hn t ht
+    simp only [Bool.and_eq_true, Nat.ble_eq] at h
+    rcases hr with hr | hr
+    · cases hr
+    · exact absurd hr (Nat.not_lt.2 (e ▸ h.2))).symm
 
 /-- Two pages in the same state of a list, with the same values for its unknowns, which have logged the same. -/
 def Both (places : Array W.Place) (c d : W.Conf) : Prop :=
