@@ -17,6 +17,10 @@ open Ecma EcmaParse
 def parseScript (src : Source) : Except ParseFailure ParseNode :=
   Es2026.AnnexB.edition.ops.parse n%"Script" 0 false src
 
+/-- The tree of a module, or why there is none. -/
+def parseModule (src : Source) : Except ParseFailure ParseNode :=
+  Es2026.AnnexB.edition.ops.parse n%"Module" 0 true src
+
 /-- A token of a tree. A semicolon that §12.10 inserted has `start = stop`. -/
 structure Token where
   start : Nat

@@ -1,6 +1,8 @@
 import Minify.Click
 import Minify.Syntax.Check
 import Minify.Syntax.PrintTokens
+import Minify.Syntax.Random
+import Minify.Syntax.Sketch
 
 /-!
 # Checks
@@ -9,6 +11,9 @@ import Minify.Syntax.PrintTokens
 runs the check of spec 050 FR7 on the result. That is what transformation T1 (spec 040 FR2) will do; it
 has no theorem yet, so the minifier doesn't use it. For each file it says how many bytes the output has
 and whether its tree is the input's. An output with another tree is written beside the file.
+
+`lake exe minify-check view <file.js>…` reads each file into the typed tree that the search works on, prints that, and compares what was printed with the file (spec 050 FR2).
+`lake exe minify-check trees <how many>` does the same with random trees, which have every operator in every place of the others (spec 050 FR3, FR4).
 
 `lake exe minify-check click <script.js> <other.js>…` asks for each other script whether it shows the same as the first on the page with a button, however
 often the visitor clicks. The answer has to be yes for a file whose name begins with `same`, and no for the others.
@@ -38,6 +43,63 @@ def checkFile (path : String) : IO Bool := do
     let verdict := if same then "same tree" else "ANOTHER TREE"
     IO.println s!"{path}: {bytes src} -> {bytes out} bytes, {verdict} (parse {t1 - t0} ms, print {t2 - t1} ms, check {t3 - t2} ms)"
     return same
+
+/-- Reads a file into the view, prints that, and compares the tree of what was printed with the file's, and the two views. A file that is no script is read as a module.
+`none` when it is neither, or has an early error of its names. -/
+def checkView (path : String) : IO (Option Bool) := do
+  let src := Source.ofString (← IO.FS.readFile path)
+  let t0 ← IO.monoMsNow
+  let parse : Source → Except String Ecma.ParseNode := fun s => match parseScript s with
+    | .ok t => .ok t
+    | .error e => match parseModule s with
+      | .ok t => .ok t
+      | .error _ => .error (reprStr e)
+  match ← IO.lazyPure fun _ => parse src with
+  | .error e =>
+    IO.println s!"{path}: neither a script nor a module: {e}"
+    return none
+  | .ok tree =>
+    let t1 ← IO.monoMsNow
+    match ← IO.lazyPure fun _ => viewOf src tree with
+    | .error e =>
+      let isProgram := !e.startsWith "no program"
+      IO.println s!"{path}: {if isProgram then "NO VIEW: " else ""}{e}"
+      return if isProgram then some false else none
+    | .ok view =>
+      let t2 ← IO.monoMsNow
+      let out ← IO.lazyPure fun _ => print view
+      let t3 ← IO.monoMsNow
+      let problem ← IO.lazyPure fun _ => match parse out with
+        | .error e => some s!"what is printed doesn't parse: {e}"
+        | .ok tree' => match differenceIn src tree out tree' with
+          | some d => some s!"another tree: {d}"
+          | none => match viewOf out tree' with
+            | .error e => some s!"no view of what is printed: {e}"
+            | .ok view' => if view == view' then none else some "another view"
+      if let some p := problem then
+        IO.FS.writeFile (path ++ ".bad.js") (Source.toText out)
+        IO.println s!"{path}: WRONG: {p}"
+        return false
+      IO.println s!"{path}: {bytes src} -> {bytes out} bytes, same tree (parse {t1 - t0} ms, read {t2 - t1} ms, print {t3 - t2} ms)"
+      return true
+
+/-- Prints random views and reads them again. -/
+def checkTrees (n : Nat) : IO UInt32 := do
+  let wrong (i : Nat) : Option String :=
+    let view := Random.script i
+    let out := print view
+    let problem := match parseScript out with
+      | .error e => some s!"doesn't parse: {reprStr e}"
+      | .ok t => match viewOf out t with
+        | .error e => some e
+        | .ok view' => if view == view' then none else some s!"another view: {Source.toText (print view')}"
+    problem.map fun p => s!"{i}: {Source.toText out}\n  {p}"
+  let size := 500
+  let tasks := (List.range (n / size + 1)).map fun k => Task.spawn fun _ => (List.range' (k * size) (min size (n - k * size))).filterMap wrong
+  let all := (tasks.map Task.get).flatten
+  for w in all.take 10 do IO.println w
+  IO.println s!"{n} trees, {all.length} wrong"
+  return if all.isEmpty then 0 else 1
 
 /-- What the check says of two scripts in one engine. -/
 def compare (src out : Source) (p : EcmaEngine.Profile) : Bool × String :=
@@ -74,7 +136,19 @@ def main (args : List String) : IO UInt32 := do
         bad := bad + 1
       (← IO.getStdout).flush
     return if bad == 0 then 0 else 1
+  | "view" :: files =>
+    let mut bad := 0
+    let mut others := 0
+    for path in files do
+      match ← checkView path with
+      | some true => pure ()
+      | some false => bad := bad + 1
+      | none => others := others + 1
+      (← IO.getStdout).flush
+    IO.println s!"{files.length} files: {files.length - others - bad} the same, {bad} wrong, {others} no program"
+    return if bad == 0 then 0 else 1
+  | ["trees", n] => checkTrees (n.toNat?.getD 1000)
   | "click" :: first :: others => checkClicks first others
   | _ =>
-    IO.eprintln "usage: minify-check text <file.js>…\n       minify-check click <script.js> <other.js>…"
+    IO.eprintln "usage: minify-check text <file.js>…\n       minify-check view <file.js>…\n       minify-check trees <how many>\n       minify-check click <script.js> <other.js>…"
     return 2
