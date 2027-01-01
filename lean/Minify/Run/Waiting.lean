@@ -392,9 +392,8 @@ theorem goTo_agree {us : List (Nat × Shape)} {cs : Cases sorts Turn} {a : W.Sta
   marks r hr := (Cases.goTo_marks (M := Page.M p) cs F K fun t ht e => by
     have h := List.all_eq_true.1 hn t ht
     simp only [Bool.and_eq_true, Nat.ble_eq] at h
-    rcases hr with hr | hr
-    · cases hr
-    · exact absurd hr (Nat.not_lt.2 (e ▸ h.2))).symm
+    have hr : (r : Nat) < a.store.size := Nat.blt_eq.mp hr
+    exact absurd hr (Nat.not_lt.2 (e ▸ h.2))).symm
 
 /-- No term is a cell of the ground. -/
 theorem goTo_ground {ground : Exact.Ground} {us : List (Nat × Shape)} {cs : Cases sorts Turn} {a : W.State} {F : Filling sorts} {K : Knowledge sorts}
