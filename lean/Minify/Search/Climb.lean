@@ -23,7 +23,7 @@ structure Goal where
   fuel : Nat
 
 /-- How many variants are looked at: fewer of a script that does more. -/
-def Goal.limit (g : Goal) : Nat := 200000000 / (g.want.used + 1000)
+def Goal.limit (g : Goal) : Nat := 2000000000 / (g.want.used + 1000)
 
 structure Candidate where
   /-- The script with names of their own for all variables. -/
@@ -149,9 +149,10 @@ def width : Nat := 32
 /-- How many ways down are tried at first. -/
 def ways : Nat := 8
 
-/-- Climbs in some ways, and when the best of them comes to an end, climbs again from scripts nearby that are a bit longer. -/
-partial def explore (g : Goal) (naming : Naming) (limit : Nat) (first : Candidate) (banned : List Change := []) : Nat × List Candidate :=
+/-- Climbs in some ways, and when the best of them comes to an end, climbs again from scripts nearby that are a bit longer. When the first way ends with more than `most`, that is all. -/
+partial def explore (g : Goal) (naming : Naming) (limit : Nat) (first : Candidate) (banned : List Change := []) (most : Nat := 1000000000) : Nat × List Candidate :=
   let (seen, trace) := climb g naming limit first banned
+  if (trace.headD first).size > most then (seen, trace) else
   -- The other ways only when they can come to their ends.
   let each := (limit - seen) / (2 * ways)
   let others := if each < seen then [] else

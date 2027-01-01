@@ -53,7 +53,8 @@ partial def bisect (row : Array Source) (bad good : Nat) : Ask is src Nat := do
 
 /-- Searches, asks, and goes on from what passed without the step that didn't. -/
 partial def improve (g : Goal) (naming : Naming) (from_ : Candidate) (isSure : Bool) (banned : List Change) (rounds : Nat) : Ask is src Unit := do
-  let (_, trace) := explore g naming g.limit from_ banned
+  -- All the ways together save a third at most of what the first one comes to. So they are in vain when something much shorter is there, such as the answers alone.
+  let (_, trace) := explore g naming g.limit from_ banned ((← get).best.val.length * 3 / 2)
   let row := trace.toArray
   let some first := row[0]? | return ()
   if first.text.length ≥ (← get).best.val.length then return ()
