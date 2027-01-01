@@ -326,9 +326,11 @@ inductive Left (S : Sorts) where
 
 abbrev Written (S : Sorts) := List (Piece S) × List (Left S)
 
-def listIn (σ : M.Store) (o : Ref) (f : Name) : List (Value M) := match M.field σ o f with
-  | .list r => M.elems σ r
-  | _ => []
+/-- What is in a List that a node has. Nothing can be said of the node when something else is there. -/
+def listIn (σ : M.Store) (o : Ref) (f : Name) : Option (List (Value M)) := match M.field σ o f with
+  | .list r => some (M.elems σ r)
+  | .absent => some []
+  | _ => none
 
 /-- A name with its prefix, if it has one. -/
 def nameOf (σ : M.Store) (o : Ref) : Option (List (Piece M.toSorts)) := match M.field σ o n%"namespace prefix" with
@@ -357,7 +359,7 @@ def namespaceOf (σ : M.Store) (o : Ref) : Option (List (Piece M.toSorts)) := ma
 /-- What is in the shadow tree of an element, when it has one. -/
 def shadowOf (σ : M.Store) (o : Ref) : Option (List (Left M.toSorts)) := match M.field σ o n%"shadow root" with
   | .null => some []
-  | .obj s => some (.pieces [.mark "<#shadow-root>"] :: (listIn σ s n%"children").map .node ++ [.pieces [.mark "</#shadow-root>"]])
+  | .obj s => (listIn σ s n%"children").map fun vs => .pieces [.mark "<#shadow-root>"] :: vs.map .node ++ [.pieces [.mark "</#shadow-root>"]]
   | _ => none
 
 /-- A node as far as its own text goes, and what is in it. -/
@@ -365,11 +367,11 @@ def nodeOf (σ : M.Store) : Value M → Option (Written M.toSorts)
   | .obj o =>
     let is (interface : Name) : Bool := !(M.field σ o interface).isAbsent
     match is n%"Element", is n%"CharacterData", is n%"DocumentType" with
-    | true, _, _ => match nameOf σ o, namespaceOf σ o, attributesOf σ (listIn σ o n%"attribute list"), shadowOf σ o with
-      | some name, some «namespace», some attributes, some shadow =>
+    | true, _, _ => match nameOf σ o, namespaceOf σ o, (listIn σ o n%"attribute list").bind (attributesOf σ), shadowOf σ o, listIn σ o n%"children" with
+      | some name, some «namespace», some attributes, some shadow, some children =>
         some (.element o :: .mark "<" :: name ++ «namespace» ++ attributes ++ [.mark ">"],
-          shadow ++ (listIn σ o n%"children").map .node ++ [.pieces (.mark "</" :: name ++ [.mark ">"])])
-      | _, _, _, _ => none
+          shadow ++ children.map .node ++ [.pieces (.mark "</" :: name ++ [.mark ">"])])
+      | _, _, _, _, _ => none
     | _, true, _ => match is n%"Text", is n%"Comment", is n%"ProcessingInstruction" with
       | true, _, _ => some ([.data (M.field σ o n%"data")], [])
       | _, true, _ => some ([.mark "<!--", .data (M.field σ o n%"data"), .mark "-->"], [])
@@ -392,7 +394,7 @@ def write (σ : M.Store) : (fuel : Nat) → List (Left M.toSorts) → Option (Li
 def mostNodes : Nat := 1000000
 
 /-- What is in the document `d`. -/
-def written (σ : M.Store) (d : Ref) : Option (List (Piece M.toSorts)) := write σ mostNodes ((listIn σ d n%"children").map .node)
+def written (σ : M.Store) (d : Ref) : Option (List (Piece M.toSorts)) := (listIn σ d n%"children").bind fun vs => write σ mostNodes (vs.map .node)
 
 /-- The elements of a text, in tree order. -/
 def elementsOf {S : Sorts} (ps : List (Piece S)) : List Ref := ps.filterMap fun | .element o => some o | _ => none
